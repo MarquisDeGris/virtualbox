@@ -9,7 +9,7 @@
 #   sh hw/inventory.sh            writes hw-out/inventory.txt and shows it
 #
 # See hw/README.md.
-VERSION=1
+VERSION=2
 here=$(cd "$(dirname "$0")" && pwd)
 # A test of the scripts themselves puts the result elsewhere.
 out=${HW_OUT:-$here/../hw-out}
@@ -95,6 +95,30 @@ first() { sed -n '1p' "$1" 2> /dev/null; }
             done
             kv "pci-$addr-shares-its-group-with" "${others:- nothing}"
         fi
+        # The port in front of it, and what the kernel does about that port by
+        # itself: reporting errors (aer, which root ports have), hot-plug, and
+        # taking the link down on an error (dpc, downstream port containment).
+        # The last two decide what the kernel does to a device after an error
+        # of it.  The kernel has a device for each such service, named after the
+        # port, with the kind of port and the service as three hex digits.
+        port=$(basename "$(dirname "$(readlink -f "$d")")")
+        case "$port" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f].[0-7])
+                sv=
+                for s in /sys/bus/pci_express/devices/"$port":pcie*; do
+                    [ -e "$s" ] || continue
+                    case "${s##*:pcie?}" in
+                        01) sv="$sv pme" ;;
+                        02) sv="$sv aer" ;;
+                        04) sv="$sv hotplug" ;;
+                        08) sv="$sv dpc" ;;
+                        10) sv="$sv bandwidth" ;;
+                        *)  sv="$sv ${s##*:pcie}" ;;
+                    esac
+                done
+                kv "pci-$addr-port" "$port, class $(first "/sys/bus/pci/devices/$port/class"), the kernel runs on it:${sv:- nothing}"
+                ;;
+        esac
     done
     kv graphics-and-sound-devices "$n"
 
