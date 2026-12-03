@@ -29,7 +29,7 @@ kmsg()
 {
     kall=$(dmesg | wc -l)
     if [ "$kall" -gt "$kseen" ]; then
-        dmesg | sed -n "$((kseen + 1)),${kall}p" | grep -E '_OSC|PNP0A0|pciehp|nvme|AER|DPC|Timeout|nobody cared|Disabling IRQ' \
+        dmesg | sed -n "$((kseen + 1)),${kall}p" | grep -E '_OSC|PNP0A0|pciehp|nvme|AER|DPC|Timeout|nobody cared|Disabling IRQ|no space|failed to assign|can.t assign' \
             | cut -c1-200 | while read -r l; do say "k: $l"; done
         kseen=$kall
     fi
@@ -179,6 +179,28 @@ second() # <PCI device in sysfs, the first function>
     return 1
 }
 
+# Where the kernel has the memory and the ports of a PCI device, or for a
+# bridge what it passes on: the lines of its "resource" file which are not
+# empty, as "<number of the line>:<first address>-<last address>" in
+# hexadecimal.  A BAR is the line of its number, the windows of a bridge come
+# after line 12.  A line whose first address is 0 is a range the kernel knows
+# the size of and has found no place for.
+res_of() # <PCI device in sysfs>
+{
+    awk '$2 != "0x0000000000000000" {
+             a = $1; b = $2
+             sub(/^0x0*/, "", a); sub(/^0x0*/, "", b)
+             if (a == "") a = "0"
+             printf "%d:%s-%s ", NR - 1, a, b
+         }' "$1/resource" 2> /dev/null
+}
+
+# Tells of the device and of the port in front of it.
+say_res() # <PCI device in sysfs>
+{
+    say "RES $n dev $(res_of "$1")port $(res_of "$1/..")"
+}
+
 # Reads the first 8 MiB from the drive itself, not from the page cache.
 readsum()
 {
@@ -253,6 +275,7 @@ while :; do
             kmsg
             if b=$(blk "$d"); then
                 use_drive "$b"
+                say_res "$d"
                 if d2=$(second "$d"); then
                     say "PRESENT2 $n ${d2##*/} $(cat "$d2/vendor"):$(cat "$d2/device")"
                     use_second "$d2"
@@ -272,6 +295,7 @@ while :; do
                 kmsg
                 late=
                 use_drive "$b"
+                say_res "$d"
                 if d2=$(second "$d"); then
                     say "PRESENT2 $n ${d2##*/} $(cat "$d2/vendor"):$(cat "$d2/device")"
                     use_second "$d2"

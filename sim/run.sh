@@ -109,11 +109,26 @@
 #      switch this emulator has tells of a link without a width from the
 #      start.
 #
+#   2j. A drive with four gigabytes of memory (SIM_PARTS has "pmrhost"): an
+#      NVMe controller which has a region of memory of that size besides its
+#      registers, as QEMU gives it one when asked (its "persistent memory
+#      region", which no driver here uses).  A region of gigabytes is what a
+#      graphics card has, and unlike the device of part 2c this one has a
+#      driver in every guest.  The phases of part 2 which matter for it run
+#      with it, and each tells where the memory of the device is: placed by
+#      the firmware of the VM when the device is there at the start, and by
+#      the guest when the device comes into a slot which was empty then.
+#      The port with the slot has no window for memory in that case, and the
+#      guest has to find the address space for one.
+#
+#   4d. The same with Windows as the guest (SIM_PARTS has "pmrwinhost"),
+#      see phase_bigbar in win-phases.sh.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
 # the graphics card of vgahost in a machine whose kernel gives no legacy VGA
-# ranges away and one phase (vganone).
+# ranges away and one phase (vganone), and pmrhost and pmrwinhost.
 # Without it: runner,simhost.
 #
 # The guest is the same in 1 and 2: a kernel with guest-init, which tells on
@@ -205,6 +220,9 @@ finish()
     if has_part swplughost && ! grep -q '^swplughost/hosterror: ' "$STAGES"; then
         missing=1
     fi
+    if has_part pmrhost && ! grep -q '^pmrhost/startempty: ' "$STAGES"; then
+        missing=1
+    fi
     if [ "$STRICT" = linux ]; then
         # What came before the parts with Windows decides.
         counted=$(head -n "$LINUX_STAGES" "$STAGES" | grep -c ': FAILED')
@@ -222,6 +240,10 @@ finish()
         fi
         if    has_part hdawinhost && ! grep -q '^hdawinhost/win-hotplug: Windows starts with the drive.*: ok' "$STAGES" \
            && ! grep -q '^runner/setup: Windows with a device whose second function is an audio controller: skipped (no AMD processor' "$STAGES"; then
+            missing=1
+        fi
+        if    has_part pmrwinhost && ! grep -q '^pmrwinhost/win-bigbar: Windows starts with the drive.*: ok' "$STAGES" \
+           && ! grep -q '^runner/setup: Windows with a drive which has four gigabytes of memory: skipped (no AMD processor' "$STAGES"; then
             missing=1
         fi
     fi
@@ -704,6 +726,20 @@ run_simhost() # <name in the results> <phases> <seconds to wait for a guest> <wa
         dev=(-object "memory-backend-file,id=shm0,share=on,mem-path=$WORK/bar.img,size=4G"
              -device "ivshmem-plain,memdev=shm0,bus=rp1,romfile=$WORK/bar.rom")
     fi
+    if [ "$funcs" = pmr ]; then
+        # The drive with four gigabytes of memory besides its registers: the
+        # controller is given memory of the runner, kept in a file there, as
+        # its persistent memory region.  That is a region of memory of its
+        # own (BAR 4), prefetchable and with 64 bit addresses, as the memory
+        # of a graphics card is.  Nothing reads or writes it here; where it
+        # is put is what the part is about, and the script in the machine is
+        # told its size for that.
+        rm -f "$WORK/pmr.img"
+        cmdline="$cmdline SIM_BIGBAR=4294967296"
+        dev=(-object "memory-backend-file,id=pmr0,share=on,mem-path=$WORK/pmr.img,size=4G"
+             -drive "file=$WORK/nvme.img,if=none,id=nvm0,format=raw"
+             -device "nvme,drive=nvm0,serial=SIM0001,bus=rp1,pmrdev=pmr0")
+    fi
     if [ "$funcs" = vga ]; then
         # A graphics card: the standard VGA adapter of QEMU, with 16 MB of
         # video memory, its registers in memory, a ROM with its BIOS in it,
@@ -993,6 +1029,13 @@ if has_part mferrhost; then
     fi
 fi
 
+if has_part pmrhost; then
+    note "Part 2j: a drive with four gigabytes of memory"
+    if part_simhost_prepare; then
+        run_simhost pmrhost passthrough,hotplug,startempty 600 5 3600 "" pmr
+    fi
+fi
+
 
 # Windows as the guest.  The image is the evaluation version of Windows Server
 # which Microsoft offers for download to everybody, for trying it out for 180
@@ -1125,9 +1168,9 @@ fi
 
 # Windows where the device is: the Windows which part 3 installed, in a
 # virtual machine as in part 2 or 2b.
-part_winhost() # <name in the results> <functions of the device: 1 or 2> <what this is called in the results>
+part_winhost() # <name in the results> <functions of the device: 1 or 2> <what this is called in the results> [<phase, instead of win-hotplug>]
 {
-    local where=$1 funcs=$2 what=$3
+    local where=$1 funcs=$2 what=$3 phase=${4:-win-hotplug}
     if ! grep -q '^runner/win-install: Windows is installed.*: ok' "$STAGES" || ! sudo test -s /tmp/sim-win/win.vdi; then
         stage "$what" skipped "there is no installed Windows"
     elif    ! grep -q AuthenticAMD /proc/cpuinfo && [ "${WIN_NESTED_ALWAYS:-no}" != yes ] \
@@ -1153,9 +1196,9 @@ part_winhost() # <name in the results> <functions of the device: 1 or 2> <what t
         # and that memory in huge pages (l1.sh), and tells every three minutes
         # how far it is.
         if [ "$funcs" = 2 ] || [ "$funcs" = hda ]; then
-            run_simhost "$where" win-hotplug 3600 "" 7500 /tmp/sim-win/win.vdi "$funcs" noreset
+            run_simhost "$where" "$phase" 3600 "" 7500 /tmp/sim-win/win.vdi "$funcs" noreset
         else
-            run_simhost "$where" win-hotplug 3600 "" 7500 /tmp/sim-win/win.vdi "$funcs"
+            run_simhost "$where" "$phase" 3600 "" 7500 /tmp/sim-win/win.vdi "$funcs"
         fi
     fi
 }
@@ -1175,6 +1218,11 @@ fi
 if has_part hdawinhost; then
     note "Part 4c: the same with a device whose second function is an audio controller"
     part_winhost hdawinhost hda "Windows with a device whose second function is an audio controller"
+fi
+
+if has_part pmrwinhost; then
+    note "Part 4d: Windows and a drive with four gigabytes of memory"
+    part_winhost pmrwinhost pmr "Windows with a drive which has four gigabytes of memory" win-bigbar
 fi
 
 sudo chmod -R a+rX "$OUT" 2> /dev/null

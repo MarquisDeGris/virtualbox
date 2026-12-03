@@ -305,6 +305,66 @@ slot_registers_check()
     esac
 }
 
+# Where the memory of the device is, read from the outside: the windows of
+# the port with the slot and the regions of the device as the device model of
+# the VM has them (pciwin.pl).  For a part whose device has a region of
+# gigabytes (SIM_BIGBAR is its size in bytes; run.sh, parts pmrhost and
+# pmrwinhost).  Such a region is what a graphics card has, and the port has
+# to pass on that much address space: the firmware gives it that when the
+# device is there at the start, and the guest has to find it when the device
+# comes into a slot which was empty then.  Other parts have nothing here.
+bars_check() # <what>
+{
+    [ -n "${SIM_BIGBAR:-}" ] || return 0
+    local line
+    line=$(VBM_TIMEOUT=60 vbm debugvm "$VM" info pci verbose 2> /dev/null | perl "$SIMLIB/pciwin.pl" 1 "$SIM_BIGBAR" | head -n 1)
+    echo "    ${line:-nothing from pciwin.pl}" | awk '{ print substr($0, 1, 700) }'
+    case "$line" in
+        *" placed=yes") stage "$1" ok ;;
+        *)              stage "$1" FAILED "${line##* placed=}" ;;
+    esac
+}
+
+# What pciwin.pl goes by, as it is printed: for a look at it when a check
+# says something which is hard to believe.
+bars_note()
+{
+    [ -n "${SIM_BIGBAR:-}" ] || return 0
+    echo "    ---- debugvm info pci, the bridges and the regions:"
+    VBM_TIMEOUT=60 vbm debugvm "$VM" info pci 2> /dev/null | tr -d '\r' \
+        | grep -a -E 'behind bridge|bridge topology| region #|^ *[0-9a-f]{2}:[0-9a-f]{2}\.[0-7] |Command: ' \
+        | awk '{ print "    | " substr($0, 1, 150) }' | head -n 70
+}
+
+# The same as the Linux guest tells it: the "resource" files of the device
+# and of the port in front of it (guest-init), in which the device has to
+# have a range of that size with an address.
+guest_res_check() # <round> <what>
+{
+    [ -n "${SIM_BIGBAR:-}" ] || return 0
+    local line
+    wait_serial "GUEST: RES $1 " 60
+    line=$(serial_new | grep -a -m 1 "GUEST: RES $1 ")
+    echo "    | ${line:-the guest has not told of its resources}" | awk '{ print substr($0, 1, 400) }'
+    serial_show 'GUEST: k: .*(no space|failed to assign|can.t assign|bridge window)' 12
+    if printf '%s\n' "$line" | perl -e '
+            no warnings "portable";
+            my $want = $ARGV[0] + 0;
+            my $l = <STDIN> // "";
+            my ($dev) = $l =~ / dev (.*?) ?port /;
+            exit 1 unless defined $dev;
+            for my $e (split " ", $dev) {
+                next unless $e =~ /^\d+:([0-9a-f]+)-([0-9a-f]+)$/;
+                my ($from, $to) = (hex $1, hex $2);
+                exit 0 if $from && $to - $from + 1 >= $want;
+            }
+            exit 1' "$SIM_BIGBAR"; then
+        stage "$2" ok
+    else
+        stage "$2" FAILED
+    fi
+}
+
 # What the guest made of the hot-plug capable slot when it booted.
 guest_slot_checks()
 {
@@ -770,6 +830,9 @@ phase_passthrough()
             stage "guest: writes to the drive" FAILED
         fi
         check_pcistate fixed,present,inuse
+        bars_note
+        bars_check "the memory of the device is where the bridge in front of it passes it on, as the firmware placed it"
+        guest_res_check 1 "guest: has the gigabytes of the device at an address"
 
         run controlvm "$VM" pause
         sleep 3
@@ -838,6 +901,8 @@ phase_hotplug()
         guest_slot_checks
         guest_reads 1 "guest: reads from the drive in the slot"
         check_pcistate hotplug,present,inuse
+        bars_check "the memory of the device in the slot is where the port passes it on, as the firmware placed it"
+        guest_res_check 1 "guest: has the gigabytes of the device in the slot at an address"
         local lay
         lay=$(vbm getextradata "$VM" "VBoxInternal2/HostPCILayout/$HOSTADDR" 2> /dev/null | sed -n 's/^Value: //p')
         echo "    layout stored: ${lay:-none}"
@@ -894,6 +959,8 @@ phase_hotplug()
         guest_reads 2 "guest: takes the device in the slot and reads from the drive"
         serial_show 'pciehp|GUEST: (PRESENT|READ)' 10
         check_pcistate hotplug,present,inuse
+        bars_check "the memory of the device which was put in again is where the port passes it on"
+        guest_res_check 2 "guest: has the gigabytes of the device which was put in again at an address"
 
         serial_mark
         if VBM_TIMEOUT=60 run controlvm "$VM" unplugpci "$HOSTADDR" --timeout=1000 --force; then
@@ -1811,6 +1878,9 @@ phase_startempty()
         fi
         guest_reads 1 "guest: takes the device and reads from the drive"
         check_pcistate hotplug,present,inuse
+        bars_note
+        bars_check "the memory of the device which came into the slot that was empty at the start is where the port passes it on"
+        guest_res_check 1 "guest: has the gigabytes of the device which came into the empty slot at an address"
 
         serial_mark
         if VBM_TIMEOUT=120 run controlvm "$VM" unplugpci "$HOSTADDR" --timeout=60000; then

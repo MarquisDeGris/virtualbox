@@ -366,6 +366,43 @@ function Irq-Numbers([string]$InstanceId) {
     }
 }
 
+# The memory Windows has given a device, as "first-last" addresses in
+# hexadecimal with commas between, the largest range first: where the BARs
+# of a device are, and for a bridge what it passes on.  The list of what a
+# device has names a range by its first address only, so the ranges are asked
+# for by themselves.  A range of four gigabytes or more may be missing from
+# what Windows tells here though the device has it.
+function Mem-Ranges([string]$InstanceId) {
+    try {
+        $last = @{}
+        foreach ($m in @(Get-CimInstance -ClassName Win32_DeviceMemoryAddress -ErrorAction Stop)) {
+            $last[[uint64]$m.StartingAddress] = [uint64]$m.EndingAddress
+        }
+        $all = @(Get-CimInstance -ClassName Win32_PnPAllocatedResource -ErrorAction Stop)
+        $r = @()
+        foreach ($a in $all) {
+            if ($a.Dependent.DeviceID -eq $InstanceId -and $a.Antecedent.CimSystemProperties.ClassName -eq 'Win32_DeviceMemoryAddress') {
+                $s = [uint64]$a.Antecedent.StartingAddress
+                $e = $s
+                if ($last.ContainsKey($s)) { $e = $last[$s] }
+                $r += New-Object PSObject -Property @{ First = $s; Last = $e; Size = ($e - $s) }
+            }
+        }
+        if ($r.Count -eq 0) { return ('none-of-' + $all.Count) }
+        return ((@($r | Sort-Object -Property Size -Descending | Select-Object -First 6) | ForEach-Object { '{0:x}-{1:x}' -f $_.First, $_.Last }) -join ',')
+    } catch {
+        return ('failed-' + ($_.Exception.Message -replace '\s+', '_'))
+    }
+}
+
+# Tells of the memory of a device behind a bridge and of that bridge.
+function Report-Mem([int]$Round, [string]$Where, [string]$InstanceId) {
+    $parent = Prop $InstanceId 'DEVPKEY_Device_Parent'
+    $port = 'unknown'
+    if ($parent -ne '') { $port = Mem-Ranges $parent }
+    Say ("MEM {0} at={1} dev={2} port={3}" -f $Round, $Where, (Mem-Ranges $InstanceId), $port)
+}
+
 # Has Windows run the NVMe controllers behind a bridge with a line interrupt
 # (INTx) instead of MSI-X: the setting for that is written for each, the device
 # is started anew, and it tells of the interrupt it has then and reads from the
@@ -474,7 +511,10 @@ $audioBusy = $false
 $seen = Behind-Bridges
 foreach ($k in $seen.Keys) {
     Say ("PRESENT 0 at={0} id={1}" -f $k, $seen[$k])
-    if ($seen[$k] -match 'status=OK problem=0 service=stornvme') { Read-Drive 0 $k (($seen[$k] -split ' status=')[0]) }
+    if ($seen[$k] -match 'status=OK problem=0 service=stornvme') {
+        Read-Drive 0 $k (($seen[$k] -split ' status=')[0])
+        Report-Mem 0 $k (($seen[$k] -split ' status=')[0])
+    }
     if ($seen[$k] -match 'status=OK problem=0 service=HDAudBus') { Report-Audio 0 $k (($seen[$k] -split ' status=')[0]) }
 }
 $rounds = [int]($AliveSeconds / 5)
@@ -513,7 +553,10 @@ for ($i = 1; $i -le $rounds; $i++) {
     foreach ($k in $now.Keys) {
         if (-not $seen.ContainsKey($k) -or $seen[$k] -ne $now[$k]) {
             Say ("PRESENT {0} at={1} id={2}" -f $i, $k, $now[$k])
-            if ($now[$k] -match 'status=OK problem=0 service=stornvme') { Read-Drive $i $k (($now[$k] -split ' status=')[0]) }
+            if ($now[$k] -match 'status=OK problem=0 service=stornvme') {
+                Read-Drive $i $k (($now[$k] -split ' status=')[0])
+                Report-Mem $i $k (($now[$k] -split ' status=')[0])
+            }
             if ($now[$k] -match 'status=OK problem=0 service=HDAudBus') { Report-Audio $i $k (($now[$k] -split ' status=')[0]) }
         }
     }

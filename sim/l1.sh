@@ -94,6 +94,11 @@ if [ -z "$addr" ]; then
     exit 1
 fi
 echo "the drive is at $addr, the functions of the device are: $funcs"
+if [ -n "${SIM_BIGBAR:-}" ]; then
+    # The drive with gigabytes of memory, see run.sh, part 2j: where this
+    # machine has that memory.
+    echo "the memory of the device: $(awk '$2 != "0x0000000000000000" { printf "%d:%s..%s ", NR - 1, $1, $2 }' "/sys/bus/pci/devices/$addr/resource")"
+fi
 echo "its IOMMU group has: $(ls "/sys/bus/pci/devices/$addr/iommu_group/devices" 2>&1 | tr '\n' ' ')"
 if [ ! -e "/sys/bus/pci/devices/$addr/iommu_group" ]; then
     stage "the drive is behind the IOMMU" FAILED
@@ -187,6 +192,7 @@ if [ "${SIM_GUEST:-linux}" = win ]; then
     WIN_CMD_INTX_ISO=$SIM_WS/sim-work/cmd-intx.iso \
     WIN_CMD_AUDIO_ISO=$SIM_WS/sim-work/cmd-audio.iso \
     WIN_START_WAIT=${SIM_BOOT_WAIT:-3600} \
+    WIN_PHASES="$PHASES" \
         bash "$SIM_DIR/win-phases.sh" nested
     echo "==== $WHERE: up for $(cut -d' ' -f1 /proc/uptime) s; kernel messages about the IOMMU and VFIO"
     dmesg | grep -i -E 'DMAR.*fault|vfio|iommufd|AER|pcieport' | cut -c1-220 | tail -n 40
@@ -375,9 +381,10 @@ SIM_BOOT_WAIT=${SIM_BOOT_WAIT:-300} \
 SIM_PATIENCE=${SIM_PATIENCE:-3} \
     bash "$SIM_DIR/vbox-phases.sh" $PHASES
 
-if [ "$WHERE" = errhost ] || [ "$WHERE" = mferrhost ] || [ "$WHERE" = plughost ] || [ "$WHERE" = mfplughost ] || [ "$WHERE" = swplughost ] || [ "$WHERE" = vganohost ]; then
+if [ "$WHERE" = errhost ] || [ "$WHERE" = mferrhost ] || [ "$WHERE" = plughost ] || [ "$WHERE" = mfplughost ] || [ "$WHERE" = swplughost ] || [ "$WHERE" = vganohost ] || [ "$WHERE" = pmrhost ]; then
     # This machine is for what its kernel does about an error of the device,
-    # and for nothing which comes after that.
+    # and for nothing which comes after that.  Or, the last of them, for
+    # where the memory of its device is put.
     echo "==== $WHERE: up for $(cut -d' ' -f1 /proc/uptime) s; kernel messages about the IOMMU and VFIO"
     dmesg | grep -i -E 'DMAR.*fault|vfio|iommufd|AER|pciehp|acpiphp|pcieport' | cut -c1-220 | tail -n 60
     dmesg > "$OUT/$WHERE/dmesg.log" 2> /dev/null

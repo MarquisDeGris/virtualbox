@@ -1551,6 +1551,121 @@ phase_hotplug()
     shot
 }
 
+# What Windows tells of the memory it has given the device and the port, and
+# where that memory is by the device model of the VM.  The largest range of
+# a device with gigabytes of memory may be missing from what Windows tells
+# (Mem-Ranges in win/report.ps1), so the outside decides: the registers have
+# every range of the device at an address inside what the port passes on.
+# That the driver of Windows has the device says the same from the inside,
+# as Windows does not start a device one of whose ranges it found no place
+# for.
+win_mem() # <what>
+{
+    wait_serial '^WIN: MEM [0-9]+ at=1\.0\.0 ' 180 || echo "    the guest has not told of the memory of the device"
+    serial_show '^WIN: MEM ' 4
+    bars_note
+    bars_check "$1"
+}
+
+# A drive which has four gigabytes of memory besides its registers (run.sh,
+# part pmrwinhost): a region of that size is what a graphics card has.
+# Windows starts with the device in the slot, where the firmware of the VM
+# has placed that memory and has given the port a window for it.  Then
+# Windows starts with the slot empty and the port without such a window, and
+# the device comes: Windows has to find four gigabytes of address space for
+# the port by itself.  That is what it comes to when an enclosure with a
+# graphics card is connected while the VM runs.  Last, the device is taken
+# out with Windows asked and put in again.
+phase_bigbar()
+{
+    PHASE=win-bigbar
+    stalls_reset
+    bind_dev || { stage "the device is bound to vfio-pci" FAILED; return; }
+    start_and_report "Windows starts with the drive in the hot-plug capable slot" "$START_WAIT" || return
+    shot
+    report_checks "" hotplug,present,inuse
+    win_has_drive "guest: has the drive in the slot, with its driver" || { shot; return; }
+    win_reads "guest: reads from the drive in the slot"
+    win_mem "the gigabytes of the device are where the port passes them on, as the firmware placed them"
+    echo "    layout stored: $(vbm getextradata "$VM" "VBoxInternal2/HostPCILayout/$HOSTADDR" 2> /dev/null | awk '/^Value: / { print substr($0, 8) }')"
+    guest_shutdown
+    [ "$(vmstate)" = poweroff ] || power_off
+    keep_logs -first
+    settle
+
+    echo "+ unbinding $HOSTFUNCS from vfio-pci, the device is not to be had"
+    unbind_dev
+    if ! start_and_report "Windows starts with the slot empty" "$START_WAIT"; then
+        bind_dev
+        return
+    fi
+    report_checks "with the slot empty, " hotplug,absent,unused
+    if serial_has '^WIN: PRESENT [0-9]+ at=1\.'; then
+        stage "guest: finds the slot empty" FAILED
+    else
+        stage "guest: finds the slot empty" ok
+    fi
+    bars_note
+    echo "+ binding the device to vfio-pci again"
+    bind_dev || echo "    binding failed"
+    serial_mark
+    if VBM_TIMEOUT=300 run controlvm "$VM" plugpci "$HOSTADDR"; then
+        stage "plugpci puts the device into the slot which was empty when Windows started" ok
+    else
+        stage "plugpci puts the device into the slot which was empty when Windows started" FAILED
+        diag
+    fi
+    if win_has_drive "guest: takes the device which came into the empty slot, its driver has it" 600; then
+        win_reads "guest: reads from the drive which came into the empty slot"
+        win_mem "the gigabytes of the device which came into the empty slot are where the port passes them on"
+    else
+        # What Windows has made of the device instead.
+        serial_show '^WIN: (PRESENT|GONE|MEM) ' 8
+        bars_note
+        bars_check "the gigabytes of the device which came into the empty slot are where the port passes them on"
+    fi
+    check_pcistate hotplug,present,inuse
+    slot_registers_check
+    if ! guest_goes_on "the guest keeps running" 300; then
+        frozen_note
+        WIN_UP=no
+        return
+    fi
+
+    local t0
+    serial_mark
+    t0=$(date +%s)
+    if VBM_TIMEOUT=400 run controlvm "$VM" unplugpci "$HOSTADDR" --timeout=300000; then
+        stage "unplugpci: the guest is asked and lets go of the device" ok "$(( $(date +%s) - t0 )) s"
+    else
+        stage "unplugpci: the guest is asked and lets go of the device" FAILED "$(( $(date +%s) - t0 )) s"
+        diag
+    fi
+    win_drive_gone "guest: the drive is gone"
+    check_pcistate hotplug,absent,unused
+    if ! guest_goes_on "the guest keeps running after that" 300; then
+        frozen_note
+        WIN_UP=no
+        return
+    fi
+    if [ "$(pcistate)" = hotplug,absent,unused ]; then
+        serial_mark
+        if VBM_TIMEOUT=300 run controlvm "$VM" plugpci "$HOSTADDR"; then
+            stage "plugpci puts the device into the slot again" ok
+        else
+            stage "plugpci puts the device into the slot again" FAILED
+            diag
+        fi
+        if win_has_drive "guest: takes the device again, its driver has it" 600; then
+            win_reads "guest: reads from the drive again"
+            win_mem "the gigabytes of the device which was put in again are where the port passes them on"
+        fi
+        check_pcistate hotplug,present,inuse
+    fi
+    check_log_quiet
+    shot
+}
+
 mode_nested()
 {
     : "${WIN_DISK_DEV:?}" "${SIM_HOSTADDR:?}"
@@ -1581,8 +1696,16 @@ mode_nested()
         fi
     fi
 
-    echo "==== phase win-hotplug on $WHERE"
-    phase_hotplug
+    case " ${WIN_PHASES:-win-hotplug} " in
+        *" win-bigbar "*)
+            echo "==== phase win-bigbar on $WHERE"
+            phase_bigbar
+            ;;
+        *)
+            echo "==== phase win-hotplug on $WHERE"
+            phase_hotplug
+            ;;
+    esac
     stalls_stage
     # Without a Windows which got up there was no reset to look for.
     if [ "$RESETS_FORGOTTEN" = yes ] && [ "$WIN_UP" = yes ]; then
