@@ -231,19 +231,19 @@ finish()
             missing=1
         fi
         if    has_part winhost && ! grep -q '^winhost/win-hotplug: Windows starts with the drive.*: ok' "$STAGES" \
-           && ! grep -q '^runner/setup: Windows with the drive in the slot: skipped (no AMD processor' "$STAGES"; then
+           && ! grep -q -E '^runner/setup: Windows with the drive in the slot: skipped \((no AMD processor|Windows does not get through a start at this depth on this)' "$STAGES"; then
             missing=1
         fi
         if    has_part mfwinhost && ! grep -q '^mfwinhost/win-hotplug: Windows starts with the drive.*: ok' "$STAGES" \
-           && ! grep -q '^runner/setup: Windows with the device of two functions in the slot: skipped (no AMD processor' "$STAGES"; then
+           && ! grep -q -E '^runner/setup: Windows with the device of two functions in the slot: skipped \((no AMD processor|Windows does not get through a start at this depth on this)' "$STAGES"; then
             missing=1
         fi
         if    has_part hdawinhost && ! grep -q '^hdawinhost/win-hotplug: Windows starts with the drive.*: ok' "$STAGES" \
-           && ! grep -q '^runner/setup: Windows with a device whose second function is an audio controller: skipped (no AMD processor' "$STAGES"; then
+           && ! grep -q -E '^runner/setup: Windows with a device whose second function is an audio controller: skipped \((no AMD processor|Windows does not get through a start at this depth on this)' "$STAGES"; then
             missing=1
         fi
         if    has_part pmrwinhost && ! grep -q '^pmrwinhost/win-bigbar: Windows starts with the drive.*: ok' "$STAGES" \
-           && ! grep -q '^runner/setup: Windows with a drive which has four gigabytes of memory: skipped (no AMD processor' "$STAGES"; then
+           && ! grep -q -E '^runner/setup: Windows with a drive which has four gigabytes of memory: skipped \((no AMD processor|Windows does not get through a start at this depth on this)' "$STAGES"; then
             missing=1
         fi
     fi
@@ -1187,6 +1187,15 @@ part_winhost() # <name in the results> <functions of the device: 1 or 2> <what t
         # Hyper-V interface, with which it does not need the HPET for its
         # time, so there it is tried on every processor.
         stage "$what" skipped "no AMD processor here, and Windows does not get through a start at this depth on others"
+    elif grep -q -E 'EPYC (7763|9V74)' /proc/cpuinfo && [ "${WIN_NESTED_ALWAYS:-no}" != yes ]; then
+        # On runners with these two processors Windows mostly does not get
+        # through its start at this depth, whatever is in the slot: it stays
+        # in its kernel, reads nothing from its disk any more, and the
+        # kernel of the machine counts some 6400 exits a second for 390
+        # interrupts (runs 278, 284, 332 and 421; on the first of the two it
+        # got through in run 265).  Waiting for that takes twenty minutes
+        # for each start, twice, and tells nothing of the device.
+        stage "$what" skipped "Windows does not get through a start at this depth on this processor: $(grep -m 1 -o -E 'EPYC [0-9A-Z]+' /proc/cpuinfo)"
     elif part_simhost_prepare; then
         sudo ls -l /tmp/sim-win/win.vdi
         # Half a million exits of a millisecond each make some ten minutes for
