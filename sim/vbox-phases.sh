@@ -346,7 +346,7 @@ guest_res_check() # <round> <what>
     wait_serial "GUEST: RES $1 " 60
     line=$(serial_new | grep -a -m 1 "GUEST: RES $1 ")
     echo "    | ${line:-the guest has not told of its resources}" | awk '{ print substr($0, 1, 400) }'
-    serial_show 'GUEST: k: .*(no space|failed to assign|can.t assign|bridge window)' 12
+    serial_show 'GUEST: k: .*(no space|failed to assign|can.t assign|can.t claim|bridge window)' 12
     if printf '%s\n' "$line" | perl -e '
             no warnings "portable";
             my $want = $ARGV[0] + 0;
@@ -831,7 +831,7 @@ phase_passthrough()
         fi
         check_pcistate fixed,present,inuse
         bars_note
-        bars_check "the memory of the device is where the bridge in front of it passes it on, as the firmware placed it"
+        bars_check "the memory of the device is where the bridge in front of it passes it on"
         guest_res_check 1 "guest: has the gigabytes of the device at an address"
 
         run controlvm "$VM" pause
@@ -901,7 +901,7 @@ phase_hotplug()
         guest_slot_checks
         guest_reads 1 "guest: reads from the drive in the slot"
         check_pcistate hotplug,present,inuse
-        bars_check "the memory of the device in the slot is where the port passes it on, as the firmware placed it"
+        bars_check "the memory of the device in the slot is where the port passes it on"
         guest_res_check 1 "guest: has the gigabytes of the device in the slot at an address"
         local lay
         lay=$(vbm getextradata "$VM" "VBoxInternal2/HostPCILayout/$HOSTADDR" 2> /dev/null | sed -n 's/^Value: //p')
@@ -1861,6 +1861,9 @@ phase_startempty()
             stage "guest: finds the slot empty" ok
         fi
         check_pcistate hotplug,absent,unused
+        # What the port passes on while its slot is empty, as the firmware
+        # and the guest have left it.
+        bars_note
         if run controlvm "$VM" plugpci "$HOSTADDR"; then
             stage "plugpci of a device which is not bound to vfio-pci is refused" FAILED "it went through"
         else

@@ -1586,7 +1586,7 @@ phase_bigbar()
     report_checks "" hotplug,present,inuse
     win_has_drive "guest: has the drive in the slot, with its driver" || { shot; return; }
     win_reads "guest: reads from the drive in the slot"
-    win_mem "the gigabytes of the device are where the port passes them on, as the firmware placed them"
+    win_mem "the gigabytes of the device are where the port passes them on"
     echo "    layout stored: $(vbm getextradata "$VM" "VBoxInternal2/HostPCILayout/$HOSTADDR" 2> /dev/null | awk '/^Value: / { print substr($0, 8) }')"
     guest_shutdown
     [ "$(vmstate)" = poweroff ] || power_off

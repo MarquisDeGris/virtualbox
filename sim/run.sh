@@ -124,6 +124,16 @@
 #   4d. The same with Windows as the guest (SIM_PARTS has "pmrwinhost"),
 #      see phase_bigbar in win-phases.sh.
 #
+#   2k, 4e. Both once more in a machine whose processor tells of 39 bits of
+#      physical address (SIM_PARTS has "pmrhost39", "pmrwinhost39"), as
+#      the processors of many desktop and portable PCs have them; those of
+#      the runners have 46 or 48.  How much prefetchable memory the EFI
+#      firmware of a VM sets aside for a port with an empty slot goes by
+#      that number: a 256th of an eighth of the address space, which is
+#      32 GB with 46 bits and 256 MB with 39.  With 39 bits the four
+#      gigabytes of the device do not fit into what the port has when the
+#      device comes, and the guest has to give the port more.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -223,6 +233,9 @@ finish()
     if has_part pmrhost && ! grep -q '^pmrhost/startempty: ' "$STAGES"; then
         missing=1
     fi
+    if has_part pmrhost39 && ! grep -q '^pmrhost39/startempty: ' "$STAGES"; then
+        missing=1
+    fi
     if [ "$STRICT" = linux ]; then
         # What came before the parts with Windows decides.
         counted=$(head -n "$LINUX_STAGES" "$STAGES" | grep -c ': FAILED')
@@ -240,6 +253,10 @@ finish()
         fi
         if    has_part hdawinhost && ! grep -q '^hdawinhost/win-hotplug: Windows starts with the drive.*: ok' "$STAGES" \
            && ! grep -q -E '^runner/setup: Windows with a device whose second function is an audio controller: skipped \((no AMD processor|Windows does not get through a start at this depth on this)' "$STAGES"; then
+            missing=1
+        fi
+        if    has_part pmrwinhost39 && ! grep -q '^pmrwinhost39/win-bigbar: Windows starts with the drive.*: ok' "$STAGES" \
+           && ! grep -q -E '^runner/setup: Windows with a drive which has four gigabytes of memory, on a processor with 39 bits of physical address: skipped \((no AMD processor|Windows does not get through a start at this depth on this)' "$STAGES"; then
             missing=1
         fi
         if    has_part pmrwinhost && ! grep -q '^pmrwinhost/win-bigbar: Windows starts with the drive.*: ok' "$STAGES" \
@@ -835,6 +852,11 @@ run_simhost() # <name in the results> <phases> <seconds to wait for a guest> <wa
             sudo bash "$SIM/host-agent.sh" "$OUT/$where" "$qmp" "$limit" "$funcs" "$slotport" &
             ;;
     esac
+    # A part whose name ends in 39 has a machine whose processor tells of 39
+    # bits of physical address, whatever the processor of the runner has.
+    case "$where" in
+        *39) cpu="$cpu,host-phys-bits=on,host-phys-bits-limit=39" ;;
+    esac
     t0=$(date +%s)
     sudo timeout -k 30 "$limit" qemu-system-x86_64 \
         -machine q35,kernel-irqchip=split -accel kvm -cpu "$cpu" -smp 4 -m "$mem" \
@@ -1036,6 +1058,13 @@ if has_part pmrhost; then
     fi
 fi
 
+if has_part pmrhost39; then
+    note "Part 2k: the same on a processor with 39 bits of physical address"
+    if part_simhost_prepare; then
+        run_simhost pmrhost39 hotplug,startempty 600 5 3000 "" pmr
+    fi
+fi
+
 
 # Windows as the guest.  The image is the evaluation version of Windows Server
 # which Microsoft offers for download to everybody, for trying it out for 180
@@ -1232,6 +1261,11 @@ fi
 if has_part pmrwinhost; then
     note "Part 4d: Windows and a drive with four gigabytes of memory"
     part_winhost pmrwinhost pmr "Windows with a drive which has four gigabytes of memory" win-bigbar
+fi
+
+if has_part pmrwinhost39; then
+    note "Part 4e: the same on a processor with 39 bits of physical address"
+    part_winhost pmrwinhost39 pmr "Windows with a drive which has four gigabytes of memory, on a processor with 39 bits of physical address" win-bigbar
 fi
 
 sudo chmod -R a+rX "$OUT" 2> /dev/null

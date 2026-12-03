@@ -9,7 +9,7 @@
 #   sh hw/inventory.sh            writes hw-out/inventory.txt and shows it
 #
 # See hw/README.md.
-VERSION=2
+VERSION=3
 here=$(cd "$(dirname "$0")" && pwd)
 # A test of the scripts themselves puts the result elsewhere.
 out=${HW_OUT:-$here/../hw-out}
@@ -29,6 +29,9 @@ first() { sed -n '1p' "$1" 2> /dev/null; }
     kv arch "$(uname -m)"
     kv cpu "$(sed -n 's/^model name[^:]*: *//p' /proc/cpuinfo | sed -n '1p')"
     kv cpu-threads "$(grep -c '^processor' /proc/cpuinfo)"
+    # The bits of physical address: the firmware of a VM goes by them when it
+    # sets memory aside for a port with an empty slot.
+    kv cpu-address-bits "$(awk -F: '/^address sizes/ { gsub(/^ +/, "", $2); print $2; exit }' /proc/cpuinfo)"
     virt=none
     grep -q -w vmx /proc/cpuinfo && virt=vmx
     grep -q -w svm /proc/cpuinfo && virt=svm

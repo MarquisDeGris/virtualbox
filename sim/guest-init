@@ -29,13 +29,16 @@ kmsg()
 {
     kall=$(dmesg | wc -l)
     if [ "$kall" -gt "$kseen" ]; then
-        dmesg | sed -n "$((kseen + 1)),${kall}p" | grep -E '_OSC|PNP0A0|pciehp|nvme|AER|DPC|Timeout|nobody cared|Disabling IRQ|no space|failed to assign|can.t assign' \
+        dmesg | sed -n "$((kseen + 1)),${kall}p" | grep -E '_OSC|PNP0A0|pciehp|nvme|AER|DPC|Timeout|nobody cared|Disabling IRQ|no space|failed to assign|can.t assign|can.t claim' \
             | cut -c1-200 | while read -r l; do say "k: $l"; done
         kseen=$kall
     fi
 }
 
 say "UP $(uname -r)"
+# How many bits of physical address the processor of the VM tells of: the
+# firmware of the VM places memory of devices by that.
+say "CPU$(awk -F: '/^address sizes/ { print $2; exit }' /proc/cpuinfo)"
 
 for m in $(cat /modules.list 2> /dev/null); do
     insmod "/modules/$m" || say "insmod $m failed"
