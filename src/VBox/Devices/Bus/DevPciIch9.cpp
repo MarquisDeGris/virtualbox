@@ -1932,6 +1932,110 @@ static int ich9pciBiosInitDeviceGetRegions(PPDMPCIDEV pPciDev)
     }
 }
 
+/**
+ * Whether a device doesn't answer the fake PCI BIOS: all ones where its vendor ID would be.
+ *
+ * That is a function of a device of the host which isn't in its hot-plug capable slot at the
+ * moment, see DevPciVfio.cpp.  It is registered with the bus all the same, with the regions it
+ * has when it is there, and reads like an empty slot until it comes.
+ */
+DECLINLINE(bool) ich9pciBiosIsDeviceAbsent(PPDMPCIDEV pPciDev)
+{
+    return devpciR3GetWord(pPciDev, VBOX_PCI_VENDOR_ID) == UINT16_C(0xffff);
+}
+
+/**
+ * Sets address space aside for the I/O port regions and for the memory regions which aren't
+ * prefetchable of a device which isn't there, see ich9pciBiosIsDeviceAbsent().
+ *
+ * Nothing is written to the device, there is nothing to write to.  What this is for is the
+ * bridge in front of it: the windows of a bridge are made of what the devices behind it were
+ * given, so with this they have room for the device, and a guest places the regions of the
+ * device in them when it comes.  That is how the firmware of a PC leaves a port which something
+ * can be plugged into later.  Without it the port would be left with all its windows closed, and
+ * the guest would have to find the address space when the device comes, which not every guest
+ * does for the gigabytes of memory a graphics card has.
+ *
+ * The regions are known by what the device registered.  They cannot be asked for through the
+ * BARs, the way ich9pciBiosInitDeviceBARs() does it with a device which is there.
+ *
+ * The prefetchable memory regions are for ich9pciBiosInitAbsentDevicePrefetchable().
+ */
+static void ich9pciBiosInitAbsentDevice(PDEVPCIROOT pPciRoot, PDEVPCIBUS pBus, PPDMPCIDEV pPciDev)
+{
+    for (unsigned iRegion = 0; iRegion < VBOX_PCI_NUM_REGIONS - 1 /* not the ROM */; iRegion++)
+    {
+        PCIIOREGION const *pRegion  = &pPciDev->Int.s.aIORegions[iRegion];
+        uint64_t const     cbRegion = pRegion->size;
+        bool const         fIsPio   = RT_BOOL(pRegion->type & PCI_ADDRESS_SPACE_IO);
+        bool const         f64Bit   = !fIsPio && (pRegion->type & PCI_ADDRESS_SPACE_BAR64);
+        if (   cbRegion
+            && (   fIsPio
+                || !(pRegion->type & PCI_ADDRESS_SPACE_MEM_PREFETCH)))
+        {
+            /* Where ich9pciBiosInitDeviceBARs() would place it, below 4 GB whatever the BAR can
+               take: the window of a bridge for memory which isn't prefetchable ends there. */
+            uint32_t      *puNext = fIsPio ? &pPciRoot->uPciBiosIo : &pPciRoot->uPciBiosMmio;
+            uint64_t const uNew   = (*puNext + cbRegion - 1) & ~(cbRegion - 1);
+            bool const     fFits  = fIsPio
+                                  ? uNew + cbRegion <= UINT32_C(0x10000)
+                                  : uNew && uNew + cbRegion - 1 < UINT32_C(0xfec00000);
+            if (fFits)
+                *puNext = (uint32_t)(uNew + cbRegion);
+            else
+                LogRel(("PCI: no space left to set aside for BAR%u of device %u/%u/%u, which isn't in its slot\n",
+                        iRegion, pBus->iBus, pPciDev->uDevFn >> 3, pPciDev->uDevFn & 7));
+        }
+        if (f64Bit)
+            iRegion++; /* The upper half of the BAR. */
+    }
+}
+
+/**
+ * Sets address space aside for the prefetchable memory regions of a device which isn't there,
+ * see ich9pciBiosInitAbsentDevice().
+ *
+ * @returns Whether a region cannot be placed where it is asked for, as
+ *          ich9pciBiosInitDevicePrefetchableBARs() tells it; the caller tries the other place then.
+ * @param   pPciRoot    The PCI root bus.
+ * @param   pPciDev     The device.
+ * @param   fUse64Bit   Whether the regions go above 4 GB.
+ */
+static bool ich9pciBiosInitAbsentDevicePrefetchable(PDEVPCIROOT pPciRoot, PPDMPCIDEV pPciDev, bool fUse64Bit)
+{
+    for (unsigned iRegion = 0; iRegion < VBOX_PCI_NUM_REGIONS - 1 /* not the ROM */; iRegion++)
+    {
+        PCIIOREGION const *pRegion  = &pPciDev->Int.s.aIORegions[iRegion];
+        uint64_t const     cbRegion = pRegion->size;
+        bool const         fIsPio   = RT_BOOL(pRegion->type & PCI_ADDRESS_SPACE_IO);
+        bool const         f64Bit   = !fIsPio && (pRegion->type & PCI_ADDRESS_SPACE_BAR64);
+        if (   cbRegion
+            && !fIsPio
+            && (pRegion->type & PCI_ADDRESS_SPACE_MEM_PREFETCH))
+        {
+            if (!fUse64Bit)
+            {
+                uint64_t const uNew = (pPciRoot->uPciBiosMmio + cbRegion - 1) & ~(cbRegion - 1);
+                if (   !uNew
+                    || uNew + cbRegion - 1 >= UINT32_C(0xfec00000))
+                    return true;
+                pPciRoot->uPciBiosMmio = (uint32_t)(uNew + cbRegion);
+            }
+            else
+            {
+                /* A BAR of 32 bits cannot be given an address up there. */
+                if (!f64Bit)
+                    return true;
+                uint64_t const uNew = (pPciRoot->uPciBiosMmio64 + cbRegion - 1) & ~(cbRegion - 1);
+                pPciRoot->uPciBiosMmio64 = uNew + cbRegion;
+            }
+        }
+        if (f64Bit)
+            iRegion++; /* The upper half of the BAR. */
+    }
+    return false;
+}
+
 static void ich9pciBiosInitDeviceBARs(PPDMDEVINS pDevIns, PDEVPCIROOT pPciRoot, PDEVPCIBUS pBus, PPDMPCIDEV pPciDev)
 {
     int cRegions = ich9pciBiosInitDeviceGetRegions(pPciDev);
@@ -2228,8 +2332,12 @@ static bool ich9pciBiosInitAllDevicesPrefetchableOnBus(PPDMDEVINS pDevIns, PDEVP
 
         Log(("BIOS init device (prefetch): %02x:%02x.%d\n", pBus->iBus, uDevFn >> 3, uDevFn & 7));
 
-        /* prefetchable memory mappings */
-        bool fRes = ich9pciBiosInitDevicePrefetchableBARs(pDevIns, pPciRoot, pBus, pPciDev, fUse64Bit, fDryrun);
+        /* prefetchable memory mappings, or room for them where the device isn't there */
+        bool fRes;
+        if (!ich9pciBiosIsDeviceAbsent(pPciDev))
+            fRes = ich9pciBiosInitDevicePrefetchableBARs(pDevIns, pPciRoot, pBus, pPciDev, fUse64Bit, fDryrun);
+        else
+            fRes = ich9pciBiosInitAbsentDevicePrefetchable(pPciRoot, pPciDev, fUse64Bit);
         if (fRes)
         {
             Assert(fDryrun);
@@ -2269,6 +2377,15 @@ static void ich9pciBiosInitAllDevicesOnBus(PPDMDEVINS pDevIns, PDEVPCIROOT pPciR
             continue;
 
         Log(("BIOS init device: %02x:%02x.%d\n", pBus->iBus, uDevFn >> 3, uDevFn & 7));
+
+        /* A device which isn't there, behind a port with a hot-plug capable slot: nothing of
+           it can be set up.  The port is given room for what the device has when it comes. */
+        if (ich9pciBiosIsDeviceAbsent(pPciDev))
+        {
+            if (pBus->iBus != 0)
+                ich9pciBiosInitAbsentDevice(pPciRoot, pBus, pPciDev);
+            continue;
+        }
 
         /* default memory mappings */
         ich9pciBiosInitDeviceBARs(pDevIns, pPciRoot, pBus, pPciDev);

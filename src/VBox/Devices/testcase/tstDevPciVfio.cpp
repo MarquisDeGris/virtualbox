@@ -6083,6 +6083,265 @@ static void tstSlotStartEmpty(void)
 
 
 /**
+ * The windows of the root port: the first and the last address of each.  The
+ * first is above the last for a window which is closed.
+ */
+typedef struct TSTPORTWINDOWS
+{
+    uint32_t uIoFirst;
+    uint32_t uIoLast;
+    uint32_t uMemFirst;
+    uint32_t uMemLast;
+    uint64_t uPrefFirst;
+    uint64_t uPrefLast;
+} TSTPORTWINDOWS;
+
+
+/** Reads the windows of the root port from its registers. */
+static void tstPortGetWindows(TSTPORTWINDOWS *pWin)
+{
+    pWin->uIoFirst   =  (tstPortCfgRead(VBOX_PCI_IO_BASE, 1)  & UINT32_C(0xf0)) << 8;
+    pWin->uIoLast    = ((tstPortCfgRead(VBOX_PCI_IO_LIMIT, 1) & UINT32_C(0xf0)) << 8) | UINT32_C(0xfff);
+    pWin->uMemFirst  =  (tstPortCfgRead(VBOX_PCI_MEMORY_BASE, 2)  & UINT32_C(0xfff0)) << 16;
+    pWin->uMemLast   = ((tstPortCfgRead(VBOX_PCI_MEMORY_LIMIT, 2) & UINT32_C(0xfff0)) << 16) | UINT32_C(0xfffff);
+    pWin->uPrefFirst = RT_MAKE_U64( (tstPortCfgRead(VBOX_PCI_PREF_MEMORY_BASE, 2)  & UINT32_C(0xfff0)) << 16,
+                                   tstPortCfgRead(VBOX_PCI_PREF_BASE_UPPER32, 4));
+    pWin->uPrefLast  = RT_MAKE_U64(((tstPortCfgRead(VBOX_PCI_PREF_MEMORY_LIMIT, 2) & UINT32_C(0xfff0)) << 16) | UINT32_C(0xfffff),
+                                   tstPortCfgRead(VBOX_PCI_PREF_LIMIT_UPPER32, 4));
+}
+
+
+/** Closes the windows of the root port, as a guest can and as the firmware does for a port with nothing behind it. */
+static void tstPortCloseWindows(void)
+{
+    tstPortCfgWrite(VBOX_PCI_IO_BASE, 0xf0, 1);
+    tstPortCfgWrite(VBOX_PCI_IO_LIMIT, 0x00, 1);
+    tstPortCfgWrite(VBOX_PCI_MEMORY_BASE, 0xfff0, 2);
+    tstPortCfgWrite(VBOX_PCI_MEMORY_LIMIT, 0x0000, 2);
+    tstPortCfgWrite(VBOX_PCI_PREF_MEMORY_BASE, 0xfff0, 2);
+    tstPortCfgWrite(VBOX_PCI_PREF_MEMORY_LIMIT, 0x0000, 2);
+    tstPortCfgWrite(VBOX_PCI_PREF_BASE_UPPER32, 0, 4);
+    tstPortCfgWrite(VBOX_PCI_PREF_LIMIT_UPPER32, 0, 4);
+}
+
+
+/**
+ * Has the firmware of the VM set up the PCI buses.  The BIOS and the EFI
+ * firmware of a VM leave that to the root bus, with a write to a port of it.
+ */
+static void tstFirmwarePciInit(void)
+{
+    RTTESTI_CHECK(tstPdmIsIoPortMapped(0x410));
+    RTTESTI_CHECK_RC(tstPdmIoPortWrite(0x410, UINT32_C(19200509), 4), VINF_SUCCESS);
+}
+
+
+/**
+ * Checks that a BAR of a function behind the root port has an address inside
+ * the window of the port which is for its kind.
+ */
+static void tstSlotFirmwareCheckBar(unsigned uLine, unsigned iVariant, uint8_t uFun, unsigned iBar, uint64_t cbBar,
+                                    TSTPORTWINDOWS const *pWin)
+{
+    uint32_t const u32Lo = tstPdmPciCfgRead(TSTPORT_SEC_BUS, uFun, VBOX_PCI_BASE_ADDRESS_0 + iBar * 4, 4);
+    uint64_t       uFirst;
+    uint64_t       uWinFirst;
+    uint64_t       uWinLast;
+    if (u32Lo & PCI_ADDRESS_SPACE_IO)
+    {
+        uFirst    = u32Lo & ~UINT32_C(0x3);
+        uWinFirst = pWin->uIoFirst;
+        uWinLast  = pWin->uIoLast;
+    }
+    else
+    {
+        uFirst = u32Lo & ~UINT32_C(0xf);
+        if (u32Lo & PCI_ADDRESS_SPACE_BAR64)
+            uFirst |= (uint64_t)tstPdmPciCfgRead(TSTPORT_SEC_BUS, uFun, VBOX_PCI_BASE_ADDRESS_0 + (iBar + 1) * 4, 4) << 32;
+        bool const fPrefetch = RT_BOOL(u32Lo & PCI_ADDRESS_SPACE_MEM_PREFETCH);
+        uWinFirst = fPrefetch ? pWin->uPrefFirst : pWin->uMemFirst;
+        uWinLast  = fPrefetch ? pWin->uPrefLast  : pWin->uMemLast;
+    }
+    if (   !uFirst
+        || uFirst < uWinFirst
+        || uFirst + cbBar - 1 > uWinLast)
+        RTTestIFailed("line %u: variant %u: BAR%u of function %u is at %#RX64 with %#RX64 bytes, the window is %#RX64..%#RX64\n",
+                      uLine, iVariant, iBar, uFun, uFirst, cbBar, uWinFirst, uWinLast);
+}
+
+
+/**
+ * The firmware and a slot which is empty when it sets up the PCI buses.
+ *
+ * The windows of a port are made of what is behind it, and a device which
+ * isn't in its slot cannot be asked what it has.  The port is to be left with
+ * windows which have room for the device all the same, the ones it is given
+ * when the device is there: a guest places the device in them when it comes,
+ * and need not find address space for the port then, which not every guest
+ * does for the memory a graphics card has.
+ */
+static void tstSlotFirmware(void)
+{
+    RTTestISub("Hot-plug slot: the firmware leaves room for a device which isn't there");
+
+    static TSTVFIODEVCFG s_aModels[2]; /* Too big for the stack. */
+    for (unsigned iVariant = 0; iVariant < 4; iVariant++)
+    {
+        /*
+         * The device.
+         *   0: memory, I/O ports, and prefetchable memory with a BAR of 64 bits which has room below 4 GB.
+         *   1: the same with half a gigabyte of prefetchable memory, for which there is no room below 4 GB
+         *      in this VM, so it goes above.
+         *   2: two functions, the first with prefetchable memory which has a BAR of 32 bits, the second
+         *      with prefetchable memory which has one of 64 bits.
+         *   3: nothing but memory which isn't prefetchable, with a BAR of 64 bits.
+         */
+        uint32_t const cFuns = iVariant == 2 ? 2 : 1;
+        tstModelInitDefault(&s_aModels[0]);
+        if (iVariant <= 1)
+        {
+            tstModelSetBar(&s_aModels[0], 1, TST_IOBAR_SIZE, PCI_ADDRESS_SPACE_IO);
+            tstModelSetBar(&s_aModels[0], 2, iVariant == 0 ? _1M : _512M,
+                           PCI_ADDRESS_SPACE_MEM | PCI_ADDRESS_SPACE_BAR64 | PCI_ADDRESS_SPACE_MEM_PREFETCH);
+        }
+        else if (iVariant == 2)
+        {
+            tstModelSetBar(&s_aModels[0], 2, _16M, PCI_ADDRESS_SPACE_MEM | PCI_ADDRESS_SPACE_MEM_PREFETCH);
+            tstModelInit(&s_aModels[1], "/dev/vfio/devices/vfio1", 0x04 /* multimedia */, 0x03 /* audio device */);
+            tstModelSetU16(&s_aModels[1], VBOX_PCI_DEVICE_ID, TST_DEVICE_ID + 1);
+            tstModelSetBar(&s_aModels[1], 0, _16K, PCI_ADDRESS_SPACE_MEM);
+            tstModelSetBar(&s_aModels[1], 2, _2M,
+                           PCI_ADDRESS_SPACE_MEM | PCI_ADDRESS_SPACE_BAR64 | PCI_ADDRESS_SPACE_MEM_PREFETCH);
+            tstModelAddExpCap(&s_aModels[1], TST_EXP_CAP_OFF);
+        }
+        else
+            tstModelSetBar(&s_aModels[0], 0, TST_BAR0_SIZE, PCI_ADDRESS_SPACE_MEM | PCI_ADDRESS_SPACE_BAR64);
+
+        /*
+         * With the device there the firmware places its BARs and gives the port
+         * windows which have them.
+         */
+        PCIVFIOFUNLAYOUT aLayouts[2];
+        TSTPORTWINDOWS   WinThere;
+        RT_ZERO(aLayouts);
+        RT_ZERO(WinThere);
+        PTSTVFIODEV apDevs[2]   = { NULL, NULL };
+        PPDMDEVINS  pDevInsPort = NULL;
+        PPDMDEVINS  pDevInsDev  = NULL;
+        int rc = tstSlotFixtureSetup(s_aModels, cFuns, apDevs, &pDevInsPort, &pDevInsDev);
+        if (RT_SUCCESS(rc))
+        {
+            for (uint32_t i = 0; i < cFuns; i++)
+                RTTESTI_CHECK_RC(tstDevQueryLayout(pDevInsDev, i, &aLayouts[i]), VINF_SUCCESS);
+            tstPortCloseWindows();
+            tstFirmwarePciInit();
+            tstPortGetWindows(&WinThere);
+            for (uint32_t i = 0; i < cFuns; i++)
+                for (unsigned iBar = 0; iBar < RT_ELEMENTS(aLayouts[i].aBars); iBar++)
+                    if (aLayouts[i].aBars[iBar].cb)
+                    {
+                        tstSlotFirmwareCheckBar(__LINE__, iVariant, (uint8_t)i, iBar, aLayouts[i].aBars[iBar].cb, &WinThere);
+                        if (aLayouts[i].aBars[iBar].f64Bit)
+                            iBar++;
+                    }
+
+            /* What each variant is about. */
+            bool const fIoOpen   = WinThere.uIoFirst   <= WinThere.uIoLast;
+            bool const fMemOpen  = WinThere.uMemFirst  <= WinThere.uMemLast;
+            bool const fPrefOpen = WinThere.uPrefFirst <= WinThere.uPrefLast;
+            RTTESTI_CHECK_MSG(fMemOpen, ("variant %u\n", iVariant));
+            RTTESTI_CHECK_MSG(fIoOpen == (iVariant <= 1), ("variant %u\n", iVariant));
+            RTTESTI_CHECK_MSG(fPrefOpen == (iVariant <= 2), ("variant %u\n", iVariant));
+            if (iVariant == 0 || iVariant == 2)
+                RTTESTI_CHECK_MSG(WinThere.uPrefLast < _4G, ("variant %u: %#RX64\n", iVariant, WinThere.uPrefLast));
+            if (iVariant == 1)
+                RTTESTI_CHECK_MSG(   WinThere.uPrefFirst >= _4G
+                                  && WinThere.uPrefLast - WinThere.uPrefFirst + 1 >= _512M,
+                                  ("%#RX64..%#RX64\n", WinThere.uPrefFirst, WinThere.uPrefLast));
+        }
+        tstFixtureTeardown();
+        if (RT_FAILURE(rc))
+            continue;
+
+        /*
+         * Without the device the port is left with the same windows, and nothing
+         * has become of the device which isn't there.
+         */
+        g_paTstLayouts      = aLayouts;
+        g_fTstDevicesAbsent = RT_BIT_32(cFuns) - 1;
+        rc = tstSlotFixtureSetup(s_aModels, cFuns, apDevs, &pDevInsPort, &pDevInsDev);
+        g_paTstLayouts      = NULL;
+        g_fTstDevicesAbsent = 0;
+        if (RT_SUCCESS(rc))
+        {
+            TSTPORTWINDOWS WinEmpty;
+            tstPortCloseWindows();
+            tstFirmwarePciInit();
+            tstPortGetWindows(&WinEmpty);
+            RTTESTI_CHECK_MSG(!memcmp(&WinEmpty, &WinThere, sizeof(WinEmpty)),
+                              ("variant %u: I/O %#RX32..%#RX32, memory %#RX32..%#RX32, prefetchable %#RX64..%#RX64;"
+                               " with the device there %#RX32..%#RX32, %#RX32..%#RX32, %#RX64..%#RX64\n", iVariant,
+                               WinEmpty.uIoFirst, WinEmpty.uIoLast, WinEmpty.uMemFirst, WinEmpty.uMemLast,
+                               WinEmpty.uPrefFirst, WinEmpty.uPrefLast,
+                               WinThere.uIoFirst, WinThere.uIoLast, WinThere.uMemFirst, WinThere.uMemLast,
+                               WinThere.uPrefFirst, WinThere.uPrefLast));
+            RTTESTI_CHECK_MSG(tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, VBOX_PCI_VENDOR_ID, 2) == 0xffff, ("variant %u\n", iVariant));
+            RTTESTI_CHECK_MSG(!(tstPortCfgRead(TSTPORT_SLTSTA, 2) & VBOX_PCI_EXP_SLTSTA_PRES), ("variant %u\n", iVariant));
+            for (uint32_t i = 0; i < cFuns; i++)
+                RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenCount(apDevs[i]) == 0, ("variant %u, function %u\n", iVariant, i));
+
+            /*
+             * The device comes, and the guest places BAR0 of its first function
+             * at the start of the window the firmware left: it reaches the
+             * memory of the device there.
+             */
+            for (uint32_t i = 0; i < cFuns; i++)
+                tstVfioKrnlDevSetGone(apDevs[i], false);
+            RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VINF_SUCCESS);
+            tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED | TSTPORT_SLTCTL_ENABLES, 2);
+            tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+            RTTESTI_CHECK_MSG(devpciR3HotPlugSlotIsLinkUp(pDevInsPort), ("variant %u\n", iVariant));
+            RTTESTI_CHECK_MSG(tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, VBOX_PCI_VENDOR_ID, 2) == TST_VENDOR_ID, ("variant %u\n", iVariant));
+            tstPdmPciCfgWrite(TSTPORT_SEC_BUS, 0, VBOX_PCI_BASE_ADDRESS_0, WinEmpty.uMemFirst, 4);
+            if (iVariant == 3)
+                tstPdmPciCfgWrite(TSTPORT_SEC_BUS, 0, VBOX_PCI_BASE_ADDRESS_1, 0, 4);
+            tstPdmPciCfgWrite(TSTPORT_SEC_BUS, 0, VBOX_PCI_COMMAND, VBOX_PCI_COMMAND_MEMORY | VBOX_PCI_COMMAND_MASTER, 2);
+            uint32_t *pau32Bar0 = (uint32_t *)tstVfioKrnlDevGetRegionPtr(apDevs[0], VFIO_PCI_BAR0_REGION_INDEX);
+            RTTESTI_CHECK(pau32Bar0 != NULL);
+            if (pau32Bar0)
+            {
+                pau32Bar0[5] = UINT32_C(0x5107f00d) + iVariant;
+                uint32_t u32 = 0;
+                RTTESTI_CHECK_RC(tstPdmPhysRead(WinEmpty.uMemFirst + 20, &u32, sizeof(u32)), VINF_SUCCESS);
+                RTTESTI_CHECK_MSG(u32 == UINT32_C(0x5107f00d) + iVariant, ("variant %u: read %#RX32\n", iVariant, u32));
+            }
+
+            /*
+             * The device goes, the VM is reset with the slot empty, and the
+             * firmware leaves the port as before.
+             */
+            RTTESTI_CHECK_RC(tstDevSlotDetach(pDevInsDev, 0 /*cMsWait*/, true /*fForce*/), VINF_SUCCESS);
+            tstPdmReset();
+            tstPortCloseWindows();
+            tstFirmwarePciInit();
+            TSTPORTWINDOWS WinAgain;
+            tstPortGetWindows(&WinAgain);
+            RTTESTI_CHECK_MSG(!memcmp(&WinAgain, &WinThere, sizeof(WinAgain)),
+                              ("variant %u: I/O %#RX32..%#RX32, memory %#RX32..%#RX32, prefetchable %#RX64..%#RX64\n", iVariant,
+                               WinAgain.uIoFirst, WinAgain.uIoLast, WinAgain.uMemFirst, WinAgain.uMemLast,
+                               WinAgain.uPrefFirst, WinAgain.uPrefLast));
+            RTTESTI_CHECK_MSG(tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, VBOX_PCI_VENDOR_ID, 2) == 0xffff, ("variant %u\n", iVariant));
+
+            RTTESTI_CHECK_MSG(tstVfioKrnlGetViolationCount() == 0,
+                              ("variant %u: %u request(s) to the kernel which are out of bounds\n", iVariant,
+                               tstVfioKrnlGetViolationCount()));
+        }
+        tstFixtureTeardown();
+    }
+}
+
+
+/**
  * Checks that the guest reaches the device in the slot through the legacy VGA
  * ranges: both ranges of I/O ports and the video memory, reading and writing.
  *
@@ -9369,6 +9628,7 @@ int main()
     tstSlotAttach();
     tstSlotIrqLeftOver();
     tstSlotStartEmpty();
+    tstSlotFirmware();
     tstSlotVga();
     tstSlotLostAddresses();
     tstErrorHold();
