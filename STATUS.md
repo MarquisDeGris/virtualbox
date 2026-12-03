@@ -14,7 +14,7 @@ Updated: 2026-11-27
 | Notes and CI branch | `meta` (this branch, default branch of the fork) |
 | Merge request | [#1](https://github.com/MarquisDeGris/virtualbox/pull/1), inside this fork, marked ready for the hardware test: WP0 to WP7 |
 | Merge requests for the released lines | [#2](https://github.com/MarquisDeGris/virtualbox/pull/2): `pci-passthrough-hotplug-7.2-kvm` against `VBox-7.2`. [#3](https://github.com/MarquisDeGris/virtualbox/pull/3): `backports-7.1` against `VBox-7.1`, nothing of the passthrough work, what the 7.2 line received and 7.1 did not. [#4](https://github.com/MarquisDeGris/virtualbox/pull/4): `pci-passthrough-hotplug-7.1-kvm` against `VBox-7.1` |
-| Merge requests for requests of the upstream tracker | [#5](https://github.com/MarquisDeGris/virtualbox/pull/5): `feat/modifyvm-graphics-order` against `main`. [#6](https://github.com/MarquisDeGris/virtualbox/pull/6): `feat/doc-3d-object-memory` against `main`. [#8](https://github.com/MarquisDeGris/virtualbox/pull/8): `feat/nvram-firmware-setup` against `main`. [#9](https://github.com/MarquisDeGris/virtualbox/pull/9): `fix/doc-modifymedium-compact` against `main`, for a report and not a request. [#10](https://github.com/MarquisDeGris/virtualbox/pull/10): `feat/gim-kvm-clock-option` against `main`. [#11](https://github.com/MarquisDeGris/virtualbox/pull/11): `feat/autorun-x-terminal-emulator` against `main`. Nothing of the passthrough work in any of them. See "Requests from the tracker of upstream" |
+| Merge requests for requests of the upstream tracker | [#5](https://github.com/MarquisDeGris/virtualbox/pull/5): `feat/modifyvm-graphics-order` against `main`. [#6](https://github.com/MarquisDeGris/virtualbox/pull/6): `feat/doc-3d-object-memory` against `main`. [#8](https://github.com/MarquisDeGris/virtualbox/pull/8): `feat/nvram-firmware-setup` against `main`. [#9](https://github.com/MarquisDeGris/virtualbox/pull/9): `fix/doc-modifymedium-compact` against `main`, for a report and not a request. [#10](https://github.com/MarquisDeGris/virtualbox/pull/10): `feat/gim-kvm-clock-option` against `main`. [#11](https://github.com/MarquisDeGris/virtualbox/pull/11): `feat/autorun-x-terminal-emulator` against `main`. [#12](https://github.com/MarquisDeGris/virtualbox/pull/12): `feat/doc-log-time-stamps` against `main`. Nothing of the passthrough work in any of them. See "Requests from the tracker of upstream" |
 | Issues in the tracker of upstream | [999](https://github.com/VirtualBox/virtualbox/issues/999): the work, since 2026-11-23. [1008](https://github.com/VirtualBox/virtualbox/issues/1008): two things read in the interrupt code of `main`, not tried. [1009](https://github.com/VirtualBox/virtualbox/issues/1009): two defects of Main, shown with `main` as it is, with the two commits which put them right. Both since 2026-11-26. [1012](https://github.com/VirtualBox/virtualbox/issues/1012): the timers of the KVM backend of `main`, which make a Linux guest without `kvm-clock` slow, shown with `main` as it is, since 2026-11-27. [1013](https://github.com/VirtualBox/virtualbox/issues/1013): what a VM with `ExposeVga` says on a host whose kernel gives no legacy VGA ranges away, shown with `main` as it is, since 2026-11-27 |
 | Throwaway branches | `scratch/*` (tests against the unmodified device, used as evidence) |
 
@@ -3746,7 +3746,24 @@ function, and went on when half of that line had arrived: without the
 number of the problem, which this Windows has for an audio controller
 at all times, as it has no driver for one. The line was complete a
 moment later and is the one of run 394. The script waits for the
-number now; the part was not run again for that.
+number now, and the part passes with that in run 416.
+
+Run 416 (2026-11-28, `allsim`, with every check of the parts with the
+Linux guest counting, `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b`,
+120 minutes, Intel Xeon Platinum 8573C) is the whole simulation on the
+head with all of this, thirteen parts: 771 checks pass, none fails, 4
+are left out with their reasons as before. Eight of the parts have the
+host report its two errors, with the Linux guest and with Windows, a
+device of one function and of two, and one behind a switch: sixteen
+times the device is held on to, between 2000 and 2106 ms after it was
+told to keep quiet, has its addresses and goes into the guest again.
+The parts in which the host wants a device back, takes it and brings
+it back go through the path the second commit changed. The check of
+the script which failed in run 411 passes. Run 417 (the same day,
+`sim`, every check counting, `pci-passthrough-hotplug-v1` @
+`177dc429`, 132 minutes, Intel Xeon 6975P-C) is the same for the head
+of the merge request with the Linux guest, ten parts: 500 pass, none
+fails, 5 are left out as before.
 
 Before this change the device came back to a guest as one it could
 not start once, in run 389, and not in the other rounds with such an
@@ -3899,6 +3916,7 @@ is for VMs without a card of their own.
 | 881, 936 (reported as bugs) | the size of a screen does not follow the window with the Guest Additions in a guest with Wayland | looked at on 2026-11-24, not taken up: it takes a guest with a desktop and the Guest Additions, which the simulation does not have |
 | 580 | the KVM interface for a guest without its clock | done, merge request [#10](https://github.com/MarquisDeGris/virtualbox/pull/10): a configuration value, `VBoxInternal/GIM/KVM/Clock`, see below. The manual says to leave the clock offered on a Linux host with KVM, for what the checks showed of the KVM backend of upstream |
 | 979 | the installer of the Guest Additions to find the terminal emulator of a Debian system, `x-terminal-emulator`, for desktops whose own the script does not know | done, merge request [#11](https://github.com/MarquisDeGris/virtualbox/pull/11): one entry in the list of the script, tried last; tried here with emulators which are made up, see below |
+| 390, 131 | time stamps in the logs, by which the time of day is meant | a text for the manual, merge request [#12](https://github.com/MarquisDeGris/virtualbox/pull/12): what the time in front of a line is, and how to have the time of day there with what the logger has, see below. A setting for it, or a date, is not in it |
 
 The tracker also has 20 open bugs about 3D. Nearly all need a graphics
 card and a certain host to be seen, which the runners do not have.
@@ -4180,6 +4198,25 @@ the name of the one terminal emulator of Linux Mint, which the name of
 the system covers, and a place before `xterm`, which would change what
 happens today on a system with both.
 
+**Requests 390 and 131** (`feat/doc-log-time-stamps` @ `94c480ce`, one
+commit on `main`, written on 2026-11-28, merge request #12 since
+2026-12-03). Users ask for time stamps in the logs, and mean the time
+of day: each line of a log begins with the time since its process was
+started. In the first of the two issues a developer names the way
+there is, the environment variable `VBOX_RELEASE_LOG_FLAGS` with
+`time`, and says that the default is what the developers want; the
+user answers that this is to be found nowhere. So it is a text for the
+manual, three paragraphs and a command in "Collecting Debugging
+Information": what the time in front of a line is, that the line `Log
+opened` has the date and the time in UTC, and how to have the time of
+day in front of every line, for one VM with `VBoxManage startvm
+--putenv`, for a VM which is running with `debugvm logflags`, and for
+the log of `VBoxSVC` with its own variable. It was read in the source
+of the logger and of Main, and tried by a phase of the simulation
+written for it (`logtime`, on the runner): in run 418 a VM started that way has the time of day in front of all 2300 lines of its log, and it is the time which the line `Log opened` tells. Not in it: a
+setting, the time of day as the default, or a date in front of each
+line, for which the logger has no flag.
+
 **The tracker was read up to issue 1015 on 2026-11-28.** New since
 1004: a Linux guest with kernel 7.3 and the Guest Additions which
 hangs, on a Windows host with Hyper-V (1005); a crash of the user
@@ -4193,6 +4230,24 @@ them is small and can be tried here as it stands. The last one is about
 taking a snapshot of a running VM and cancelling that, which
 `VBoxManage` and the simulation can do without the user interface; it
 was not tried.
+
+**The tracker was read up to issue 1028 on 2026-12-03.** Nothing in it
+is a request which is small and can be tried here. Four reports of one
+reporter are about the KVM backend of upstream on a Linux host (1016
+to 1019, of 2026-11-29, closed by the reporter the same day, no word
+of a developer). Two of them say what this work has found and told as
+well: a guest which gets a level-triggered interrupt no more after a
+saved state was loaded, as the routes given to the kernel are not
+part of the state (1016; here the commit about the I/O APIC, which
+issue 1008 names), and the timers of the VM being served only when an
+EMT happens to leave the kernel (1018; here the commit about the
+timer and issue 1012). The other two are new to this work and about
+that backend alone: a reset of a VM with busy vCPUs which leaves the
+kernel's state of the vCPUs as it was (1017), and Windows with an
+emulated NVMe controller on pin interrupts in an interrupt storm, as
+the kernel picks the same vCPU every time for an interrupt meant for
+the one with the lowest priority (1019). Neither was looked for here;
+the lines for use have the backend of Cyberus Technology.
 
 ### The 7.1 line and what the 7.2 line received after it (2026-11-20)
 
@@ -4926,9 +4981,11 @@ harness since WP5, saved states since the fourth part of WP6.
    name: 798 and the manual text for 674 and 904 are merge requests,
    and so are 944 (the setup of the firmware) and the report 996 about
    the manual, since 2026-11-27 request 580 (the KVM interface
-   without its clock), and since 2026-11-28 request 979 (the terminal
+   without its clock), since 2026-11-28 request 979 (the terminal
    emulator of a Debian system for the installer of the Guest
-   Additions, merge request #11).
+   Additions, merge request #11), and since 2026-12-03 a text for the
+   manual about the time in the logs, which requests 390 and 131 are
+   about (merge request #12).
    What could follow, each small and to be tested without a graphics
    card: other requests about `VBoxManage` and about settings. The two
    large ones about 3D are not planned.
@@ -5213,6 +5270,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-11-28 | The random test of the slot runs twice, the second time with 30 ms for holding on to a device, 150 ms at most, and the host resetting the bus for half of the errors | It was the one random test in which nothing could go on while a device is held on to: what it checks after each operation went by a device being closed at once, so it ran like the tests before the change. The times are short for many operations to fall into them |
 | 2026-11-28 | A build for machines with real hardware is made and published now (`vbox-17f8e83b630c-3d`), though no run needed one | Three changes of 2026-11-27 are about what real hardware does and the simulation does not or seldom: a kernel without legacy VGA ranges for a card, a device left without its addresses, and holding on to a device through the kernel's reset. Whoever tests next should test with them |
 | 2026-11-28 | Request 979, one entry in a shell script, was tried with the shell on this machine and by no run of the workflow | The workflow builds no disk with Guest Additions and starts no installer, so a run would have built VirtualBox to try nothing of the change. The function was run with terminal emulators which are made up; a Debian system with its own shell has not run it, and the merge request says so |
+| 2026-11-28 | The whole simulation was run once more on the heads for use and for the merge request, though the parts with an error had passed | The second commit changed how a device is told to be gone when the host wants it back, which the parts with an error do not go through, and item 2 under Next asks for the simulation with every change to the code. Two long runs, none of which failed |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -5578,5 +5636,8 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 413 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | package, built with 3D acceleration | passed | 14 minutes, Intel Xeon 6975P-C. The package `vbox-17f8e83b630c-3d-ubuntu2404.tar.zst`, 154 MB, of the head with the changes of 2026-11-27: the testcase passes in the run with its 64 tests and four random ones, the release workflow published the package, and `hw/builds.txt` has it as the build which is fetched |
 | 414 | `pci-passthrough-hotplug-7.1-kvm` @ `8b96d45e` | tests | passed | 15 minutes, AMD EPYC 7763. The commit to the testcase on the 7.1 line with the KVM backend: 64 tests and four random ones |
 | 415 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | sim with the parts runner and barhost, strict | passed | 34 minutes, Intel Xeon 6975P-C. All 64 pass. The first run which fetches the package of run 413: the script gets the file which is listed, its VBoxManage runs, and the first test of the scripts for a machine with real hardware goes through its 15 checks with that build |
+| 416 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | allsim, strict for the parts with the Linux guest | passed | 120 minutes, Intel Xeon Platinum 8573C. 771 pass, none fails, 4 are left out with their reasons as before. The whole simulation, thirteen parts, on the head with the device held on to after an error and the other changes of 27 and 28 November: in the eight parts with an error the device is held on to sixteen times, has its addresses and goes into the guest again, with the Linux guest and with Windows. The check of the script which failed in run 411 passes |
+| 417 | `pci-passthrough-hotplug-v1` @ `177dc429` | sim, strict | passed | 132 minutes, Intel Xeon 6975P-C. 500 pass, none fails, 5 are left out with their reasons as before. The ten parts with the Linux guest on the head of the merge request, every check counting |
+| 418 | `feat/doc-log-time-stamps` @ `94c480ce` | sim with the part runner, not strict | passed | 17 minutes, Intel Xeon 6975P-C. 28 pass, 4 are left out with their reasons as before (the tree is the one of upstream). The first run of the phase `logtime`, which tries what the text for the manual of this branch says: a VM started with `--putenv VBOX_RELEASE_LOG_FLAGS=time` has the time of day in UTC in front of all 2300 lines of its log, and the line `Log opened` tells the same time |
 
 Run numbers are those GitHub shows for the `build` workflow.
