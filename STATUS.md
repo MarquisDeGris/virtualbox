@@ -1733,6 +1733,18 @@ real hardware does: the script gets the file which is listed, with its
 checksum, its `VBoxManage` runs, and the first test goes through its 15
 checks with that build. All 64 checks of the run pass.
 
+The inventory has, since 2026-12-03 (version 2 of `hw/inventory.sh`),
+the port in front of each card and what the kernel does about that
+port by itself: reporting errors, hot-plug, and downstream port
+containment, which is a port taking its link down on an error. The
+device holds on to a device through that as well as through a reset of
+the bus, but the simulation has only seen the reset, as its port
+contains nothing; the inventory of a machine with real hardware tells
+which of the two there is. Run 420 has the line for the emulated card of the part `vgahost`:
+`pci-0000:01:00.0-port: 0000:00:03.0, class 0x060400, the kernel runs
+on it: pme aer`, which is a root port with error reporting and without
+containment, as the port of the simulation is.
+
 **The scripts tried here.** The simulation runs `test-a.sh` at the end
 of its parts with the Linux guest, with the emulated NVMe drive as the
 device, so that the script has run before it runs where a run costs
@@ -5271,6 +5283,8 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-11-28 | A build for machines with real hardware is made and published now (`vbox-17f8e83b630c-3d`), though no run needed one | Three changes of 2026-11-27 are about what real hardware does and the simulation does not or seldom: a kernel without legacy VGA ranges for a card, a device left without its addresses, and holding on to a device through the kernel's reset. Whoever tests next should test with them |
 | 2026-11-28 | Request 979, one entry in a shell script, was tried with the shell on this machine and by no run of the workflow | The workflow builds no disk with Guest Additions and starts no installer, so a run would have built VirtualBox to try nothing of the change. The function was run with terminal emulators which are made up; a Debian system with its own shell has not run it, and the merge request says so |
 | 2026-11-28 | The whole simulation was run once more on the heads for use and for the merge request, though the parts with an error had passed | The second commit changed how a device is told to be gone when the host wants it back, which the parts with an error do not go through, and item 2 under Next asks for the simulation with every change to the code. Two long runs, none of which failed |
+| 2026-12-03 | The inventory of a machine tells the port in front of each card and whether the kernel contains errors on that port by itself (version 2 of the script) | The kernel deals with an error of a device in two ways, a reset of the bus or a link the port has taken down, and only the first is in the simulation. Which one a machine has can be read without root and tells how to read what is seen there after an error |
+| 2026-12-03 | A run is asked for once at a time and a one-shot timer wakes the session; nothing waits in the background | On 2026-11-28 Claude Code stopped the two waits for runs 416 and 417 for lack of memory on this machine, and the work stood still until 2026-12-03 |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -5639,5 +5653,7 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 416 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | allsim, strict for the parts with the Linux guest | passed | 120 minutes, Intel Xeon Platinum 8573C. 771 pass, none fails, 4 are left out with their reasons as before. The whole simulation, thirteen parts, on the head with the device held on to after an error and the other changes of 27 and 28 November: in the eight parts with an error the device is held on to sixteen times, has its addresses and goes into the guest again, with the Linux guest and with Windows. The check of the script which failed in run 411 passes |
 | 417 | `pci-passthrough-hotplug-v1` @ `177dc429` | sim, strict | passed | 132 minutes, Intel Xeon 6975P-C. 500 pass, none fails, 5 are left out with their reasons as before. The ten parts with the Linux guest on the head of the merge request, every check counting |
 | 418 | `feat/doc-log-time-stamps` @ `94c480ce` | sim with the part runner, not strict | passed | 17 minutes, Intel Xeon 6975P-C. 28 pass, 4 are left out with their reasons as before (the tree is the one of upstream). The first run of the phase `logtime`, which tries what the text for the manual of this branch says: a VM started with `--putenv VBOX_RELEASE_LOG_FLAGS=time` has the time of day in UTC in front of all 2300 lines of its log, and the line `Log opened` tells the same time |
+| 419 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | sim with the parts runner and barhost, not strict | passed | 37 minutes, Intel Xeon Platinum 8573C. All 67 pass. The phase `logtime` on a line for use, and version 2 of the inventory script on the runner and on the machine which stands in for a host. Neither has a graphics card, so the new line about the port in front of one was not written there; run 420 is for that |
+| 420 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | sim with the part vgahost, not strict | passed | 29 minutes, AMD EPYC 7763. All 65 pass. The part with an emulated graphics card: the inventory has the port in front of the card and what the kernel runs on that port (`pme aer`), the line which is new in version 2 |
 
 Run numbers are those GitHub shows for the `build` workflow.
