@@ -343,8 +343,11 @@ guest_res_check() # <round> <what>
 {
     [ -n "${SIM_BIGBAR:-}" ] || return 0
     local line
-    wait_serial "GUEST: RES $1 " 60
-    line=$(serial_new | grep -a -m 1 "GUEST: RES $1 ")
+    # The line arrives character by character, and one read too early is half
+    # a line (run 424): it is whole when its last word is there.
+    wait_serial "GUEST: RES $1 .* end" 60
+    line=$(serial_new | grep -a -m 1 -E "GUEST: RES $1 .* end")
+    [ -n "$line" ] || line=$(serial_new | grep -a -m 1 "GUEST: RES $1 ")
     echo "    | ${line:-the guest has not told of its resources}" | awk '{ print substr($0, 1, 400) }'
     serial_show 'GUEST: k: .*(no space|failed to assign|can.t assign|can.t claim|bridge window)' 12
     if printf '%s\n' "$line" | perl -e '

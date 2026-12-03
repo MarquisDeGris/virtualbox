@@ -201,7 +201,7 @@ res_of() # <PCI device in sysfs>
 # Tells of the device and of the port in front of it.
 say_res() # <PCI device in sysfs>
 {
-    say "RES $n dev $(res_of "$1")port $(res_of "$1/..")"
+    say "RES $n dev $(res_of "$1")port $(res_of "$1/..")end"
 }
 
 # Reads the first 8 MiB from the drive itself, not from the page cache.
