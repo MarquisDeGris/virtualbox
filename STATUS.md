@@ -1745,6 +1745,12 @@ which of the two there is. Run 420 has the line for the emulated card of the par
 on it: pme aer`, which is a root port with error reporting and without
 containment, as the port of the simulation is.
 
+Since version 3 of the same day the inventory also tells how many
+bits of physical address the processor has (`cpu-address-bits`), by
+which the firmware of a VM sets memory aside for a port with an empty
+slot, see "A device with gigabytes of memory". No run had executed
+that line when this was written; run 424 is the first with it.
+
 **The scripts tried here.** The simulation runs `test-a.sh` at the end
 of its parts with the Linux guest, with the emulated NVMe drive as the
 device, so that the script has run before it runs where a run costs
@@ -3844,6 +3850,193 @@ loaded. It found nothing.
   2026-11-28 (`vbox-17f8e83b630c-3d`, run 413), see "Machines with real
   hardware".
 
+### A device with gigabytes of memory, and a slot which was empty when the guest started (2026-12-03)
+
+What a graphics card has and the drive of the simulation has not is a
+region of memory of gigabytes. The part `barhost` has had a device
+with such a region since 2026-11-22, one no guest has a driver for and
+which is in the slot when the guest starts. Two things had not been
+tried, and both are what happens when an enclosure with a graphics
+card is connected to a VM that runs: such a device coming into a slot
+which was empty when the guest started, and Windows meeting such a
+region at all.
+
+**Who gives a device its addresses.** Read in the code on 2026-12-03,
+as it decides what a guest has to do by itself:
+
+- With EFI firmware, which is what [INSTALL.md](INSTALL.md) asks for
+  (V1) and what the simulation and the scripts for real hardware use,
+  the firmware places the BARs and sets the windows of the bridges
+  itself. It is built from the OVMF platform of EDK2 (the source is in
+  the tree of upstream; the build takes the firmware as upstream
+  ships it). For a PCI Express port with a hot-plug capable slot and
+  nothing behind it, its module for hot-plug asks for two megabytes of
+  memory which is not prefetchable, for no I/O ports, and for
+  prefetchable memory a 256th of what the firmware has for 64 bit
+  BARs, where that is more than 32 GB. How much that comes to goes by
+  the processor, see below; a guest has to give the port more when a
+  device comes which needs more. A hint about what to set aside is
+  read from ports of one vendor only, which is not the vendor of this
+  port.
+- With BIOS firmware the device model of the PCI bus does it when the
+  firmware asks (a write to port 0x410). That code was read for this
+  too, see "Three things read in the code of upstream" below. BIOS
+  firmware stays outside what is supported here.
+- The root bus has a window for 64 bit addresses in the ACPI tables
+  with either firmware, from above the memory of the VM to 64 GB.
+
+**Two new parts of the simulation** (`pmrhost` with the Linux guest,
+`pmrwinhost` with Windows; meta `781dd06`). Their device is the NVMe
+controller of the other parts with four gigabytes of memory added, as
+QEMU gives a controller a "persistent memory region" when asked: a
+region of its own (BAR 4), prefetchable and with 64 bit addresses,
+which is what the memory of a graphics card is, on a device both
+guests have a driver for. Nobody reads or writes that memory; where
+it is put is what the parts are about. That is read from the outside,
+by a new script (`sim/pciwin.pl`) which takes what `debugvm info pci`
+tells of the windows of the port, the regions of the device and its
+command register, and says whether every region has an address
+inside a window. And the guests tell what they have: the Linux guest
+the lines of the `resource` files of the device and of the port,
+Windows the memory ranges it gave them. The Linux part runs the
+phases `passthrough`, `hotplug` and `startempty` with these checks
+added. The Windows part has a phase of its own (`win-bigbar`):
+Windows starts with the device in the slot, starts with the slot
+empty and is given the device, lets go of it when asked and takes it
+again.
+
+**The Linux guest places it, also in the slot which was empty** (run
+421, `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b`, AMD EPYC 7763;
+all 67 checks of the part pass).
+
+| Where the device is | What the port passes on | The four gigabytes |
+|---|---|---|
+| Passed through without a slot | memory `e1600000..e16fffff`, prefetchable `100000000..1ffffffff` | at `100000000`, the guest tells the same |
+| In the slot when the guest starts | I/O `1000..1fff`, memory `e1400000..e15fffff` (the two megabytes of the firmware), prefetchable `100000000..1ffffffff` | at `100000000` |
+| Taken out with the guest asked and put in again | the same | at `100000000` again |
+| Put into the slot which was empty when the guest started | the same windows afterwards | at `100000000`; the kernel says twice "BAR 4 [mem size 0x100000000 64bit pref]: can't assign; no space" and "failed to assign", gives the port a window of four gigabytes and places the region in it |
+
+The guest reads from the drive each time, and a saved state taken
+with the slot empty is loaded with the device there and without it,
+as in the part without the four gigabytes. The machine which stands
+in for the host has the region at `380000000000` itself.
+
+**Windows takes it too, where the port has room** (run 423, the same
+branch and commit, Intel Xeon 6975P-C; all 131 checks of the run pass,
+40 of them in the new phase). Run 421 told nothing of Windows: on its
+runner, an AMD EPYC 7763, Windows did not get through its start in the
+machine which stands in for a host, twice, before any check about the
+device, with the numbers of the earlier runs on that processor (no
+read from its disk after the first 1284, 6400 exits a second for 390
+interrupts; runs 278 and 332). Parts with Windows in such a machine
+are skipped on that processor and on the EPYC 9V74 since (meta
+`f02516d`), which saves forty minutes of waiting each time.
+
+| Step | What the port passes on | The device |
+|---|---|---|
+| Windows starts with the device in the slot | memory `e4400000..e45fffff`, prefetchable `800000000..fffffffff`, no I/O | the driver of Windows has it (`status=OK problem=0 service=stornvme`), Windows reads from the drive; the four gigabytes at `f00000000` |
+| Windows starts with the slot empty | the same windows | nothing behind the port |
+| The device is put into that slot | the same | the driver of Windows has it and Windows reads from the drive; the four gigabytes at `f00000000`, the registers at `e45fc000` |
+| Taken out with Windows asked (7 s), put in again | the same | as before |
+
+What Windows tells of the memory it gave out (`WIN: MEM`) has the
+ranges below 4 GB only, the registers of the device and the two
+megabytes of the port; a range above is not in what it is asked
+through, so the registers of the VM decide here.
+
+**What the run did not show, and why.** The port had 32 GB for
+prefetchable memory while its slot was empty, so Windows had nothing
+to find when the device came. That size is the firmware's, and it
+goes by the processor: the firmware takes an eighth of the address
+space the processor of the VM tells of as its range for 64 bit BARs,
+and sets a 256th of that range aside for a port with an empty slot.
+The processor of the VM tells what the processor of the host tells.
+
+| Bits of physical address | For example | Set aside for the empty port |
+|---|---|---|
+| 39 | many desktop and portable PCs with an Intel processor | 256 MB |
+| 46 or more, of which the firmware takes 46 | the runners here, servers | 32 GB |
+
+With 39 bits a graphics card whose largest region has 256 MB does not
+fit beside its other regions, and one with more does not fit at all:
+the guest has to give the port more when the card comes, as the Linux
+guest did in run 421. Whether Windows does was not asked by run 423.
+It is asked by two more parts, `pmrhost39` and `pmrwinhost39` (meta
+`c8052b0`): the same in a machine whose processor tells of 39 bits.
+The inventory of a machine with real hardware tells that number since
+(`cpu-address-bits`, version 3 of `hw/inventory.sh`).
+
+Windows also showed in run 423 that it is not held up by where the
+firmware puts things (see the third of the things read below): the
+windows it was left with are inside what the ACPI tables give the
+root bus, which is not where the firmware had them.
+
+**A change which was written and is not taken over** (branch
+`scratch/slotwin`, commit `923509bd`, run 422). Before the firmware
+was read, the windows of the port were taken to be the work of the
+device model's own set-up of the PCI buses, and a change was written
+which has that set-up put address space aside for a device that is
+not in its slot, from the regions the device registered, with a test
+which has the set-up run with the device, without it and after a
+reset. It builds, and the 64 tests which were there pass; the new
+test fails (run 422), for a reason of its own: its write of four
+bytes to the port of one byte which starts the set-up is not passed
+on by the stand-in for PDM, so the set-up never ran. A reader who had
+not written the change found what its author had come to meanwhile:
+that set-up does not reach any bridge (below), so the change would
+have moved nothing, and it is for VMs with BIOS firmware only. The
+branch stays where it is as a record. Nothing of it is on a branch of
+a merge request.
+
+**Three things read in the code of upstream**, none a matter of
+security, none reported; the third was seen in a run, the other two were not:
+
+- The set-up of the PCI buses for BIOS firmware
+  (`ich9pciFakePCIBIOS` and what it calls) takes the bridge it is
+  setting up to be the first PCI device of the device instance it was
+  called with, and is called with the instance of the root bus all
+  the way down. The root bus registers no PCI device, so the bus
+  numbers, the command register and the windows of every bridge are
+  written to a structure nobody reads. Devices behind a bridge are
+  given their addresses all the same. The author and the reader came
+  to this separately. A guest on BIOS firmware has to set up every
+  bridge itself.
+- The reader found more on the same path: the ROM of a device of the
+  host is registered as a prefetchable region with a BAR of 32 bits,
+  and that set-up sizes and places it like a BAR in its pass for
+  prefetchable memory, so a device with a ROM and a region too large
+  for below 4 GB ends with "unresolvable prefetchable memory" on the
+  first run, and the next run takes the ROM for a region of I/O
+  ports, as the bit which enables the ROM stays set from the sizing.
+- With EFI firmware, the firmware has its range for 64 bit BARs in
+  the top eighth of the address space of the guest
+  (`PlatformDynamicMmioWindow`), and the ACPI tables of the VM tell
+  of a window from above the memory of the VM to 64 GB. A region the
+  firmware puts up there is outside what the guest is told the root
+  bus passes on. Seen in run 419 with the device of the part
+  `barhost`: "BAR 2 [mem 0x380000000000-0x3800ffffffff 64bit pref]:
+  can't claim; no compatible bridge window", after which the kernel
+  places the region at 4 GB itself. That is where the four gigabytes
+  are in every row of the table above: the place the Linux guest
+  gave them.
+
+**What is left.**
+
+- Windows and a device which needs more than the port has: runs 424
+  and later, see the two parts above. Should Windows not give the port
+  more, what there is to choose from is having the card connected when
+  the VM starts, where the firmware sizes the port by the card, or a
+  firmware which sets more aside, which is a firmware built from its
+  source and not the one upstream ships.
+- A graphics card has regions of several kinds at once (I/O ports,
+  memory which is not prefetchable beyond the two megabytes, a ROM);
+  the device of these parts has one large region and its registers.
+- BIOS firmware: not run, and by what was read not a firmware to use
+  with a device of the host. Nothing refuses it or tells of it.
+- The two new parts are not among those a flavor of the workflow runs
+  by itself.
+- None of it was seen on real hardware.
+
 ### The issue with upstream, 2026-11-23
 
 The work is made known to upstream since 2026-11-23: issue 999 in the
@@ -5001,6 +5194,16 @@ harness since WP5, saved states since the fourth part of WP6.
    What could follow, each small and to be tested without a graphics
    card: other requests about `VBoxManage` and about settings. The two
    large ones about 3D are not planned.
+4h. A device with gigabytes of memory, see the section of that name,
+   since 2026-12-03: a Linux guest places such a device also in a slot
+   which was empty when it started (run 421), and so does Windows where
+   the port has room for it (run 423), which on the runners it has by
+   what the firmware sets aside. Open: Windows where the port has less
+   than the device needs, which is so on a host whose processor has 39
+   bits of physical address; the parts `pmrhost39` and `pmrwinhost39`
+   are for that (run 424 is their first). After it: whether these
+   parts go into what a flavor runs by itself, and a line in the log
+   or a refusal for a device of the host in a VM with BIOS firmware.
 7. Not planned for now: T3 (see the test tiers), events in the API for a
    device coming and going, and a device pulled without notice in the
    simulation, which the port it emulates cannot do. A device error in
@@ -5285,6 +5488,10 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-11-28 | The whole simulation was run once more on the heads for use and for the merge request, though the parts with an error had passed | The second commit changed how a device is told to be gone when the host wants it back, which the parts with an error do not go through, and item 2 under Next asks for the simulation with every change to the code. Two long runs, none of which failed |
 | 2026-12-03 | The inventory of a machine tells the port in front of each card and whether the kernel contains errors on that port by itself (version 2 of the script) | The kernel deals with an error of a device in two ways, a reset of the bus or a link the port has taken down, and only the first is in the simulation. Which one a machine has can be read without root and tells how to read what is seen there after an error |
 | 2026-12-03 | A run is asked for once at a time and a one-shot timer wakes the session; nothing waits in the background | On 2026-11-28 Claude Code stopped the two waits for runs 416 and 417 for lack of memory on this machine, and the work stood still until 2026-12-03 |
+| 2026-12-03 | A device with gigabytes of memory is tried in a slot which was empty when the guest started, with a Linux guest and with Windows (parts `pmrhost` and `pmrwinhost`), and then on a processor with 39 bits of physical address (`pmrhost39`, `pmrwinhost39`) | It is what connecting an enclosure with a graphics card to a running VM comes to, and no run had it. The firmware sets memory aside for the empty port by the address bits of the processor, 32 GB on the runners and 256 MB on many PCs, so the runners alone do not tell what a PC does |
+| 2026-12-03 | The change to the set-up of the PCI buses for BIOS firmware (`scratch/slotwin`) is not taken over, and EFI stays the only firmware for a VM with a device of the host | VMs with EFI firmware do not use that set-up, and by what was read it reaches no bridge in upstream's code, so the change would move nothing without a second one to code of upstream which every VM with BIOS firmware and a bridge runs. [INSTALL.md](INSTALL.md) asks for EFI (V1) |
+| 2026-12-03 | Parts with Windows in the machine which stands in for a host are skipped on runners with an AMD EPYC 7763 or 9V74 | Windows does not get through its start there (runs 278, 284, 332, 421), whatever is in the slot; each start is waited for for twenty minutes, twice. `WIN_NESTED_ALWAYS=yes` has them run. Which processor a run gets is not ours to choose, so a run about Windows may have to be started again |
+| 2026-12-03 | What was read in the code of upstream about its set-up of the PCI buses for BIOS firmware and about where its EFI firmware puts 64 bit BARs is written down here and not reported | Neither is a matter of security. Reporting to upstream is for who this is for to say yes to, each time; it is on the list of questions |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -5655,5 +5862,8 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 418 | `feat/doc-log-time-stamps` @ `94c480ce` | sim with the part runner, not strict | passed | 17 minutes, Intel Xeon 6975P-C. 28 pass, 4 are left out with their reasons as before (the tree is the one of upstream). The first run of the phase `logtime`, which tries what the text for the manual of this branch says: a VM started with `--putenv VBOX_RELEASE_LOG_FLAGS=time` has the time of day in UTC in front of all 2300 lines of its log, and the line `Log opened` tells the same time |
 | 419 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | sim with the parts runner and barhost, not strict | passed | 37 minutes, Intel Xeon Platinum 8573C. All 67 pass. The phase `logtime` on a line for use, and version 2 of the inventory script on the runner and on the machine which stands in for a host. Neither has a graphics card, so the new line about the port in front of one was not written there; run 420 is for that |
 | 420 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | sim with the part vgahost, not strict | passed | 29 minutes, AMD EPYC 7763. All 65 pass. The part with an emulated graphics card: the inventory has the port in front of the card and what the kernel runs on that port (`pme aer`), the line which is new in version 2 |
+| 421 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | winsim with the parts win, pmrhost and pmrwinhost, not strict | passed (two checks of the simulation fail) | 72 minutes, AMD EPYC 7763. 159 pass, 2 fail. The first run of the two parts with a drive which has four gigabytes of memory. With the Linux guest all 67 checks pass: the device passed through, in the slot at the start, taken out and put in, and put into a slot which was empty when the guest started, where the kernel finds no space twice, gives the port a window of four gigabytes and places the region. Windows did not get through its start in the machine which stands in for a host, twice, as on this processor before, and told nothing of the device. See "A device with gigabytes of memory" |
+| 422 | `scratch/slotwin` @ `923509bd` | tests | **failed** | 7 minutes. A change to the set-up of the PCI buses for BIOS firmware which was not taken over. It builds and the 64 tests which were there pass; its new test fails with 21 errors, as its write to the port which starts the set-up is not passed on by the stand-in for PDM. See the same section |
+| 423 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | winsim with the parts win and pmrwinhost, not strict | passed | 39 minutes, Intel Xeon 6975P-C. All 131 pass. Windows has the drive with four gigabytes of memory in the slot at its start, takes it in a slot which was empty at its start, lets go of it when asked and takes it again; the port had 32 GB for prefetchable memory while its slot was empty, which goes by the 46 bits of physical address of that processor. The first run with the rule that parts with Windows in such a machine are skipped on two processors, which did not apply here |
 
 Run numbers are those GitHub shows for the `build` workflow.
