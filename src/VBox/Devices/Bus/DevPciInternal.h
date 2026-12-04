@@ -130,8 +130,7 @@ typedef struct DEVPCIHPSLOT
     bool                    fLinkUp;
     /** Whether the condition for the interrupt of the port was fulfilled when it was looked at last. */
     bool                    fIrqRaised;
-    /** Whether the guest can be told about changes: from when the VM construction is
-     * complete until the VM is powered off. */
+    /** Whether the VM construction is complete, from where on the guest can be told about changes. */
     bool                    fInitComplete;
     /** Alignment padding. */
     bool                    afPadding[4];
