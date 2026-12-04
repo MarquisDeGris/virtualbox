@@ -1,13 +1,13 @@
 # Status
 
-Updated: 2026-11-27
+Updated: 2026-12-04
 
 ## Where things are
 
 | Item | Value |
 |------|-------|
 | Upstream base | `main` @ `b6bea721` |
-| Branch of the merge request | `pci-passthrough-hotplug-v1` @ `177dc429`, 52 commits. The last one is of 2026-11-28 and in the testcase only: its random test of the slot runs a second time, with a device held on to after an error. The two before it are of 2026-11-27: a device the host reported an error of is held on to until the host has reset it, where it was let go of at once, and a device which was pulled is told by a register the host passes on to it. The one before them is of the same day: a device which has lost its addresses on the host, as a reset of its bus can leave it, is refused when it is opened, with words for what gets them back. For the three see "A drive which Windows does not start after an error the host takes for fatal". The two before them are of the same day: a kernel which gives no legacy VGA ranges for a device is told as that, and the testcase has a graphics device with these ranges in the slot, see "A graphics card with its legacy VGA ranges in the slot". The two before them are of 2026-11-26 and in Main, which is code of upstream: the VM process ends and VirtualBox knows that the VM is off when a frontend is told to end with a device of the host in the VM, see "Who waits for whom, in Main and in the root port". The five before them are of 2026-11-25 and came of a second reading of four commits and of the reading of what came of that, see "A second reader for four later commits": the PCI lock where a function goes away for the guest and the lock of the slot where a live state is refused, each with a test, and what the log and some comments say. The one before them is in the testcase only, which waits for the slot to be told that it is empty, see "A check of the testcase which came too early". The one before it has the device not ask a function which is out of service, in since 2026-11-24, see "VMs with the sanitizers". The one before it is INTx, in since 2026-11-22, see "INTx (WP8)". The two before that are for hosts with KVM and not about the device (a timer notification which was missed, level-triggered interrupts after a saved state was loaded), in since 2026-11-19, see runs 227 to 233 |
+| Branch of the merge request | `pci-passthrough-hotplug-v1` @ `ad2c2e53`, 53 commits. The last one is of 2026-12-04: once a VM is powered off nobody is told or asked about the slot and nothing is asked of an EMT, and the destructor waits for the watcher thread for as long as it takes, see "The end of a VM, and a device which goes at that moment". The one before it is of 2026-11-28 and in the testcase only: its random test of the slot runs a second time, with a device held on to after an error. The two before it are of 2026-11-27: a device the host reported an error of is held on to until the host has reset it, where it was let go of at once, and a device which was pulled is told by a register the host passes on to it. The one before them is of the same day: a device which has lost its addresses on the host, as a reset of its bus can leave it, is refused when it is opened, with words for what gets them back. For the three see "A drive which Windows does not start after an error the host takes for fatal". The two before them are of the same day: a kernel which gives no legacy VGA ranges for a device is told as that, and the testcase has a graphics device with these ranges in the slot, see "A graphics card with its legacy VGA ranges in the slot". The two before them are of 2026-11-26 and in Main, which is code of upstream: the VM process ends and VirtualBox knows that the VM is off when a frontend is told to end with a device of the host in the VM, see "Who waits for whom, in Main and in the root port". The five before them are of 2026-11-25 and came of a second reading of four commits and of the reading of what came of that, see "A second reader for four later commits": the PCI lock where a function goes away for the guest and the lock of the slot where a live state is refused, each with a test, and what the log and some comments say. The one before them is in the testcase only, which waits for the slot to be told that it is empty, see "A check of the testcase which came too early". The one before it has the device not ask a function which is out of service, in since 2026-11-24, see "VMs with the sanitizers". The one before it is INTx, in since 2026-11-22, see "INTx (WP8)". The two before that are for hosts with KVM and not about the device (a timer notification which was missed, level-triggered interrupts after a saved state was loaded), in since 2026-11-19, see runs 227 to 233 |
 | Branch the runs were made on | `scratch/timer-wakeup` @ `f563e7f8`, the commit which is the head of the merge request; before the two commits `scratch/quiet-reset` @ `dd43ddf3` |
 | Branches for the maintenance lines | `pci-passthrough-hotplug-7.2` and `-7.1`: the work on those lines, built and tested, without an execution engine for it. `pci-passthrough-hotplug-7.2-kvm` and `-7.1-kvm`: the same with the KVM backend of Cyberus Technology, on which the simulation runs the device. See "The maintenance branches" |
 | Old code branch | `pci-passthrough-hotplug` @ `c5cc9847`, no longer moved |
@@ -3671,7 +3671,9 @@ of the kernel to check against, found that as well, and more:
   wait for longer since this change. It waits ten times 30 seconds
   now, with a line in the log each time. Going on after that under a
   thread which still runs is the weakness it was; nothing in a device
-  can keep its instance from being freed.
+  can keep its instance from being freed. (Since 2026-12-04 it waits
+  for as long as it takes, see "The end of a VM, and a device which
+  goes at that moment".)
 - A request of the host let go of the one function it came for, and
   was not looked for while the VM was being powered off.
 - Tests which took a state for reached a moment too early (the count
@@ -3844,8 +3846,9 @@ loaded. It found nothing.
   when it is opened next, and set up again by hand.
 - A port which takes its link down by itself and the two older
   findings are what is left as item 7e under Next.
-- The weakness of the destructor and the two older findings of the
-  second reader, see above.
+- The two older findings of the second reader, see above. The
+  weakness of the destructor is gone since 2026-12-04, see "The end of
+  a VM, and a device which goes at that moment".
 - A host which is not x86, and a device sysfs tells nothing of, are not
   looked at by the check for a device without addresses.
 - The build for machines with real hardware has these changes since
@@ -4080,6 +4083,137 @@ security, none reported; the third was seen in a run, the other two were not:
   started a run (425); no run of that flavor has had the two parts
   yet.
 - None of it was seen on real hardware.
+
+### The end of a VM, and a device which goes at that moment (2026-12-04)
+
+Item 7e had one thing left about the end of a VM: the destructor of the
+passthrough device went on after five minutes under a watcher thread
+which had not ended. Reading for it found a second thing, in the code
+of this work and not in that of upstream, and it is the larger one.
+
+**What was found.** PDM powers off and destroys the devices of a VM in
+the order they were created in, one after the other on EMT(0)
+(`PDMR3PowerOff`, `PDMR3Term`), and it creates them by their class: the
+PCI buses and ports first, the interrupt controllers after them, a
+device of the host late. The threads PDM gives a device are suspended
+when the VM is powered off. The watcher thread of the passthrough
+device is not one of those: the host waits for its device in every
+state of the VM, so the thread works until the destructor of the
+device ends it, which is after the APIC was destroyed. When the host
+takes the device back in between, or reports an error of it, the
+thread tells the root port that the slot is empty, and the port raised
+its interrupt for the guest. The destructor of the APIC of upstream
+frees the pages of the APIC and clears the pointers to them, and an
+interrupt which is delivered after that goes through such a pointer.
+So by the code a device which is unplugged while the VM is being
+destroyed could end the VM process at the end of powering off, with
+the guest already gone. That is read, not seen: no test with a kernel
+can place an unplugging in that moment, which is as long as PDM takes
+for the destructors of the devices in between and was not measured.
+It was read for the APIC of VirtualBox; what an interrupt at that
+moment does with a KVM backend, where it is a request to the kernel,
+was looked at briefly by the reader and not followed.
+
+The testcase did not show it: its stand-in for PDM destroyed the
+devices in the reverse order, the passthrough device first.
+
+Read with it and in order: a VM is destroyed from the state "off" only
+(`VMR3Destroy`), so the power-off notification of a device comes
+before its destructor unless the construction of the VM failed; the
+other EMTs leave their loops before EMT(0) destroys anything.
+
+**What was changed**, in one commit ("PCI passthrough: the end of a VM
+with a device which goes at that moment"):
+
+- The root port has a power-off notification. With the PCI lock it
+  takes back the flag which says that there is a guest to tell; who
+  reports a change of the slot after that changes what the port knows
+  and nothing the guest sees, and no interrupt is raised.
+- The passthrough device has one as well. From then on its thread asks
+  no guest to let go of the device and gives none time, so the host
+  gets its device at once and not after the time a guest would have
+  had (15 seconds unless configured), and it asks nothing of an EMT.
+  The reader of the first version found why the last matters: a
+  request which is made while EMT(0) is destroying the VM is served by
+  nobody, and the VMM writes "Requests pending" to the log when it
+  finds it and stops there in a strict build. The request is made
+  with the lock of the slot now, which the notification takes, so it
+  is made before the VM is powered off or not at all.
+- The destructor waits for the watcher thread for as long as it takes,
+  with a line in the log for each of the first ten times 30 seconds
+  and for every tenth after. Nothing of the instance is freed under a
+  thread which runs. What that costs: a VM whose device the kernel
+  does not let go of stays in the state "stopping" for as long, where
+  it was reported as powered off after five minutes before.
+- The testcase: its stand-in for PDM powers off and destroys devices
+  in the order PDM does and powers off every VM whose construction was
+  completed, as the VMM does; it counts interrupts raised while
+  devices are being destroyed, and every test checks at its end that
+  there was none. Two tests more: the host takes the device from a VM
+  which is powered off (unplugged, wanted back, an error), and a VM
+  destroyed while a device is held on to for two seconds.
+
+**What the tests show and what they do not.** The first of the two new
+tests fails on the code as it was, by what the reader worked out and
+not by a run: the slot tells the guest and an interrupt is sent. The
+second passes on the code as it was: the old limit was ten times 30
+seconds, and no test holds on to a device for five minutes. It shows
+that the destructor waits for more than ten of its rounds, which are
+a tenth of a second in the build of the testcase.
+
+**Read by a second pair of eyes.** A reader who did not write the
+change read the first version whole and the second for what had
+changed, against the sources of the VMM and not against the words of
+the commit. The first reading found the change right and the window
+closed, and four things besides: the request for an EMT named above;
+that the order as the first version told it was wrong, the ports
+being destroyed before the interrupt controllers and not after, which
+leaves the finding as it is and moves where the window begins; that
+the stand-in for PDM did not power off a VM which was never started,
+where the VMM does; and that the second new test passes on the code
+as it was. The second reading found two small things, which are in
+the third version: what was asked of an EMT while a VM was being
+constructed gets its turn after the devices were destroyed when the
+construction fails, and does nothing then now; and the function which
+takes a device out on request went on asking a guest after the VM was
+powered off. The third version was not read again: its two changes
+are what the reader asked for.
+
+**What was seen.**
+
+| Run | What ran | Result |
+|-----|----------|--------|
+| 426 | the first version, the testcase with the sanitizers | 70 pass (66 tests and four random ones), no report |
+| 427 | the second version: the testcase, and the simulation with the parts `simhost`, `plughost` and `errhost` on the development line | the testcase passes; 247 checks pass, none fails, 3 are left out as before |
+| 428 | the third version, which is what the branches have: the testcase with the sanitizers | 70 pass, no report |
+
+In run 427 the guest is asked and lets go of the device as before, the
+host gets its device back, the VM process ends when it is told to with
+a device of the host in the VM and while one is being taken out, and
+VirtualBox knows that the VM is off after each. None of the checks is
+about a device going while a VM is destroyed; the testcase is where
+that is.
+
+The change is on all five branches since 2026-12-04, as one commit and
+on the two branches with a KVM backend by a merge. The runs of those
+branches are in the table of the runs.
+
+**What is left.**
+
+- Powering off waits for the lock of the slot now, with all EMTs
+  gathered, where only the destructor did before: for as long as the
+  kernel keeps the watcher thread in closing a device. Not measured
+  with a real kernel.
+- The branches for use have a KVM backend, with which an interrupt is
+  a request to the kernel. Whether the window ended a VM process there
+  as well was not read to the end. The change is the same on every
+  branch.
+- Seeing the first new test fail on the code as it was: not run.
+- Main beyond the two calls which power a VM off and destroy it was
+  not read for this.
+- The build for machines with real hardware (`vbox-17f8e83b630c-3d`,
+  run 413) is of the head before this change. A new one follows when
+  the runs of the branch it is built from have passed.
 
 ### The issue with upstream, 2026-11-23
 
@@ -5334,12 +5468,16 @@ harness since WP5, saved states since the fourth part of WP6.
 7e. Left of 7d. Done on 2026-11-28: the random test of the slot runs a
    second time with a device held on to after an error, see "The
    random test with a device held on to" in the section named under
-   7c (run 412). Not started: a port which takes its link down by
+   7c (run 412). Done on 2026-12-04: the destructor waits for the
+   watcher thread for as long as it takes, and the reading for it
+   found that a device which goes while a VM is being destroyed could
+   end the VM process, which is changed on all five branches, see "The
+   end of a VM, and a device which goes at that moment". Left, and not
+   planned for the simulation: a port which takes its link down by
    itself on an error is in no test with a kernel, as the port the
-   simulation has does not do that; and the older findings of the
-   second reader, the watcher thread waiting with the lock of the slot
-   for an EMT the kernel keeps waiting, and the destructor going on
-   after five minutes under a watcher thread which has not ended.
+   simulation has does not do that, so it is for the hardware; and the
+   watcher thread waits with the lock of the slot for an EMT the
+   kernel keeps waiting, which is a wait and ends with the kernel's.
 8. Done on 2026-11-24: a register of a function which went out of
    service a moment ago is answered from what is kept of the function,
    and no line is written, see "The device does not ask a function
@@ -5549,6 +5687,11 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-04 | The parts `pmrhost39` and `pmrwinhost39` are in what the flavor `allsim` runs by itself; `pmrhost` and `pmrwinhost` stay parts to ask for | The two with 39 bits ask the most of a guest: the firmware sets 256 MB aside for the port and the guest has to make four gigabytes of them, which is what a PC with such a processor and a graphics card comes to. The other two differ from them by what the firmware does only, and a part which no flavor runs is one that gets forgotten. `allsim` is the flavor a head is run through before it counts as good; it takes longer by the two parts |
 | 2026-12-04 | One short run for three changes which no run had seen, and not a run of `allsim` for them (run 425, the parts `pmrhost39` and `vgahost`) | The check which read a line too early, the workflow file after its change and the new line of the inventory were each written and not run. A workflow file which is not well-formed shows at the next start only, and that would have been the run of a head. One run of half an hour shows all three; a run of everything takes two hours for the same |
 | 2026-12-04 | No line in the log and no refusal for a device of the host in a VM with BIOS firmware; [INSTALL.md](INSTALL.md) says under V1 that EFI is the only firmware this was tried with | It would be a change to the code on five branches, each with a reader and its runs, for a configuration the instructions exclude and which no run has had. A refusal would also be a change of behaviour nobody asked for, for guests which set up their bridges themselves. What is for is a guest with Windows 11, which needs EFI anyway |
+| 2026-12-04 | The destructor of the passthrough device waits for its watcher thread without a limit, which takes back the decision of 2026-11-27 to go on after ten times 30 seconds | Going on frees the instance under a thread which runs. A wait which does not end is a VM which stays in the state "stopping", with a line in the log which says what it waits for; that is the smaller harm, and a kernel which keeps the thread keeps the device as well |
+| 2026-12-04 | The watcher thread stays a thread which works in every state of the VM; the root port and the passthrough device are told when the VM is powered off and involve nothing of the VM from then on | The host waits for its device in a VM which is off as in one which runs, so the thread cannot be one of those PDM suspends. What it did for a guest has no guest after power-off, and what it used for that is destroyed before the device is |
+| 2026-12-04 | The third version of that change went to the branches without a third reading | What it adds to the second are the two things its reader asked for, a return at the top of a function and one more condition of a loop; run 428 built and tested it |
+| 2026-12-04 | The window at the end of a VM is not reported to upstream | It is in the code of this work: upstream has no thread of a device which works while the VM is being destroyed |
+| 2026-12-04 | What the stand-in for PDM in the testcase does at the end of a VM goes by what was read in the VMM: the order of powering off and of destroying, and which VMs are powered off | The stand-in had the reverse order by assumption, and with it no test could show the window |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -5924,5 +6067,8 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 423 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | winsim with the parts win and pmrwinhost, not strict | passed | 39 minutes, Intel Xeon 6975P-C. All 131 pass. Windows has the drive with four gigabytes of memory in the slot at its start, takes it in a slot which was empty at its start, lets go of it when asked and takes it again; the port had 32 GB for prefetchable memory while its slot was empty, which goes by the 46 bits of physical address of that processor. The first run with the rule that parts with Windows in such a machine are skipped on two processors, which did not apply here |
 | 424 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | winsim with the parts win, pmrhost39 and pmrwinhost39, not strict | passed (one check of the simulation fails) | 44 minutes, Intel Xeon 6975P-C. 185 pass, 1 fails. The first run of the two parts in a machine which tells of 39 bits of physical address, where the firmware sets 256 MB aside for the port with the empty slot and not 32 GB. Both guests give the port four gigabytes when the drive with four gigabytes of memory comes into the slot which was empty at their start, the Linux guest from two megabytes and Windows from 256 MB; Windows has the drive with its driver, without a problem code, and reads from it. The check which fails is the script's: it read the line in which the Linux guest tells of its resources when half of it had arrived (changed with meta `26cce90`). See "A device with gigabytes of memory" |
 | 425 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | sim with the parts pmrhost39 and vgahost, not strict | passed | 29 minutes, Intel Xeon Platinum 8573C. All 120 pass. A run for three changes which no run had seen: the line in which the Linux guest tells of its resources is whole each time and the check which failed in run 424 passes (meta `26cce90`); the workflow file as it is since `3ca7b4d` starts a run; and the inventory has the bits of physical address of the processor, the line which is new in version 3 (`cpu-address-bits: 48 bits physical, 57 bits virtual`) |
+| 426 | `scratch/vmoff` @ `4f5fae0f` | sanitize | passed | 12 minutes, AMD EPYC 9V74. The first version of the change about the end of a VM, see "The end of a VM, and a device which goes at that moment": it builds, 70 pass (66 tests and four random ones, the random tests in full length), no report. The stand-in for PDM destroys devices in the order PDM does from this run on, and no other test fails for that |
+| 427 | `scratch/vmoff2` @ `16109197` | sim with the parts simhost, plughost and errhost, not strict | passed | 46 minutes, Intel Xeon Platinum 8370C. The second version, after the first reading, on the development line: the testcase passes with its 70, and 247 checks pass, none fails, 3 are left out as before (two about the time of a guest with the KVM backend of upstream, and the plugging in after an error). The guest is asked and lets go, the host gets its device back, and the VM process ends with a device of the host in the VM |
+| 428 | `scratch/vmoff3` @ `ad2c2e53` | sanitize | passed | 13 minutes, AMD EPYC 7763. The third version, which is the head of the merge request since: 70 pass, no report |
 
 Run numbers are those GitHub shows for the `build` workflow.
