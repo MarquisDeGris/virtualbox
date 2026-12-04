@@ -4214,6 +4214,17 @@ Intel processor is what is left for that. The build for machines with
 real hardware of this head (run 433) is built and not published; it
 waits for that run.
 
+**Run 434 is that run** (the same head, an Intel Xeon 6975P-C, 74
+minutes; 360 checks pass, none fails, 1 is left out as before). In
+each of the four parts Windows starts with the device in the slot,
+lets go of it when asked, takes it again and shuts down, and where a
+part has them, the device taken by force, the device leaving the host
+and the two errors of the host go as they did before the change. The
+logs of the VMs have no line about requests left pending and none
+about a wait for the watcher thread, in this run and in run 429. The
+build of run 433 was published after this run, see "Machines with real
+hardware".
+
 **What is left.**
 
 - Powering off waits for the lock of the slot now, with all EMTs
@@ -4227,11 +4238,11 @@ waits for that run.
 - Seeing the first new test fail on the code as it was: not run.
 - Main beyond the two calls which power a VM off and destroy it was
   not read for this.
-- The build for machines with real hardware which is published
-  (`vbox-17f8e83b630c-3d`, run 413) is of the head before this change.
-  The one of this head is built (`vbox-68ff1d2edd41-3d`, run 433) and
-  is published when Windows with a device has been seen on this head,
-  which run 429 did not get to.
+- No run has the host take its device back in the moment a VM is
+  powered off or destroyed: the simulation has no step which places
+  that, the testcase is where it is. [HWTEST.md](HWTEST.md), part H,
+  has a step for a machine with real hardware, a cable pulled while
+  the VM goes away.
 
 ### The issue with upstream, 2026-11-23
 
@@ -6099,6 +6110,7 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 430 | `pci-passthrough-hotplug-7.1-kvm` @ `2a7823a8` | sim with the parts simhost, plughost and errhost, not strict | passed | 49 minutes, AMD EPYC 9V74. The change about the end of a VM on the 7.1 line with the KVM backend: it builds, the testcase passes with its 70, and 252 checks pass, none fails, 1 is left out as before (the plugging in after an error). The guest is asked and lets go, the host gets its device back, and the VM process ends with a device of the host in the VM |
 | 431 | `pci-passthrough-hotplug-7.2` @ `e5c7d0dd` | tests | passed | 10 minutes, AMD EPYC 9V45. The change about the end of a VM on the 7.2 line without a KVM backend: it builds, the testcase passes with its 70, no warning of the compiler for the files of the device |
 | 432 | `pci-passthrough-hotplug-7.1` @ `6424e2a0` | tests | passed | 10 minutes, AMD EPYC 9V74. The same on the 7.1 line without a KVM backend: it builds, the testcase passes with its 70, no warning of the compiler for the files of the device |
-| 433 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | package, built with 3D acceleration | passed | 12 minutes, AMD EPYC 9V45. The package `vbox-68ff1d2edd41-3d-ubuntu2404.tar.zst`, 155 MB, of the head with the change about the end of a VM: the testcase passes in the run with its 66 tests and four random ones. Not published with the run: it waits for a run which has Windows with a device on this head, see the decisions of 2026-12-04 |
+| 433 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | package, built with 3D acceleration | passed | 12 minutes, AMD EPYC 9V45. The package `vbox-68ff1d2edd41-3d-ubuntu2404.tar.zst`, 155 MB, of the head with the change about the end of a VM: the testcase passes in the run with its 66 tests and four random ones. Not published with the run: it waited for a run which has Windows with a device on this head, see the decisions of 2026-12-04. Published after run 434, and `hw/builds.txt` has it as the build which is fetched since |
+| 434 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | winsim with the part pmrwinhost39 added, not strict | passed | 74 minutes, Intel Xeon 6975P-C. What run 429 did not get to: Windows with a device on the head with the change about the end of a VM. 360 checks pass, none fails, 1 is left out as before (Windows has no driver for the audio controller). In each of the four parts Windows starts with the device in the slot, lets go of it when asked, takes it again, reads from the drive and shuts down. In the three parts with the drive alone, the device of two functions and the drive with an audio controller, the device is also taken by force and the host reports its two errors, after each of which the device is held on to, let go of and taken again by Windows; in the first two the device is unplugged from the host and comes back. With the four gigabytes on a processor of 39 bits Windows takes the device into the slot which was empty (46 checks). No log of a VM in the run has a line about requests left pending or about a wait for the watcher thread. The first run with meta `9de4eeb` |
 
 Run numbers are those GitHub shows for the `build` workflow.
