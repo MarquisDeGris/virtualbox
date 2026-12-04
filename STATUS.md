@@ -1719,8 +1719,9 @@ listed, with its checksum, its `VBoxManage` runs, and the first test
 goes through its 15 checks with that build. All 51 checks of the run
 pass. **Run 413** (2026-11-28, `package` with 3D acceleration, the same
 branch @ `17f8e83b`, 14 minutes, Intel Xeon 6975P-C) made the build
-which is fetched since, `vbox-17f8e83b630c-3d-ubuntu2404.tar.zst`, 154
-MB. It has, besides, the changes of 2026-11-27, which are about what
+which was fetched until 2026-12-04,
+`vbox-17f8e83b630c-3d-ubuntu2404.tar.zst`, 154 MB. It has, besides,
+the changes of 2026-11-27, which are about what
 real hardware does more often than the simulation: a kernel which
 gives no legacy VGA ranges for a card is told as that, a device
 without its addresses on the host is refused with words for what gets
@@ -1731,7 +1732,23 @@ same day, `sim` with the parts runner and barhost, strict, the same
 commit, 34 minutes, Intel Xeon 6975P-C) fetched it as a machine with
 real hardware does: the script gets the file which is listed, with its
 checksum, its `VBoxManage` runs, and the first test goes through its 15
-checks with that build. All 64 checks of the run pass.
+checks with that build. All 64 checks of the run pass. **Run 433**
+(2026-12-04, `package` with 3D acceleration, the same branch @
+`68ff1d2e`, 12 minutes, AMD EPYC 9V45) made the build which is fetched
+since, `vbox-68ff1d2edd41-3d-ubuntu2404.tar.zst`, 155 MB. It has,
+besides, the change about a device which leaves in the moment a VM is
+powered off or destroyed, see "The end of a VM, and a device which goes
+at that moment", and the testcase passes in the run with its 66 tests.
+It was published some hours after it was built: the run of the whole
+simulation on that head got a runner on which Windows does not start
+in the machine which stands in for a host (run 429), and the build
+waited for a run which had Windows with a device (run 434). **Run
+435** (the same day, `sim` with the parts runner and barhost, strict,
+the same commit, 37 minutes, Intel Xeon 6975P-C) fetched it as a
+machine with real hardware does: the script gets the file which is
+listed, with its checksum, its `VBoxManage` runs, and the first test
+goes through its 15 checks with that build. All 67 checks of the run
+pass.
 
 The inventory has, since 2026-12-03 (version 2 of `hw/inventory.sh`),
 the port in front of each card and what the kernel does about that
@@ -4238,6 +4255,10 @@ hardware".
 - Seeing the first new test fail on the code as it was: not run.
 - Main beyond the two calls which power a VM off and destroy it was
   not read for this.
+- On the branch for 7.1 with the KVM backend the parts with Windows
+  were not run on a head with this change: run 430 is three parts with
+  the Linux guest there. The code of the device is the same on both
+  lines.
 - No run has the host take its device back in the moment a VM is
   powered off or destroyed: the simulation has no step which places
   that, the testcase is where it is. [HWTEST.md](HWTEST.md), part H,
@@ -6112,5 +6133,6 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 432 | `pci-passthrough-hotplug-7.1` @ `6424e2a0` | tests | passed | 10 minutes, AMD EPYC 9V74. The same on the 7.1 line without a KVM backend: it builds, the testcase passes with its 70, no warning of the compiler for the files of the device |
 | 433 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | package, built with 3D acceleration | passed | 12 minutes, AMD EPYC 9V45. The package `vbox-68ff1d2edd41-3d-ubuntu2404.tar.zst`, 155 MB, of the head with the change about the end of a VM: the testcase passes in the run with its 66 tests and four random ones. Not published with the run: it waited for a run which has Windows with a device on this head, see the decisions of 2026-12-04. Published after run 434, and `hw/builds.txt` has it as the build which is fetched since |
 | 434 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | winsim with the part pmrwinhost39 added, not strict | passed | 74 minutes, Intel Xeon 6975P-C. What run 429 did not get to: Windows with a device on the head with the change about the end of a VM. 360 checks pass, none fails, 1 is left out as before (Windows has no driver for the audio controller). In each of the four parts Windows starts with the device in the slot, lets go of it when asked, takes it again, reads from the drive and shuts down. In the three parts with the drive alone, the device of two functions and the drive with an audio controller, the device is also taken by force and the host reports its two errors, after each of which the device is held on to, let go of and taken again by Windows; in the first two the device is unplugged from the host and comes back. With the four gigabytes on a processor of 39 bits Windows takes the device into the slot which was empty (46 checks). No log of a VM in the run has a line about requests left pending or about a wait for the watcher thread. The first run with meta `9de4eeb` |
+| 435 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the parts runner and barhost, strict | passed | 37 minutes, Intel Xeon 6975P-C. All 67 pass. The first run which fetches the package of run 433: the script gets the file which is listed, its VBoxManage runs, and the first test of the scripts for a machine with real hardware goes through its 15 checks with that build |
 
 Run numbers are those GitHub shows for the `build` workflow.
