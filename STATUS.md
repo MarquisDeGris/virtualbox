@@ -1748,10 +1748,10 @@ containment, as the port of the simulation is.
 Since version 3 of the same day the inventory also tells how many
 bits of physical address the processor has (`cpu-address-bits`), by
 which the firmware of a VM sets memory aside for a port with an empty
-slot, see "A device with gigabytes of memory". No run has executed
-that line yet: run 424 had none of the parts which run these scripts.
-Its expression was tried by hand on the line of two processors
-(2026-12-04); the next run with the part `vgahost` has it.
+slot, see "A device with gigabytes of memory". Run 425 is the first
+with it: `cpu-address-bits: 48 bits physical, 57 bits virtual`, in
+the inventory of the runner and in that of the machine which stands
+in for a host in the part `vgahost`.
 
 **The scripts tried here.** The simulation runs `test-a.sh` at the end
 of its parts with the Linux guest, with the emulated NVMe drive as the
@@ -4004,7 +4004,8 @@ read the line when half of it had arrived (`GUEST: RES 2 dev
 0:e1400000-e1403fff 4:1000000`); the VM tells of the same moment that
 the region is at `100000000..1ffffffff`, inside the window of the
 port. The line ends with a word of its own since and the script waits
-for that word (meta `26cce90`). No run has had that change yet.
+for that word (meta `26cce90`). Run 425 is the part with that change:
+the line is whole each time and all 55 checks of the part pass.
 
 **A change which was written and is not taken over** (branch
 `scratch/slotwin`, commit `923509bd`, run 422). Before the firmware
@@ -4075,7 +4076,8 @@ security, none reported; the third was seen in a run, the other two were not:
   V1), and it stays at that, see the decisions.
 - Of the four parts, the two with 39 bits are in what the flavor
   `allsim` runs by itself since 2026-12-04 (meta `3ca7b4d`); the
-  other two stay parts to ask for. No run of that flavor has had them
+  other two stay parts to ask for. The workflow as it is since has
+  started a run (425); no run of that flavor has had the two parts
   yet.
 - None of it was seen on real hardware.
 
@@ -5252,12 +5254,10 @@ harness since WP5, saved states since the fourth part of WP6.
    also where the port has less than the device needs and the guest
    has to give it more, which is so on a host whose processor has 39
    bits of physical address (runs 421, 423 and 424). The parts
-   `pmrhost39` and `pmrwinhost39` are in the flavor `allsim`. Left:
-   the one check of run 424 which read a line too early is to pass in
-   the next run with the part `pmrhost39`, which is the next run of
-   `allsim` and not a run of its own; and real hardware, where a
-   graphics card has regions of more kinds. BIOS firmware stays
-   outside, see the decisions.
+   `pmrhost39` and `pmrwinhost39` are in the flavor `allsim`. The one
+   check of run 424 which read a line too early passes since (run
+   425). Left: real hardware, where a graphics card has regions of
+   more kinds. BIOS firmware stays outside, see the decisions.
 7. Not planned for now: T3 (see the test tiers), events in the API for a
    device coming and going, and a device pulled without notice in the
    simulation, which the port it emulates cannot do. A device error in
@@ -5547,7 +5547,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-03 | Parts with Windows in the machine which stands in for a host are skipped on runners with an AMD EPYC 7763 or 9V74 | Windows does not get through its start there (runs 278, 284, 332, 421), whatever is in the slot; each start is waited for for twenty minutes, twice. `WIN_NESTED_ALWAYS=yes` has them run. Which processor a run gets is not ours to choose, so a run about Windows may have to be started again |
 | 2026-12-03 | What was read in the code of upstream about its set-up of the PCI buses for BIOS firmware and about where its EFI firmware puts 64 bit BARs is written down here and not reported | Neither is a matter of security. Reporting to upstream is for who this is for to say yes to, each time; it is on the list of questions |
 | 2026-12-04 | The parts `pmrhost39` and `pmrwinhost39` are in what the flavor `allsim` runs by itself; `pmrhost` and `pmrwinhost` stay parts to ask for | The two with 39 bits ask the most of a guest: the firmware sets 256 MB aside for the port and the guest has to make four gigabytes of them, which is what a PC with such a processor and a graphics card comes to. The other two differ from them by what the firmware does only, and a part which no flavor runs is one that gets forgotten. `allsim` is the flavor a head is run through before it counts as good; it takes longer by the two parts |
-| 2026-12-04 | No run of its own for the check which read a line too early in run 424 | The change is in the script, and the VM told of the same moment that the region was placed. The next run of `allsim` has the part; it is not strict the first time, as the scripts and the workflow changed |
+| 2026-12-04 | One short run for three changes which no run had seen, and not a run of `allsim` for them (run 425, the parts `pmrhost39` and `vgahost`) | The check which read a line too early, the workflow file after its change and the new line of the inventory were each written and not run. A workflow file which is not well-formed shows at the next start only, and that would have been the run of a head. One run of half an hour shows all three; a run of everything takes two hours for the same |
 | 2026-12-04 | No line in the log and no refusal for a device of the host in a VM with BIOS firmware; [INSTALL.md](INSTALL.md) says under V1 that EFI is the only firmware this was tried with | It would be a change to the code on five branches, each with a reader and its runs, for a configuration the instructions exclude and which no run has had. A refusal would also be a change of behaviour nobody asked for, for guests which set up their bridges themselves. What is for is a guest with Windows 11, which needs EFI anyway |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
@@ -5923,5 +5923,6 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 422 | `scratch/slotwin` @ `923509bd` | tests | **failed** | 7 minutes. A change to the set-up of the PCI buses for BIOS firmware which was not taken over. It builds and the 64 tests which were there pass; its new test fails with 21 errors, as its write to the port which starts the set-up is not passed on by the stand-in for PDM. See the same section |
 | 423 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | winsim with the parts win and pmrwinhost, not strict | passed | 39 minutes, Intel Xeon 6975P-C. All 131 pass. Windows has the drive with four gigabytes of memory in the slot at its start, takes it in a slot which was empty at its start, lets go of it when asked and takes it again; the port had 32 GB for prefetchable memory while its slot was empty, which goes by the 46 bits of physical address of that processor. The first run with the rule that parts with Windows in such a machine are skipped on two processors, which did not apply here |
 | 424 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | winsim with the parts win, pmrhost39 and pmrwinhost39, not strict | passed (one check of the simulation fails) | 44 minutes, Intel Xeon 6975P-C. 185 pass, 1 fails. The first run of the two parts in a machine which tells of 39 bits of physical address, where the firmware sets 256 MB aside for the port with the empty slot and not 32 GB. Both guests give the port four gigabytes when the drive with four gigabytes of memory comes into the slot which was empty at their start, the Linux guest from two megabytes and Windows from 256 MB; Windows has the drive with its driver, without a problem code, and reads from it. The check which fails is the script's: it read the line in which the Linux guest tells of its resources when half of it had arrived (changed with meta `26cce90`). See "A device with gigabytes of memory" |
+| 425 | `pci-passthrough-hotplug-7.2-kvm` @ `17f8e83b` | sim with the parts pmrhost39 and vgahost, not strict | passed | 29 minutes, Intel Xeon Platinum 8573C. All 120 pass. A run for three changes which no run had seen: the line in which the Linux guest tells of its resources is whole each time and the check which failed in run 424 passes (meta `26cce90`); the workflow file as it is since `3ca7b4d` starts a run; and the inventory has the bits of physical address of the processor, the line which is new in version 3 (`cpu-address-bits: 48 bits physical, 57 bits virtual`) |
 
 Run numbers are those GitHub shows for the `build` workflow.

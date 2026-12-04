@@ -363,7 +363,9 @@ With the hot-plug settings of part 2.
    device being there, so a line about the button in the log of the guest
    is fine, and a guest may take five seconds before it switches the slot
    on. **Note down what Windows does here and how long it takes**: this is
-   the place where guests differ, and none has been tried.
+   the place where guests differ. In the simulation a Linux guest and
+   Windows Server 2025 take the device; on real hardware none has been
+   tried.
 3. Repeat parts F and G ten times. Afterwards the number of open files of
    the VM process is what it was before (`ls /proc/<pid>/fd | wc -l`), and
    the guest still has all its memory.
