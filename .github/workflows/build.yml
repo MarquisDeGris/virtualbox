@@ -22,7 +22,10 @@ name: build
 #                    with the emulated IOMMU, with the emulated PCIe device
 #                    in the slot (sim/win-phases.sh on this branch)
 #   flavor=allsim    sim and winsim in one run: one build, and the Linux
-#                    guest and Windows after each other
+#                    guest and Windows after each other.  And with both
+#                    guests a device with four gigabytes of memory, on a
+#                    processor with 39 bits of physical address (the parts
+#                    pmrhost39 and pmrwinhost39 of sim/run.sh)
 # Started through the API (workflow_dispatch) because the code branches do
 # not carry workflow files.
 

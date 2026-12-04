@@ -174,6 +174,23 @@ to be loaded.
 | V3 | The device attached, for hot-plug at device 0 of guest bus 1 or 2 and alone there | section 2 of [HWTEST.md](HWTEST.md) |
 | V4 | For a graphics card which is to show the start of the guest: the emulated graphics controller off, `ExposeVga` set. The kernel of the host has to give the legacy VGA ranges of the card away for that: built with `CONFIG_VFIO_PCI_VGA`, and `vfio-pci` not loaded with `disable_vga`. The checklist has a line about it for a VGA device | the top of `src/VBox/Devices/Bus/DevPciVfio.cpp` |
 
+EFI (V1) is the only firmware this was tried with. With BIOS firmware
+nothing refuses a device of the host, and by what was read in the code
+nothing gives the port in front of it its bus numbers and windows
+before the guest starts: it is not a firmware to use here.
+
+The firmware sets address space aside for a slot which is empty when
+the VM starts, and how much goes by the processor of the host: 256 MB
+for prefetchable memory where it has 39 bits of physical address
+(`grep -m 1 'address sizes' /proc/cpuinfo`), 32 GB where it has 46 or
+more. A device which needs more, as a graphics card can, has to be
+given more by the guest when it comes. A Linux guest and Windows
+Server 2025 did that in the simulation for a device with a region of
+4 GB; on real hardware it has not been tried. Should a guest not do
+it (Windows tells of that with code 12 in its device manager), start
+the VM with the device connected: the firmware sizes the port by the
+device then.
+
 `ExposeVga` (V4) has a price on the host, which is one of the kernel and
 not of VirtualBox. Each access of the guest to the legacy VGA ranges has
 the kernel hand these ranges to the card of the VM through its VGA
