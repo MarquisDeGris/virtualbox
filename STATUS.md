@@ -4171,8 +4171,9 @@ with a device which goes at that moment"):
   destroyed while a device is held on to for two seconds.
 
 **What the tests show and what they do not.** The first of the two new
-tests fails on the code as it was, by what the reader worked out and
-not by a run: the slot tells the guest and an interrupt is sent. The
+tests fails on the code as it was: the slot tells the guest and an
+interrupt is sent. The reader worked that out, and run 436 has it,
+see "What was seen". The
 second passes on the code as it was: the old limit was ten times 30
 seconds, and no test holds on to a device for five minutes. It shows
 that the destructor waits for more than ten of its rounds, which are
@@ -4203,6 +4204,7 @@ are what the reader asked for.
 | 426 | the first version, the testcase with the sanitizers | 70 pass (66 tests and four random ones), no report |
 | 427 | the second version: the testcase, and the simulation with the parts `simhost`, `plughost` and `errhost` on the development line | the testcase passes; 247 checks pass, none fails, 3 are left out as before |
 | 428 | the third version, which is what the branches have: the testcase with the sanitizers | 70 pass, no report |
+| 436 | the testcase of the change with the device and the root port as they were before it (branch `scratch/vmoff-old`), in a run which is to fail | the first new test fails with 9 errors in its three variants; the 69 others pass |
 
 In run 427 the guest is asked and lets go of the device as before, the
 host gets its device back, the VM process ends when it is told to with
@@ -4210,6 +4212,26 @@ a device of the host in the VM and while one is being taken out, and
 VirtualBox knows that the VM is off after each. None of the checks is
 about a device going while a VM is destroyed; the testcase is where
 that is.
+
+**The first new test fails on the code as it was** (run 436, branch
+`scratch/vmoff-old` @ `02def1ee`: the three files of the device and of
+the bus as the commit before the change has them, the testcase, its
+stand-in for PDM and the makefile as the change has them). In a VM
+which is powered off:
+
+| The host | What the code as it was does | Checks which fail |
+|---|---|---|
+| has the device unplugged | the port tells of an empty slot and of two changes (slot status `0x108`, was `0x40`), one interrupt more is sent, two requests are made for an EMT | 3 |
+| asks for the device | the guest which is not there is asked with the attention button (slot status `0x41`) and an interrupt, and is waited for: the functions are still open after ten seconds | 3 |
+| reports an error of the device | as with the device unplugged | 3 |
+
+The other 69 pass on that code, the second new test among them, as
+said above. The count of interrupts sent while the devices are being
+destroyed stays at zero in every test on that code as well: no test
+has a device go in that moment, and the new test has it go after the
+VM is powered off, which is before. What it shows is that the port
+goes on telling a guest, which is what ends the VM process when the
+interrupt controllers are gone.
 
 The change is on all five branches since 2026-12-04, as one commit and
 on the two branches with a KVM backend by a merge. The runs of those
@@ -4252,7 +4274,6 @@ hardware".
   a request to the kernel. Whether the window ended a VM process there
   as well was not read to the end. The change is the same on every
   branch.
-- Seeing the first new test fail on the code as it was: not run.
 - Main beyond the two calls which power a VM off and destroy it was
   not read for this.
 - On the branch for 7.1 with the KVM backend the parts with Windows
@@ -5749,6 +5770,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-04 | What the stand-in for PDM in the testcase does at the end of a VM goes by what was read in the VMM: the order of powering off and of destroying, and which VMs are powered off | The stand-in had the reverse order by assumption, and with it no test could show the window |
 | 2026-12-04 | Parts with Windows in the machine which stands in for a host are left out on runners with an AMD EPYC 9V45 as well | Run 429: Windows did not get through its start there in any of the four parts, as in run 268 on that processor, and the waiting took three and a half hours of a run which ended 90 seconds before its limit. Every AMD processor a runner has had so far is on the list with that, so such parts tell something on runners with an Intel processor only |
 | 2026-12-04 | The build for machines with real hardware of the head with the change about the end of a VM is not published before a run has had Windows with a device on that head | The change is in what every VM with a device goes through at its end, and the parts which have Windows with a device did not get to the device in run 429. The parts with the Linux guest pass and the code does not know its guest, so this is caution. Nobody waits for the build, and the one which is published stays the one which is fetched |
+| 2026-12-04 | The first new test of the change about the end of a VM is run on the code as it was, on a branch made for that (`scratch/vmoff-old`, run 436) | A fix comes with a test which was seen failing against the device as it was (2026-11-11), and what a reader works out is not a run. A run which is to fail shows it without a failed run |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6134,5 +6156,6 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 433 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | package, built with 3D acceleration | passed | 12 minutes, AMD EPYC 9V45. The package `vbox-68ff1d2edd41-3d-ubuntu2404.tar.zst`, 155 MB, of the head with the change about the end of a VM: the testcase passes in the run with its 66 tests and four random ones. Not published with the run: it waited for a run which has Windows with a device on this head, see the decisions of 2026-12-04. Published after run 434, and `hw/builds.txt` has it as the build which is fetched since |
 | 434 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | winsim with the part pmrwinhost39 added, not strict | passed | 74 minutes, Intel Xeon 6975P-C. What run 429 did not get to: Windows with a device on the head with the change about the end of a VM. 360 checks pass, none fails, 1 is left out as before (Windows has no driver for the audio controller). In each of the four parts Windows starts with the device in the slot, lets go of it when asked, takes it again, reads from the drive and shuts down. In the three parts with the drive alone, the device of two functions and the drive with an audio controller, the device is also taken by force and the host reports its two errors, after each of which the device is held on to, let go of and taken again by Windows; in the first two the device is unplugged from the host and comes back. With the four gigabytes on a processor of 39 bits Windows takes the device into the slot which was empty (46 checks). No log of a VM in the run has a line about requests left pending or about a wait for the watcher thread. The first run with meta `9de4eeb` |
 | 435 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the parts runner and barhost, strict | passed | 37 minutes, Intel Xeon 6975P-C. All 67 pass. The first run which fetches the package of run 433: the script gets the file which is listed, its VBoxManage runs, and the first test of the scripts for a machine with real hardware goes through its 15 checks with that build |
+| 436 | `scratch/vmoff-old` @ `02def1ee` | tests, to fail | passed (the testcase fails, as it is to) | 11 minutes, AMD EPYC 7763. The testcase of the change about the end of a VM with the device and the root port as they were before it: the first new test fails with 9 errors, three in each of its variants (the port tells a guest of a VM which is powered off and sends an interrupt, requests are made for an EMT, a guest which is not there is waited for); the 69 others pass |
 
 Run numbers are those GitHub shows for the `build` workflow.
