@@ -393,6 +393,12 @@
  * it is kept quiet, and asked whether it answers when its time is up, in
  * milliseconds. */
 #define VFIO_PCI_ERROR_HOLD_ASK_MS            UINT32_C(100)
+/** How long the destructor waits for the watcher thread before it says in the
+ * log that it is waiting and waits again, in milliseconds.  The testcase has it
+ * shorter. */
+#ifndef VFIO_PCI_DESTRUCT_WAIT_MS
+# define VFIO_PCI_DESTRUCT_WAIT_MS            RT_MS_30SEC
+#endif
 
 /** The version of the saved state unit.  The unit has the layout the VM is built
  * from for each function, nothing of the device. */
@@ -724,6 +730,10 @@ typedef struct VFIOPCI
     int                  iFdWatcherWakeup;
     /** Flag telling the watcher thread to terminate. */
     bool volatile        fWatcherStop;
+    /** Flag set when the VM is powered off, and by the destructor for a VM which was
+     * not: there is no guest from then on, so nobody is asked or given time and
+     * nothing is asked of an EMT.  Set with the critical section of the slot held. */
+    bool volatile        fVmOff;
 
     /** The root port with the hot-plug capable slot the device is in, NULL if the
      * device is somewhere else. */
@@ -4398,6 +4408,13 @@ static DECLCALLBACK(int) pciVfioFunGoneOnEmt(PPDMDEVINS pDevIns, uintptr_t iPciF
 {
     PVFIOPCI pThis = PDMDEVINS_2_DATA(pDevIns, PVFIOPCI);
     AssertReturn(iPciFun < RT_ELEMENTS(pThis->aPciFuns), VERR_INVALID_PARAMETER);
+
+    /* Nothing to do without a guest, see VFIOPCI::fVmOff, and nothing to do it with: when
+       the construction of a VM fails, what was asked for while it went on gets its turn
+       after the devices were destroyed. */
+    if (ASMAtomicReadBool(&pThis->fVmOff))
+        return VINF_SUCCESS;
+
     PVFIOPCIFUN   pFun    = &pThis->aPciFuns[iPciFun];
     PPDMPCIDEV    pPciDev = pDevIns->apPciDevs[iPciFun];
     PCPDMPCIHLPR3 pPciHlp = (PCPDMPCIHLPR3)pPciDev->Int.s.pvPciBusPtrR3;
@@ -4511,18 +4528,24 @@ static void pciVfioFunSetGone(PVFIOPCI pThis, PVFIOPCIFUN pFun, const char *pszW
     {
         LogRel(("VFIO#%d.%u: The function is taken out of service: %s\n", pThis->iInstance, pFun->uPciFun, pszWhy));
         pciVfioFunLetGo(pThis, pFun, fHold);
+
+        /* The rest is for an EMT to do, unless the VM is powered off: no guest is left
+           to reach anything then, and a request which is made while the VM is being
+           destroyed is served by nobody.  This is asked for with the critical section
+           held, so it is asked for before the VM is powered off or not at all, and a
+           request from before that is served before a VM which was powered off is
+           destroyed.  For a VM whose construction fails see pciVfioFunGoneOnEmt(). */
+        if (!ASMAtomicReadBool(&pThis->fVmOff))
+        {
+            int rc = PDMDevHlpVMReqCallNoWait(pThis->pDevIns, VMCPUID_ANY, (PFNRT)pciVfioFunGoneOnEmt, 2,
+                                              pThis->pDevIns, (uintptr_t)pFun->uPciFun);
+            if (RT_FAILURE(rc))
+                LogRel(("VFIO#%d.%u: Failed to schedule the removal of the guest mappings (%Rrc)\n",
+                        pThis->iInstance, pFun->uPciFun, rc));
+        }
     }
     if (RT_SUCCESS(rcLock))
         RTCritSectLeave(&pThis->CritSectSlot);
-    if (fWasGone)
-        return;
-
-    /* The rest is for an EMT to do. */
-    int rc = PDMDevHlpVMReqCallNoWait(pThis->pDevIns, VMCPUID_ANY, (PFNRT)pciVfioFunGoneOnEmt, 2,
-                                      pThis->pDevIns, (uintptr_t)pFun->uPciFun);
-    if (RT_FAILURE(rc))
-        LogRel(("VFIO#%d.%u: Failed to schedule the removal of the guest mappings (%Rrc)\n",
-                pThis->iInstance, pFun->uPciFun, rc));
 }
 
 
@@ -5050,8 +5073,9 @@ static DECLCALLBACK(int) pciVfioWatcherThread(RTTHREAD hThreadSelf, void *pvUser
                 else if (!afRequest[i])
                     pciVfioSlotEmpty(pThis, "the host reported an error of the device", &uSlotGen, true /*fHold*/);
                 else if (   !pciVfioFunAnswers(pFun)
-                         || !devpciR3HotPlugSlotIsLinkUp(pThis->pDevInsPort))
-                    /* Unplugged, or nothing the guest would have to let go of. */
+                         || !devpciR3HotPlugSlotIsLinkUp(pThis->pDevInsPort)
+                         || ASMAtomicReadBool(&pThis->fVmOff))
+                    /* Unplugged, nothing the guest would have to let go of, or no guest any more. */
                     pciVfioSlotEmpty(pThis, "the host wants the device back", &uSlotGen, false /*fHold*/);
                 else
                 {
@@ -5065,11 +5089,12 @@ static DECLCALLBACK(int) pciVfioWatcherThread(RTTHREAD hThreadSelf, void *pvUser
                 }
             }
 
-        /* The guest has let go of the device when the link to the slot is down.  The device the
-           guest was asked about may be gone by now and another one may be in the slot, which is
-           not what the host wants back. */
+        /* The guest has let go of the device when the link to the slot is down, and nobody is
+           waited for once the VM is powered off.  The device the guest was asked about may be
+           gone by now and another one may be in the slot, which is not what the host wants back. */
         if (   msLetGoDeadline
             && (   !devpciR3HotPlugSlotIsLinkUp(pThis->pDevInsPort)
+                || ASMAtomicReadBool(&pThis->fVmOff)
                 || RTTimeMilliTS() >= msLetGoDeadline))
         {
             pciVfioSlotEmpty(pThis, "the host wants the device back", &uSlotGenLetGo, false /*fHold*/);
@@ -5386,9 +5411,11 @@ static DECLCALLBACK(int) pciVfioPortDetach(PPDMIPCIPASSTHROUGHPORT pInterface, R
     if (!pThis->pDevInsPort)
         return VERR_NOT_SUPPORTED;
 
+    /* The guest is asked and given time, unless there is none any more. */
     uint64_t const msStart = RTTimeMilliTS();
     while (   devpciR3HotPlugSlotIsLinkUp(pThis->pDevInsPort)
-           && !pciVfioIsOutOfService(pThis))
+           && !pciVfioIsOutOfService(pThis)
+           && !ASMAtomicReadBool(&pThis->fVmOff))
     {
         pciVfioSlotAskGuest(pThis);
         if (RTTimeMilliTS() - msStart >= cMsWait)
@@ -5907,11 +5934,46 @@ static DECLCALLBACK(int) pciVfioPortAttach(PPDMIPCIPASSTHROUGHPORT pInterface)
 
 
 /**
+ * Notes down that there is no guest any more, see VFIOPCI::fVmOff.
+ *
+ * The watcher thread goes on with what it does for the host, which waits for its
+ * device in every state of the VM, and leaves out what it did for the guest.
+ *
+ * @param   pThis       The VFIO PCI device instance.
+ */
+static void pciVfioSetVmOff(PVFIOPCI pThis)
+{
+    if (RTCritSectIsInitialized(&pThis->CritSectSlot))
+    {
+        int const rcLock = RTCritSectEnter(&pThis->CritSectSlot);
+        AssertRC(rcLock);
+        ASMAtomicWriteBool(&pThis->fVmOff, true);
+        if (RT_SUCCESS(rcLock))
+            RTCritSectLeave(&pThis->CritSectSlot);
+    }
+    else
+        ASMAtomicWriteBool(&pThis->fVmOff, true);
+}
+
+
+/**
+ * @interface_method_impl{PDMDEVREG,pfnPowerOff}
+ */
+static DECLCALLBACK(void) pciVfioPowerOff(PPDMDEVINS pDevIns)
+{
+    pciVfioSetVmOff(PDMDEVINS_2_DATA(pDevIns, PVFIOPCI));
+}
+
+
+/**
  * @interface_method_impl{PDMDEVREG,pfnDestruct}
  */
 static DECLCALLBACK(int) pciVfioDestruct(PPDMDEVINS pDevIns)
 {
     PVFIOPCI pThis = PDMDEVINS_2_DATA(pDevIns, PVFIOPCI);
+
+    /* A VM whose construction failed is destroyed without having been powered off. */
+    pciVfioSetVmOff(pThis);
 
     /* Nobody is to take functions out of service from here on. */
     if (pThis->hThrdWatcher != NIL_RTTHREAD)
@@ -5922,12 +5984,15 @@ static DECLCALLBACK(int) pciVfioDestruct(PPDMDEVINS pDevIns)
         RT_NOREF(cbWritten);
         /* The thread lets go of what it holds on to first, in the time that takes, and the
            kernel has it wait for as long as it keeps a device to itself.  Nothing of this
-           instance is taken away under the thread while there is hope that it ends. */
+           instance is taken away under the thread, so this waits for as long as that takes
+           and says so in the log, every time at first and every tenth time later. */
         int rc = VERR_TIMEOUT;
-        for (unsigned cTries = 0; cTries < 10 && rc == VERR_TIMEOUT; cTries++)
+        for (unsigned cTries = 1; rc == VERR_TIMEOUT; cTries++)
         {
-            rc = RTThreadWait(pThis->hThrdWatcher, RT_MS_30SEC, NULL);
-            if (rc == VERR_TIMEOUT)
+            rc = RTThreadWait(pThis->hThrdWatcher, VFIO_PCI_DESTRUCT_WAIT_MS, NULL);
+            if (   rc == VERR_TIMEOUT
+                && (   cTries <= 10
+                    || cTries % 10 == 0))
                 LogRel(("VFIO#%d: Waiting for the watcher thread, which the host keeps busy with a device\n", pThis->iInstance));
         }
         AssertLogRelRC(rc);
@@ -5979,8 +6044,8 @@ static DECLCALLBACK(int) pciVfioDestruct(PPDMDEVINS pDevIns)
         if (pFun->iFdEvtErr != -1)
             close(pFun->iFdEvtErr);
         pFun->iFdEvtErr = -1;
-        /* The watcher thread has let go of what was held on to, unless it did not end, see
-           above: it is using this still then, and so it is with all of this instance. */
+        /* The watcher thread has let go of what was held on to before it ended, see above;
+           this is for a thread which could not be waited for at all. */
         if (pFun->iFdHeld != -1)
             close(pFun->iFdHeld);
         pFun->iFdHeld = -1;
@@ -6940,6 +7005,7 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
     pThis->hThrdWatcher     = NIL_RTTHREAD;
     pThis->iFdWatcherWakeup = -1;
     pThis->fWatcherStop     = false;
+    pThis->fVmOff           = false;
     pThis->pDevInsPort      = NULL;
     pThis->cMsGuestRelease  = 15 * RT_MS_1SEC;
     pThis->cMsErrorHold     = VFIO_PCI_ERROR_HOLD_MS_DEFAULT;
@@ -7473,7 +7539,7 @@ const PDMDEVREG g_DevicePciVfio =
     /* .pfnDetach = */              NULL,
     /* .pfnQueryInterface = */      NULL,
     /* .pfnInitComplete = */        pciVfioInitComplete,
-    /* .pfnPowerOff = */            NULL,
+    /* .pfnPowerOff = */            pciVfioPowerOff,
     /* .pfnSoftReset = */           NULL,
     /* .pfnReserved0 = */           NULL,
     /* .pfnReserved1 = */           NULL,

@@ -1570,7 +1570,7 @@ if !defined(VBOX_ONLY_EXTPACKS) && "$(intersects $(KBUILD_TARGET_ARCH),$(VBOX_SU
  if defined(VBOX_WITH_VFIO_PCI_PASSTHROUGH) && defined(VBOX_WITH_TESTCASES)
   PROGRAMS.linux += tstDevPciVfio
   tstDevPciVfio_TEMPLATE = VBoxR3TstExe
-  tstDevPciVfio_DEFS     = VBOX_WITH_VFIO_PCI_PASSTHROUGH
+  tstDevPciVfio_DEFS     = VBOX_WITH_VFIO_PCI_PASSTHROUGH VFIO_PCI_DESTRUCT_WAIT_MS=100
   tstDevPciVfio_INCS     = build
   tstDevPciVfio_SOURCES  = \
   	testcase/tstDevPciVfio.cpp \

@@ -289,6 +289,7 @@ int             tstPdmStateDropUnit(void *pvState, size_t *pcbState, const char 
 int             tstPdmStatePatchItem(void *pvState, size_t cbState, const char *pszUnit, uint32_t uInstance, uint32_t idxItem,
                                      size_t offItem, const void *pvNew, size_t cbNew);
 uint32_t        tstPdmMsiGetCount(void);
+uint32_t        tstPdmGetIrqsWhileDestroyingCount(void);
 bool            tstPdmMsiWait(uint32_t cExpected, RTMSINTERVAL cMsTimeout);
 bool            tstPdmMsiGet(uint32_t idxMsi, PTSTPDMMSI pMsi);
 bool            tstPdmMsiGetLast(PTSTPDMMSI pMsi);
