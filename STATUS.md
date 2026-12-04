@@ -4496,6 +4496,15 @@ the kernel picks the same vCPU every time for an interrupt meant for
 the one with the lowest priority (1019). Neither was looked for here;
 the lines for use have the backend of Cyberus Technology.
 
+**The tracker was read up to issue 1032 on 2026-12-04.** New since
+1028: `VBoxManage modifyvm --x2apic off` switches the APIC off as
+well on the development line, so that such a VM does not start a
+guest of 64 bit (1029), with a pull request of the reporter of the
+four reports above (1030), who has two more pull requests there for
+older reports, about the HDA device and about ballooning with the
+native execution engines (1031, 1032). Nothing here sets that option,
+and none of it is a request to take up here.
+
 ### The 7.1 line and what the 7.2 line received after it (2026-11-20)
 
 Upstream ended its support for 7.1 with 7.1.18 in April 2026. The

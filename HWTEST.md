@@ -440,6 +440,20 @@ With the hot-plug settings of part 2.
    The guest sees an empty slot.
 3. Plug the device in, bind it to `vfio-pci`, `plugpci`. The guest finds
    the device and it works.
+4. With a graphics card, look at where its memory went. The firmware of
+   the VM has set address space aside for the empty slot before the card
+   was there: 256 MB where the processor of the host has 39 bits of
+   physical address, 32 GB where it has 46 or more (the inventory tells
+   the bits, `cpu-address-bits`). A card which needs more has to be
+   given more by the guest when it comes; a Linux guest and Windows
+   Server 2025 did that in the simulation for a device with a region of
+   4 GB. Should the guest not do it, a Linux guest has a region without
+   an address in `lspci -vv` (its lines "can't assign; no space" alone
+   do not say that, they also come before it gives the port more), and
+   Windows shows code 12 for the device. Note that down with the sizes
+   of the regions of the card (`lspci -vv` on the host), and try the
+   card connected when the VM starts, as in part A: the firmware sizes
+   the port by the card then.
 
 ### J. Saved state with the slot being empty
 
