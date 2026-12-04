@@ -392,6 +392,12 @@
  * it is kept quiet, and asked whether it answers when its time is up, in
  * milliseconds. */
 #define VFIO_PCI_ERROR_HOLD_ASK_MS            UINT32_C(100)
+/** How long the destructor waits for the watcher thread before it says in the
+ * log that it is waiting and waits again, in milliseconds.  The testcase has it
+ * shorter. */
+#ifndef VFIO_PCI_DESTRUCT_WAIT_MS
+# define VFIO_PCI_DESTRUCT_WAIT_MS            RT_MS_30SEC
+#endif
 
 /** The version of the saved state unit.  The unit has the layout the VM is built
  * from for each function, nothing of the device. */
@@ -5921,12 +5927,15 @@ static DECLCALLBACK(int) pciVfioDestruct(PPDMDEVINS pDevIns)
         RT_NOREF(cbWritten);
         /* The thread lets go of what it holds on to first, in the time that takes, and the
            kernel has it wait for as long as it keeps a device to itself.  Nothing of this
-           instance is taken away under the thread while there is hope that it ends. */
+           instance is taken away under the thread, so this waits for as long as that takes
+           and says so in the log, every time at first and every tenth time later. */
         int rc = VERR_TIMEOUT;
-        for (unsigned cTries = 0; cTries < 10 && rc == VERR_TIMEOUT; cTries++)
+        for (unsigned cTries = 1; rc == VERR_TIMEOUT; cTries++)
         {
-            rc = RTThreadWait(pThis->hThrdWatcher, RT_MS_30SEC, NULL);
-            if (rc == VERR_TIMEOUT)
+            rc = RTThreadWait(pThis->hThrdWatcher, VFIO_PCI_DESTRUCT_WAIT_MS, NULL);
+            if (   rc == VERR_TIMEOUT
+                && (   cTries <= 10
+                    || cTries % 10 == 0))
                 LogRel(("VFIO#%d: Waiting for the watcher thread, which the host keeps busy with a device\n", pThis->iInstance));
         }
         AssertLogRelRC(rc);
@@ -5978,8 +5987,8 @@ static DECLCALLBACK(int) pciVfioDestruct(PPDMDEVINS pDevIns)
         if (pFun->iFdEvtErr != -1)
             close(pFun->iFdEvtErr);
         pFun->iFdEvtErr = -1;
-        /* The watcher thread has let go of what was held on to, unless it did not end, see
-           above: it is using this still then, and so it is with all of this instance. */
+        /* The watcher thread has let go of what was held on to before it ended, see above;
+           this is for a thread which could not be waited for at all. */
         if (pFun->iFdHeld != -1)
             close(pFun->iFdHeld);
         pFun->iFdHeld = -1;

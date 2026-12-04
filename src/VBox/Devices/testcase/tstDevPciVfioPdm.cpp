@@ -444,6 +444,8 @@ typedef struct TSTPDM
     bool volatile       fIntxHigh;
     /** How often the interrupt line of the PCI devices went high. */
     uint32_t volatile   cIntxRaised;
+    /** Whether the devices are being destroyed, see tstPdmTerm(). */
+    bool volatile       fDestroying;
     /** Whether requests wait until the test asks for them to be done. */
     bool                fManualReqs;
     /** Number of blocks currently allocated from the MM heap. */
@@ -476,6 +478,9 @@ typedef struct TSTPDM
 *********************************************************************************************************************************/
 /** The mock. */
 static TSTPDM       g_Pdm;
+/** How many interrupts devices have raised while the devices of a VM were being
+ * destroyed, since tstPdmInit().  Not part of g_Pdm, which tstPdmTerm() clears. */
+static uint32_t volatile g_cTstPdmIrqsWhileDestroying = 0;
 /** The device helpers. */
 static PDMDEVHLPR3  g_tstPdmDevHlpR3;
 /** The PCI helpers. */
@@ -1445,6 +1450,8 @@ static DECLCALLBACK(void) tstPdmPciHlp_IoApicSetIrq(PPDMDEVINS pDevIns, PCIBDF u
 
     /* The tests have one device which uses the line, so one line is all there is to it. */
     bool const fHigh = RT_BOOL(iLevel & PDM_IRQ_LEVEL_HIGH);
+    if (fHigh && ASMAtomicReadBool(&g_Pdm.fDestroying))
+        ASMAtomicIncU32(&g_cTstPdmIrqsWhileDestroying);
     if (fHigh && !ASMAtomicXchgBool(&g_Pdm.fIntxHigh, true))
         ASMAtomicIncU32(&g_Pdm.cIntxRaised);
     else if (!fHigh)
@@ -1456,6 +1463,8 @@ static DECLCALLBACK(void) tstPdmPciHlp_IoApicSetIrq(PPDMDEVINS pDevIns, PCIBDF u
 static DECLCALLBACK(void) tstPdmPciHlp_IoApicSendMsi(PPDMDEVINS pDevIns, PCIBDF uBusDevFn, PCMSIMSG pMsi, uint32_t uTagSrc)
 {
     RT_NOREF(pDevIns, uTagSrc);
+    if (ASMAtomicReadBool(&g_Pdm.fDestroying))
+        ASMAtomicIncU32(&g_cTstPdmIrqsWhileDestroying);
     RTCritSectEnter(&g_Pdm.CritSectIrq);
     if (g_Pdm.cMsis < RT_ELEMENTS(g_Pdm.aMsis))
     {
@@ -2268,6 +2277,7 @@ int tstPdmInit(uint32_t cbRam)
     AssertReturn(cbRam && !(cbRam & GUEST_PAGE_OFFSET_MASK), VERR_INVALID_PARAMETER);
 
     RT_ZERO(g_Pdm);
+    ASMAtomicWriteU32(&g_cTstPdmIrqsWhileDestroying, 0);
     tstPdmHlpInit();
 
     int rc = RTCritSectInit(&g_Pdm.CritSectPci);
@@ -2318,8 +2328,13 @@ void tstPdmTerm(void)
 
     tstPdmPowerOff();
 
-    /* PDM destructs the devices in reverse order and takes their threads down afterwards. */
-    for (uint32_t i = g_Pdm.cDevs; i-- > 0;)
+    /* PDM destructs the devices in the order they were created in, so a device finds
+       those gone which were there before it: the bus it is on, the port it is behind,
+       the interrupt controllers.  An interrupt which is raised from here on is one for
+       a controller which is gone, see tstPdmGetIrqsWhileDestroyingCount().  The threads
+       are taken down afterwards here. */
+    ASMAtomicWriteBool(&g_Pdm.fDestroying, true);
+    for (uint32_t i = 0; i < g_Pdm.cDevs; i++)
     {
         PPDMDEVINS pDevIns = g_Pdm.aDevs[i].pDevIns;
         if (pDevIns->pReg->pfnDestruct)
@@ -2581,7 +2596,8 @@ void tstPdmPowerOff(void)
     for (uint32_t i = 0; i < g_Pdm.cThreads; i++)
         tstPdmThreadSuspend(g_Pdm.apThreads[i]);
     g_Pdm.fRunning = false;
-    for (uint32_t i = g_Pdm.cDevs; i-- > 0;)
+    /* In the order the devices were created in, as PDM does it. */
+    for (uint32_t i = 0; i < g_Pdm.cDevs; i++)
     {
         PPDMDEVINS pDevIns = g_Pdm.aDevs[i].pDevIns;
         if (pDevIns->pReg->pfnPowerOff)
@@ -3555,6 +3571,19 @@ int tstPdmStatePatchItem(void *pvState, size_t cbState, const char *pszUnit, uin
         }
         return VERR_NOT_FOUND;
     }
+}
+
+
+/**
+ * Returns the number of interrupts devices have raised while the devices of the
+ * VM were being destroyed, which is when the interrupt controllers are gone.
+ * It is kept until the next VM is set up.
+ *
+ * @returns Number of interrupts, MSIs and the line going high.
+ */
+uint32_t tstPdmGetIrqsWhileDestroyingCount(void)
+{
+    return ASMAtomicReadU32(&g_cTstPdmIrqsWhileDestroying);
 }
 
 

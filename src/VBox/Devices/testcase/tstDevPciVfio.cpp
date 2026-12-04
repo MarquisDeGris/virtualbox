@@ -457,6 +457,9 @@ static int tstFixtureSetup(PCTSTVFIODEVCFG paModels, uint32_t cModels, PTSTVFIOD
 static void tstFixtureTeardown(void)
 {
     tstPdmTerm();
+    RTTESTI_CHECK_MSG(tstPdmGetIrqsWhileDestroyingCount() == 0,
+                      ("%u interrupt(s) raised while the devices of the VM were being destroyed\n",
+                       tstPdmGetIrqsWhileDestroyingCount()));
     RTTESTI_CHECK_MSG(tstVfioKrnlGetOpenFdCount() == 0,
                       ("%u file descriptor(s) still open after the VM is gone\n", tstVfioKrnlGetOpenFdCount()));
     RTTESTI_CHECK_MSG(tstVfioKrnlGetDmaMappedBytes() == 0,
@@ -5594,6 +5597,124 @@ static void tstSlotHostRequest(void)
 
 
 /**
+ * The host takes a device from a VM which is powered off and not destroyed
+ * yet, or reports an error of it.  There is no guest to tell any more, and the
+ * interrupt controllers which telling it takes are destroyed before the port
+ * and the device are.  The host gets its device as it does otherwise, and what
+ * the port has for the guest stays as it was.
+ */
+static void tstSlotPowerOffHostRequest(void)
+{
+    RTTestISub("Hot-plug slot: the host takes the device from a VM which is powered off");
+
+    for (unsigned iVariant = 0; iVariant < 3; iVariant++)
+    {
+        TSTVFIODEVCFG aModels[2];
+        tstModelInit(&aModels[0], "/dev/vfio/devices/vfio0", 0x03 /* display */, 0x80 /* other */);
+        tstModelInit(&aModels[1], "/dev/vfio/devices/vfio1", 0x04 /* multimedia */, 0x03 /* audio device */);
+        tstModelSetU16(&aModels[1], VBOX_PCI_DEVICE_ID, TST_DEVICE_ID + 1);
+        for (uint32_t i = 0; i < RT_ELEMENTS(aModels); i++)
+        {
+            tstModelSetBar(&aModels[i], 0, _64K, PCI_ADDRESS_SPACE_MEM);
+            tstModelAddExpCap(&aModels[i], TST_EXP_CAP_OFF);
+        }
+
+        PTSTVFIODEV apDevs[2]   = { NULL, NULL };
+        PPDMDEVINS  pDevInsPort = NULL;
+        PPDMDEVINS  pDevInsDev  = NULL;
+        g_cMsTstGuestRelease = 300;
+        int rc = tstSlotFixtureSetup(aModels, RT_ELEMENTS(aModels), apDevs, &pDevInsPort, &pDevInsDev);
+        g_cMsTstGuestRelease = 0;
+        if (RT_SUCCESS(rc))
+        {
+            tstSlotGuestEnableDevice();
+
+            /* The guest has every event of the slot enabled, with MSI, see tstSlotFixtureSetup(). */
+            tstPdmPowerOff();
+            uint32_t const uSltStaOff = tstPortCfgRead(TSTPORT_SLTSTA, 2);
+            uint32_t const cMsisOff   = tstPdmMsiGetCount();
+            RTTESTI_CHECK_MSG(uSltStaOff & VBOX_PCI_EXP_SLTSTA_PRES, ("variant %u: slot status %#x\n", iVariant, uSltStaOff));
+
+            switch (iVariant)
+            {
+                case 0:
+                    /* The device is unplugged. */
+                    tstVfioKrnlDevRemove(apDevs[1]);
+                    break;
+
+                case 1:
+                    /* The host wants it back.  The guest is given its time, 300 ms: nothing
+                       tells the device that nobody is going to answer. */
+                    tstVfioKrnlDevRequest(apDevs[1]);
+                    break;
+
+                default:
+                    /* The host reports an error of the device. */
+                    tstVfioKrnlDevSignalError(apDevs[1]);
+                    break;
+            }
+
+            bool const fReleased =    tstSlotWaitForRelease(apDevs[1], RT_MS_10SEC)
+                                   && tstSlotWaitForRelease(apDevs[0], RT_MS_10SEC);
+            RTTESTI_CHECK_MSG(fReleased, ("variant %u: function 0 is open %u time(s), function 1 %u time(s)\n", iVariant,
+                                          tstVfioKrnlDevGetOpenCount(apDevs[0]), tstVfioKrnlDevGetOpenCount(apDevs[1])));
+
+            /* The thread which let go of the functions tells the port right after that. */
+            RTThreadSleep(200);
+            uint32_t const uSltStaNow = tstPortCfgRead(TSTPORT_SLTSTA, 2);
+            RTTESTI_CHECK_MSG(uSltStaNow == uSltStaOff,
+                              ("variant %u: slot status %#x, was %#x when the VM was powered off\n", iVariant, uSltStaNow, uSltStaOff));
+            RTTESTI_CHECK_MSG(tstPdmMsiGetCount() == cMsisOff,
+                              ("variant %u: %u MSI(s), were %u when the VM was powered off\n", iVariant, tstPdmMsiGetCount(), cMsisOff));
+        }
+        tstFixtureTeardown();
+    }
+}
+
+
+/**
+ * The destructor waits for the thread of the device which still holds on to a
+ * device, for as long as that takes, and nothing of the device instance is
+ * taken away under that thread.  Here that is two seconds, twenty times what
+ * the destructor of the testcase waits for before it says in the log that it
+ * is waiting and waits again.
+ */
+static void tstDestructWaitsForWatcher(void)
+{
+    RTTestISub("The VM is destroyed while a device is held on to for long");
+
+    TSTVFIODEVCFG Model;
+    tstModelInit(&Model, "/dev/vfio/devices/vfio0", 0x03 /* display */, 0x80 /* other */);
+    tstModelSetBar(&Model, 0, _64K, PCI_ADDRESS_SPACE_MEM);
+    tstModelAddExpCap(&Model, TST_EXP_CAP_OFF);
+
+    PTSTVFIODEV pDev        = NULL;
+    PPDMDEVINS  pDevInsPort = NULL;
+    PPDMDEVINS  pDevInsDev  = NULL;
+    g_cMsTstErrorHold = 2 * RT_MS_1SEC;
+    int rc = tstSlotFixtureSetup(&Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    g_cMsTstErrorHold = 0;
+    uint64_t msError = 0;
+    if (RT_SUCCESS(rc))
+    {
+        tstSlotGuestEnableDevice();
+        msError = RTTimeMilliTS();
+        tstVfioKrnlDevSignalError(pDev);
+        RTTESTI_CHECK_MSG(tstSlotWaitForEmpty(RT_MS_5SEC), ("the slot tells of a card after the error\n"));
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenCount(pDev) != 0, ("the device is not held on to\n"));
+    }
+    tstFixtureTeardown();
+    if (RT_SUCCESS(rc))
+    {
+        uint64_t const cMsHeld = RTTimeMilliTS() - msError;
+        RTTESTI_CHECK_MSG(cMsHeld >= 2 * RT_MS_1SEC,
+                          ("the VM was gone %RU64 ms after the error, the device was held on to for less than its time\n", cMsHeld));
+        RTTESTI_CHECK_MSG(cMsHeld < 15 * RT_MS_1SEC, ("destroying the VM took %RU64 ms\n", cMsHeld));
+    }
+}
+
+
+/**
  * Does to function 0 of the device in the slot what a guest does to get MSI
  * from it, has the device raise an interrupt and checks that it arrives.
  *
@@ -9366,6 +9487,8 @@ int main()
     tstSlotPower();
     tstSlotDetach();
     tstSlotHostRequest();
+    tstSlotPowerOffHostRequest();
+    tstDestructWaitsForWatcher();
     tstSlotAttach();
     tstSlotIrqLeftOver();
     tstSlotStartEmpty();
