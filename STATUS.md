@@ -4198,6 +4198,22 @@ The change is on all five branches since 2026-12-04, as one commit and
 on the two branches with a KVM backend by a merge. The runs of those
 branches are in the table of the runs.
 
+**Run 429, and what it leaves open.** The whole simulation on the
+branch for 7.2 with the KVM backend (`68ff1d2e`) got a runner with an
+AMD EPYC 9V45. Everything before the parts with Windows in the machine
+which stands in for a host passes there: eleven parts with 600 checks,
+among them every part in which the host takes a device back, reports
+an error of it or has it leave and come back, and Windows on the
+runner with the empty slot. The four parts which have Windows with a
+device told nothing. Windows did not get through its start in the
+machine which stands in for a host, eight times out of eight, before
+anything about the device, and the counters are those of runs 268 and
+332 (item 4d). So Windows with a device of the host has not been seen
+on a head with this change. A run of those parts on a runner with an
+Intel processor is what is left for that. The build for machines with
+real hardware of this head (run 433) is built and not published; it
+waits for that run.
+
 **What is left.**
 
 - Powering off waits for the lock of the slot now, with all EMTs
@@ -4211,9 +4227,11 @@ branches are in the table of the runs.
 - Seeing the first new test fail on the code as it was: not run.
 - Main beyond the two calls which power a VM off and destroy it was
   not read for this.
-- The build for machines with real hardware (`vbox-17f8e83b630c-3d`,
-  run 413) is of the head before this change. A new one follows when
-  the runs of the branch it is built from have passed.
+- The build for machines with real hardware which is published
+  (`vbox-17f8e83b630c-3d`, run 413) is of the head before this change.
+  The one of this head is built (`vbox-68ff1d2edd41-3d`, run 433) and
+  is published when Windows with a device has been seen on this head,
+  which run 429 did not get to.
 
 ### The issue with upstream, 2026-11-23
 
@@ -5340,7 +5358,12 @@ harness since WP5, saved states since the fourth part of WP6.
 4d. Windows which does not get through its start in the VM inside the
    virtual machine standing in for a host, on AMD processors: once in
    run 265, three times out of three in run 268 (the branch for 7.1
-   with the KVM backend). Run 268 measured what goes on: the guest
+   with the KVM backend), and since then in runs 278, 284, 332, 421
+   and 429, in the last of them eight times out of eight. The parts
+   which have Windows there are left out on the three AMD processors
+   the runners have had (EPYC 7763, 9V74 and 9V45; the third since
+   2026-12-04), so they tell something on runners with an Intel
+   processor only. Run 268 measured what goes on: the guest
    leaves for the kernel 6300 times a second for 380 timer interrupts
    a second, which at that depth of virtualization is all the time
    there is. That is the simulation, not the device. Open: why a start
@@ -5692,6 +5715,8 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-04 | The third version of that change went to the branches without a third reading | What it adds to the second are the two things its reader asked for, a return at the top of a function and one more condition of a loop; run 428 built and tested it |
 | 2026-12-04 | The window at the end of a VM is not reported to upstream | It is in the code of this work: upstream has no thread of a device which works while the VM is being destroyed |
 | 2026-12-04 | What the stand-in for PDM in the testcase does at the end of a VM goes by what was read in the VMM: the order of powering off and of destroying, and which VMs are powered off | The stand-in had the reverse order by assumption, and with it no test could show the window |
+| 2026-12-04 | Parts with Windows in the machine which stands in for a host are left out on runners with an AMD EPYC 9V45 as well | Run 429: Windows did not get through its start there in any of the four parts, as in run 268 on that processor, and the waiting took three and a half hours of a run which ended 90 seconds before its limit. Every AMD processor a runner has had so far is on the list with that, so such parts tell something on runners with an Intel processor only |
+| 2026-12-04 | The build for machines with real hardware of the head with the change about the end of a VM is not published before a run has had Windows with a device on that head | The change is in what every VM with a device goes through at its end, and the parts which have Windows with a device did not get to the device in run 429. The parts with the Linux guest pass and the code does not know its guest, so this is caution. Nobody waits for the build, and the one which is published stays the one which is fetched |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6070,8 +6095,10 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 426 | `scratch/vmoff` @ `4f5fae0f` | sanitize | passed | 12 minutes, AMD EPYC 9V74. The first version of the change about the end of a VM, see "The end of a VM, and a device which goes at that moment": it builds, 70 pass (66 tests and four random ones, the random tests in full length), no report. The stand-in for PDM destroys devices in the order PDM does from this run on, and no other test fails for that |
 | 427 | `scratch/vmoff2` @ `16109197` | sim with the parts simhost, plughost and errhost, not strict | passed | 46 minutes, Intel Xeon Platinum 8370C. The second version, after the first reading, on the development line: the testcase passes with its 70, and 247 checks pass, none fails, 3 are left out as before (two about the time of a guest with the KVM backend of upstream, and the plugging in after an error). The guest is asked and lets go, the host gets its device back, and the VM process ends with a device of the host in the VM |
 | 428 | `scratch/vmoff3` @ `ad2c2e53` | sanitize | passed | 13 minutes, AMD EPYC 7763. The third version, which is the head of the merge request since: 70 pass, no report |
+| 429 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | allsim, not strict | passed (8 checks of the simulation fail) | 308 minutes, AMD EPYC 9V45. The change about the end of a VM on the 7.2 line with the KVM backend, and the first run of `allsim` with the parts `pmrhost39` and `pmrwinhost39`, fifteen parts. The testcase passes with its 70. The eleven parts before those with Windows in the machine which stands in for a host pass: 600 checks, none fails, 3 are left out as before (a device plugged in again at a port which tells of a link without a width, three times); Windows on the runner is among them. In the four parts after them Windows does not get through its start, twice each, before anything about the device, with the numbers of the earlier runs on AMD processors (next to nothing read from its disk after the first 1300, 6400 exits a second for 400 interrupts): the 8 failures, and nothing told of Windows with a device. Those parts waited for three and a half hours between them, and the simulation ended 90 seconds before its limit of 300 minutes. That processor is among those on which such parts are left out since (meta `9de4eeb`) |
 | 430 | `pci-passthrough-hotplug-7.1-kvm` @ `2a7823a8` | sim with the parts simhost, plughost and errhost, not strict | passed | 49 minutes, AMD EPYC 9V74. The change about the end of a VM on the 7.1 line with the KVM backend: it builds, the testcase passes with its 70, and 252 checks pass, none fails, 1 is left out as before (the plugging in after an error). The guest is asked and lets go, the host gets its device back, and the VM process ends with a device of the host in the VM |
 | 431 | `pci-passthrough-hotplug-7.2` @ `e5c7d0dd` | tests | passed | 10 minutes, AMD EPYC 9V45. The change about the end of a VM on the 7.2 line without a KVM backend: it builds, the testcase passes with its 70, no warning of the compiler for the files of the device |
 | 432 | `pci-passthrough-hotplug-7.1` @ `6424e2a0` | tests | passed | 10 minutes, AMD EPYC 9V74. The same on the 7.1 line without a KVM backend: it builds, the testcase passes with its 70, no warning of the compiler for the files of the device |
+| 433 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | package, built with 3D acceleration | passed | 12 minutes, AMD EPYC 9V45. The package `vbox-68ff1d2edd41-3d-ubuntu2404.tar.zst`, 155 MB, of the head with the change about the end of a VM: the testcase passes in the run with its 66 tests and four random ones. Not published with the run: it waits for a run which has Windows with a device on this head, see the decisions of 2026-12-04 |
 
 Run numbers are those GitHub shows for the `build` workflow.
