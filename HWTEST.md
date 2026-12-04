@@ -429,6 +429,21 @@ With the hot-plug settings of part 2.
    the simulation", and "Holding on to the device" in the section about
    the drive Windows did not start); what a real device is like after a
    real error it cannot show.
+6. Pulling the cable while the VM goes away. Shut the guest down, or
+   power the VM off, and pull the cable in that moment; do it a few
+   times. The VM ends as powered off (`VBoxManage showvminfo <vm>` says
+   `powered off` and not `aborted`), and its log ends without a line
+   with `Requests pending`. If the log has
+
+       VFIO#0: Waiting for the watcher thread, which the host keeps busy with a device
+
+   the VM stays in the state "stopping" until the kernel of the host is
+   done with the device, and the log repeats that line every 30
+   seconds. **Note down how long that takes**, and keep the lines of the
+   kernel log from that time. What this step is about was read and
+   never seen (STATUS.md, "The end of a VM, and a device which goes at
+   that moment"): nothing in the simulation can pull a device in the
+   moment a VM is being destroyed.
 
 ### I. Starting without the device
 

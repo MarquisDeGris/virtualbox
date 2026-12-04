@@ -6072,5 +6072,6 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 428 | `scratch/vmoff3` @ `ad2c2e53` | sanitize | passed | 13 minutes, AMD EPYC 7763. The third version, which is the head of the merge request since: 70 pass, no report |
 | 430 | `pci-passthrough-hotplug-7.1-kvm` @ `2a7823a8` | sim with the parts simhost, plughost and errhost, not strict | passed | 49 minutes, AMD EPYC 9V74. The change about the end of a VM on the 7.1 line with the KVM backend: it builds, the testcase passes with its 70, and 252 checks pass, none fails, 1 is left out as before (the plugging in after an error). The guest is asked and lets go, the host gets its device back, and the VM process ends with a device of the host in the VM |
 | 431 | `pci-passthrough-hotplug-7.2` @ `e5c7d0dd` | tests | passed | 10 minutes, AMD EPYC 9V45. The change about the end of a VM on the 7.2 line without a KVM backend: it builds, the testcase passes with its 70, no warning of the compiler for the files of the device |
+| 432 | `pci-passthrough-hotplug-7.1` @ `6424e2a0` | tests | passed | 10 minutes, AMD EPYC 9V74. The same on the 7.1 line without a KVM backend: it builds, the testcase passes with its 70, no warning of the compiler for the files of the device |
 
 Run numbers are those GitHub shows for the `build` workflow.
