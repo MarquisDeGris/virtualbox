@@ -4283,23 +4283,106 @@ end of a VM, in the part `winhost`: powering off takes 2 milliseconds,
 the VM is being destroyed 3 milliseconds after that, and destroying it
 takes 31.
 
+**The host asks for its device in the moment a VM ends, in the
+simulation (2026-12-05).** The simulation had no step for this, and
+the testcase was where it was. It has a phase now (`offremove`, meta
+`29d4db6`). Powering a VM off takes a millisecond and destroying it 30
+to 80, so the asking is placed by the log of the VM: a helper
+(`sim/offwatch.pl`) waits for the line which tells of a state of the
+VM and writes to the file `remove` of the device in sysfs then, which
+is how a host asks for a device. Six rounds, each with a VM of its own
+whose guest reads from the drive first: the host asks a second and a
+half before the command which powers the VM off, so that a guest is
+being asked and waited for when the VM goes; when the VM begins to
+power off; when it begins to be destroyed; and 5, 12 and 20
+milliseconds after that. Each round checks that the host gets its
+device, that VirtualBox has the VM as powered off and not as aborted,
+that the log of the VM ends with the VM destroyed and has no line
+about requests left pending or a wait for the watcher thread, and that
+the kernel of the host tells of no process which ended by a fault.
+Where in the end of the VM the device was taken out of service is read
+from the order of the lines in the log and told with the result.
+
+| Run | What ran | Rounds 1 to 3 | Rounds 4 to 6 |
+|-----|----------|---------------|---------------|
+| 438 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | the function is taken out of service 1.7, 1.8 and 0.6 ms after the VM began to be destroyed, and the port is told of the empty slot 40, 42 and 38 ms after it began; the host waits 60 ms from the command in the first round and 45 and 39 ms in the others | the destructor of the device closes it before the host is heard; the host waits 132, 140 and 114 ms |
+| 440 | `pci-passthrough-hotplug-v1` @ `ad2c2e53` | out of service 1.4 ms after the VM began to be destroyed, in the millisecond of powering off, and 0.4 ms after it began to be destroyed; the port is told 34, 29 and 37 ms after it began; the host waits 50, 34 and 38 ms | as in run 438; 680, 657 and 618 ms |
+| 439 | the device and the port as they were before the change (`scratch/vmoff-old` @ `02def1ee`) | no function is taken out of service: the thread presses the attention button, 1.5 s before the VM is off, 0.3 ms after it is off and 0.6 ms after it began to be destroyed, and waits for a guest; the destructor closes the device | as in run 438; 585, 818 and 898 ms |
+| 441 | the port as it was, the device as it is (`scratch/vmoff-oldport` @ `c39d3544`, the development line) | as in run 440: the port is told 34, 32 and 34 ms after the VM began to be destroyed | as in run 438 |
+| 442 | the same on the 7.2 line with the KVM backend (`scratch/vmoff-oldport-72kvm` @ `beea63d1`) | as in run 438: the port is told 38, 37 and 33 ms after the VM began to be destroyed | as in run 438 |
+
+In every round of every run all checks pass, 39 in each run.
+
+*With the change* (runs 438 and 440): in the first three rounds the
+port is told of the empty slot while the VM is being destroyed, 29 to
+42 ms into it. The watcher thread takes that long to let go of the
+device, and the destructor of the device waits for it. The ports and
+the interrupt controllers of the VM are destroyed before that device,
+so the port is told after it and they were destroyed, which is the
+moment the change is about, and nothing comes of it: the VM is
+destroyed in 55 to 81 ms where it takes 27 to 61 without, and its
+process ends in order. In the first round the thread is waiting for a
+guest when the VM is powered off, and it is the destructor which wakes
+it; it lets go of the device then and not after the time a guest would
+have had. In the second round of run 438 the thread asked the guest
+0.7 ms after the VM began to power off, which the log tells by the
+line about the attention button: the port had been powered off by then
+and told nobody.
+
+*Without it.* The code as it was passes the phase as well (run 439):
+asked by the host, its thread asks the guest at once and waits, so the
+port is told early and not again, and the device goes when the
+destructor closes it. What the reading of 2026-12-04 found needs the
+port told late, and of the code as it was only a device which was
+unplugged or had an error did that, which the simulation cannot place
+within these milliseconds. So two branches were made which have it by
+construction: the device as it is, which tells the port late in every
+one of the first three rounds, and the port as it was, without its
+power-off notification, which tells a guest whenever it is told (the
+first new test of the testcase fails on both, with 6 errors, as it is
+to). Runs 441 and 442 are those, one on each KVM backend. The port is
+told 32 to 38 ms after the VM began to be destroyed, in six rounds of
+six, and the VM process ends in order every time: powered off for
+VirtualBox, the log ending with the VM destroyed, no fault in the
+kernel log, no assertion.
+
+**What that says.** With a KVM backend, upstream's and the one of the
+branches for use, the interrupt of the port in that moment did not end
+the VM process in any of six rounds. No line of a log tells of the
+interrupt itself; that the port as it was raises it is what the
+testcase shows (runs 436, 441 and 442). The reading was for the APIC
+of VirtualBox, which is what a VM has whose processor is run by the
+kernel driver of VirtualBox; the simulation has no such VM, and for it
+the finding stays read and not seen. The builds for machines with real
+hardware up to 2026-12-04 had the code as it was, with a KVM backend.
+The change stays as it is: a port which is being destroyed has no
+business with a guest, whatever the backend makes of it.
+
 **What is left.**
 
 - Powering off waits for the lock of the slot now, with all EMTs
   gathered, where only the destructor did before: for as long as the
   kernel keeps the watcher thread in closing a device. Not measured
-  with a real kernel.
+  with a real kernel: in the rounds of the phase `offremove` powering
+  off took 0.5 to 1.0 ms, and none of them had the thread closing a
+  device when the notification came.
 - The branches for use have a KVM backend, with which an interrupt is
   a request to the kernel. Whether the window ended a VM process there
-  as well was not read to the end. The change is the same on every
-  branch.
+  as well was not read to the end. Tried on 2026-12-05, it did not:
+  six rounds on the two backends with the port as it was (runs 441
+  and 442, see above). For a VM whose processor the kernel driver of
+  VirtualBox runs, the finding stays read and not seen. The change is
+  the same on every branch.
 - Main beyond the two calls which power a VM off and destroy it was
   not read for this.
-- No run has the host take its device back in the moment a VM is
-  powered off or destroyed: the simulation has no step which places
-  that, the testcase is where it is. [HWTEST.md](HWTEST.md), part H,
-  has a step for a machine with real hardware, a cable pulled while
-  the VM goes away.
+- The simulation has the host ask for its device in the moment a VM
+  is powered off or destroyed since 2026-12-05 (the phase `offremove`,
+  see above), and four of its rounds are in the part `plughost`,
+  which every run of the flavors `sim` and `allsim` has. A device
+  which is unplugged or has an error in that moment is not in it:
+  neither can be placed within these milliseconds.
+  [HWTEST.md](HWTEST.md), part H, has a step for a machine with real
+  hardware, a cable pulled while the VM goes away.
 
 ### The issue with upstream, 2026-11-23
 
@@ -5565,7 +5648,11 @@ harness since WP5, saved states since the fourth part of WP6.
    watcher thread for as long as it takes, and the reading for it
    found that a device which goes while a VM is being destroyed could
    end the VM process, which is changed on all five branches, see "The
-   end of a VM, and a device which goes at that moment". Left, and not
+   end of a VM, and a device which goes at that moment". Done on
+   2026-12-05: the simulation has the host ask for its device in the
+   moment a VM is powered off or destroyed (the phase `offremove`,
+   runs 438 to 442), and with a KVM backend the interrupt the change
+   prevents ended no VM process there. Left, and not
    planned for the simulation: a port which takes its link down by
    itself on an error is in no test with a kernel, as the port the
    simulation has does not do that, so it is for the hardware; and the
@@ -5789,6 +5876,10 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-04 | The build for machines with real hardware of the head with the change about the end of a VM is not published before a run has had Windows with a device on that head | The change is in what every VM with a device goes through at its end, and the parts which have Windows with a device did not get to the device in run 429. The parts with the Linux guest pass and the code does not know its guest, so this is caution. Nobody waits for the build, and the one which is published stays the one which is fetched |
 | 2026-12-04 | The first new test of the change about the end of a VM is run on the code as it was, on a branch made for that (`scratch/vmoff-old`, run 436) | A fix comes with a test which was seen failing against the device as it was (2026-11-11), and what a reader works out is not a run. A run which is to fail shows it without a failed run |
 | 2026-12-05 | The parts with Windows are run on the 7.1 line with the KVM backend after all, on a runner with an Intel processor (run 437) | Windows with a device had last run on that line on 2026-11-21, before the errors of the host, the device held on to, the audio controller, the large drive and the change about the end of a VM. The code of the device is the same on both lines; the VMM and Main under it are not |
+| 2026-12-05 | The simulation gets a phase in which the host asks for its device in the moment a VM is powered off or destroyed, placed by the log of the VM (`offremove`) | It was what no run with a kernel had of the change of 2026-12-04. Powering off takes a millisecond and destroying 30 to 80, so nothing but the log of the VM places the asking |
+| 2026-12-05 | The phase is run on the code as it was (run 439) and, as that passes it, on two branches made for it with the port as it was and the device as it is (runs 441 and 442) | A check is worth what it fails on. The code as it was does not tell the port late when a host asks; the two branches do in three rounds of six, which is the moment the reading of 2026-12-04 was about |
+| 2026-12-05 | The change about the end of a VM stays as it is, although the interrupt it prevents ended no VM process with a KVM backend in six rounds | For a VM whose processor the kernel driver of VirtualBox runs the reading stands, read and not seen; and a port has no business with a guest once the VM is powered off |
+| 2026-12-05 | Four rounds of the phase are in the part `plughost`; the six stay in a part to ask for, `offhost` | Every run with a change to the code has them then, for about 400 seconds. The rounds after the fourth went as the fourth in five runs |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6176,5 +6267,10 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 435 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the parts runner and barhost, strict | passed | 37 minutes, Intel Xeon 6975P-C. All 67 pass. The first run which fetches the package of run 433: the script gets the file which is listed, its VBoxManage runs, and the first test of the scripts for a machine with real hardware goes through its 15 checks with that build |
 | 436 | `scratch/vmoff-old` @ `02def1ee` | tests, to fail | passed (the testcase fails, as it is to) | 11 minutes, AMD EPYC 7763. The testcase of the change about the end of a VM with the device and the root port as they were before it: the first new test fails with 9 errors, three in each of its variants (the port tells a guest of a VM which is powered off and sends an interrupt, requests are made for an EMT, a guest which is not there is waited for); the 69 others pass |
 | 437 | `pci-passthrough-hotplug-7.1-kvm` @ `2a7823a8` | winsim with the part pmrwinhost39 added, not strict | passed | 72 minutes, Intel Xeon 6975P-C. Windows with a device on the 7.1 line with the KVM backend, on the head with the change about the end of a VM, and the first run of these parts on that line since run 268 of 2026-11-21. 360 checks pass, none fails, 1 is left out as before (Windows has no driver for the audio controller): the runner 85, `winhost` 73, `mfwinhost` 89, `hdawinhost` 67, `pmrwinhost39` 46. First on this line: the device unplugged from the host and plugged in again and the two errors of the host with Windows as the guest, the device held on to after an error, the parts `hdawinhost` and `pmrwinhost39`, and Windows with two functions which the host can only reset together, which run 268 did not get to. In each of the four parts Windows starts with the device in the slot, lets go of it when asked, takes it again and shuts down; the logs of the VMs have no line about requests left pending and none about a wait for the watcher thread. See "The end of a VM, and a device which goes at that moment" |
+| 438 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the part offhost, not strict | passed | 36 minutes, AMD EPYC 7763. The first run of the phase `offremove`, in which the host asks for its device in the moment a VM is powered off or destroyed (meta `29d4db6` and `40dd084`). All 97 checks pass, 39 of them the phase. In three rounds of six the function is taken out of service 0.6 to 1.8 ms after the VM began to be destroyed and the port is told of the empty slot 38 to 42 ms after it began, with the port and the interrupt controllers destroyed by then; the VM ends in order each time. In the other three the destructor of the device closes it before the host is heard. See "The end of a VM, and a device which goes at that moment" |
+| 439 | `scratch/vmoff-old` @ `02def1ee` | sim with the part offhost, not strict, the testcase to fail | passed (the testcase fails, as it is to) | 38 minutes, AMD EPYC 7763. The phase on the device and the port as they were before the change. 92 checks pass, none fails, 2 are left out as before on the development line; the 39 of the phase pass. The thread as it was presses the attention button when the host asks, also 0.3 ms after the VM is off and 0.6 ms after it began to be destroyed, and waits for a guest; no function is taken out of service, and the destructor closes the device. The port is not told late, so this run does not have what the reading of 2026-12-04 was about |
+| 440 | `pci-passthrough-hotplug-v1` @ `ad2c2e53` | sim with the part offhost, not strict | passed | 37 minutes, Intel Xeon 6975P-C. The phase on the head of the merge request. 92 checks pass, none fails, 2 are left out as before; the 39 of the phase pass. As in run 438: the port is told 29 to 37 ms after the VM began to be destroyed in three rounds, once with the function taken out of service in the millisecond of powering off |
+| 441 | `scratch/vmoff-oldport` @ `c39d3544` | sim with the part offhost, not strict, exploring, the testcase to fail | passed (the testcase fails, as it is to) | 37 minutes, Intel Xeon 6975P-C. The development line with the port as it was before the change, without its power-off notification, and the device as it is, which tells the port late. The first new test of the testcase fails with 6 errors. 92 checks pass, none fails, 2 are left out as before: in three rounds the port as it was is told 32 to 34 ms after the VM began to be destroyed, and the VM process ends in order every time |
+| 442 | `scratch/vmoff-oldport-72kvm` @ `beea63d1` | sim with the part offhost, not strict, exploring, the testcase to fail | passed (the testcase fails, as it is to) | 27 minutes, Intel Xeon Platinum 8573C. The same on the 7.2 line with the KVM backend. The first new test fails with 6 errors. All 97 checks pass: the port as it was is told 33 to 38 ms after the VM began to be destroyed in three rounds, and the VM process ends in order every time. With run 441: with a KVM backend the interrupt of the port in that moment ended no VM process |
 
 Run numbers are those GitHub shows for the `build` workflow.
