@@ -246,6 +246,29 @@ end_phase()
     keep_logs
 }
 
+# A build with the sanitizers (ASAN_OPTIONS is set then, by run.sh on the
+# runner and by l1.sh in the machine standing in for a host): that the
+# programs which ran have the address sanitizer in them is told by what is
+# mapped into them, once for each run of this script, with the first VM
+# which starts.  Without this a run tells it by how its tree was built only.
+SAN_TOLD=no
+sanitizers_in()
+{
+    local pid= svc= n=0 m=0
+    [ -n "${ASAN_OPTIONS:-}" ] || return 0
+    [ "$SAN_TOLD" = no ] || return 0
+    SAN_TOLD=yes
+    pid=$(pgrep -f "VBoxHeadless.*--comment $VM " | head -n 1)
+    svc=$(pgrep -x VBoxSVC | head -n 1)
+    [ -n "$pid" ] && n=$(grep -c 'libasan' "/proc/$pid/maps" 2> /dev/null)
+    [ -n "$svc" ] && m=$(grep -c 'libasan' "/proc/$svc/maps" 2> /dev/null)
+    if [ "${n:-0}" -gt 0 ] && [ "${m:-0}" -gt 0 ]; then
+        stage "the VM process and VBoxSVC have the library of the address sanitizer mapped" ok
+    else
+        stage "the VM process and VBoxSVC have the library of the address sanitizer mapped" FAILED "mappings of it: ${n:-0} in the VM process (${pid:-not found}), ${m:-0} in VBoxSVC (${svc:-not found})"
+    fi
+}
+
 start_vm()
 {
     local rc
@@ -255,6 +278,7 @@ start_vm()
     echo "+ VBoxManage startvm $VM --type headless${STARTVM_MORE:+ $STARTVM_MORE}"
     VBM_TIMEOUT=300 vbm startvm "$VM" --type headless ${STARTVM_MORE:-} > "$SIM_WORK/startvm.out" 2>&1
     rc=$?
+    [ "$rc" = 0 ] && sanitizers_in
     cut -c1-400 "$SIM_WORK/startvm.out" | sed 's/^/    /'
     return $rc
 }
