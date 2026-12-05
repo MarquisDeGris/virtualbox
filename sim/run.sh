@@ -134,6 +134,11 @@
 #      gigabytes of the device do not fit into what the port has when the
 #      device comes, and the guest has to give the port more.
 #
+#   2l. The host asks for its device in the moment a VM is powered off or
+#      destroyed (SIM_PARTS has "offhost", a part to ask for by name): the
+#      machine of part 2 and one phase, see phase_offremove in
+#      vbox-phases.sh.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -234,6 +239,9 @@ finish()
         missing=1
     fi
     if has_part pmrhost39 && ! grep -q '^pmrhost39/startempty: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part offhost && ! grep -q '^offhost/offremove: ' "$STAGES"; then
         missing=1
     fi
     if [ "$STRICT" = linux ]; then
@@ -1062,6 +1070,14 @@ if has_part pmrhost39; then
     note "Part 2k: the same on a processor with 39 bits of physical address"
     if part_simhost_prepare; then
         run_simhost pmrhost39 hotplug,startempty 600 5 3000 "" pmr
+    fi
+fi
+
+if has_part offhost; then
+    # Not among the parts a run has by default: it is asked for by name.
+    note "Part 2l: the host asks for its device in the moment a VM comes to its end"
+    if part_simhost_prepare; then
+        run_simhost offhost offremove 600 5 2400
     fi
 fi
 

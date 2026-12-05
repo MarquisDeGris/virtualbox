@@ -1058,6 +1058,159 @@ phase_hostremove()
     bind_dev
 }
 
+# The host asks for its device in the moment a VM comes to its end.  Powering
+# a VM off and destroying it take milliseconds (2 and 31 in run 437), so the
+# asking is placed by the log of the VM: a helper waits for the line which
+# tells of a state of the VM and writes to the file "remove" of the device
+# then (offwatch.pl).  In one round it asks a second and a half before the
+# command which powers the VM off, so that a guest is being asked and waited
+# for when the VM goes.  Where the device was taken out of service is read
+# from the order of the lines in the log afterwards and told with the result;
+# no round fails for having come early or late.  What is checked each time:
+# the host gets its device, VirtualBox has the VM as powered off and not as
+# aborted, the log of the VM ends with the VM destroyed and has no line about
+# requests left pending or about a wait for the watcher thread, and the
+# kernel of the host tells of no process which ended by a fault.
+offremove_when() # <log of the VM>
+{
+    awk '
+        /taken out of service: the host wants the device back/ && !g { g = NR }
+        /Changing the VM state from .* to .POWERING_OFF./ && !a { a = NR }
+        /Changing the VM state from .POWERING_OFF. to .OFF./ && !b { b = NR }
+        /Changing the VM state from .* to .DESTROYING./ && !c { c = NR }
+        /Changing the VM state from .* to .TERMINATED./ && !d { d = NR }
+        END {
+            if (!g)               print "the device was closed before the host was heard"
+            else if (!a || g < a) print "the device was taken out of service before the VM began to power off"
+            else if (!b || g < b) print "the device was taken out of service while the VM was powering off"
+            else if (!c || g < c) print "the device was taken out of service with the VM off and not yet being destroyed"
+            else if (!d || g < d) print "the device was taken out of service while the VM was being destroyed"
+            else                  print "the device was taken out of service after the VM was destroyed"
+        }' "$1" 2> /dev/null
+}
+
+offremove_faults()
+{
+    dmesg 2> /dev/null | grep -c -E 'segfault at|general protection fault|traps: '
+}
+
+offremove_round() # <round> <what the moment is called> <regex of the line in the log of the VM, or "before"> <milliseconds after the line, or before the command>
+{
+    local n=$1 what=$2 re=$3 ms=$4 log="$VMDIR/Logs/VBox.log" wout="$SIM_WORK/offwatch.out"
+    local node="/sys/bus/pci/devices/$HOSTADDR/remove" wpid=0 rc=0 i=0 st= f0=0 f1=0 said= when= bad= lines=0
+    if ! bind_dev; then
+        stage "round $n: the device is bound to vfio-pci" FAILED
+        return 1
+    fi
+    if    ! boot "round $n: a VM with the device in the hot-plug capable slot boots the guest" \
+       || ! guest_reads 1 "round $n: guest: reads from the drive in the slot"; then
+        case "$(vmstate)" in
+            running|paused|stuck|gurumeditation|starting) power_off ;;
+        esac
+        keep_logs "-$n"
+        return 1
+    fi
+    f0=$(offremove_faults)
+    rm -f "$wout"
+    echo "+ the host asks for the device $what: echo 1 > $node"
+    if [ "$re" = before ]; then
+        perl "$SIMLIB/offwatch.pl" "$log" "" 0 "$node" 0 > "$wout" 2>&1 &
+        wpid=$!
+        sleep "$(awk -v m="$ms" 'BEGIN { printf "%.3f", m / 1000 }')"
+    else
+        perl "$SIMLIB/offwatch.pl" "$log" "$re" "$ms" "$node" 90 > "$wout" 2>&1 &
+        wpid=$!
+        sleep 0.5
+    fi
+    run controlvm "$VM" poweroff
+    # The write returns when the device was let go of.  It can not be
+    # interrupted while it waits, so it is left behind if it takes too long.
+    while kill -0 "$wpid" 2> /dev/null && [ "$i" -lt 600 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    when=$(offremove_when "$log")
+    if kill -0 "$wpid" 2> /dev/null; then
+        stage "round $n: host: gets the device back when it asks $what" FAILED "kept waiting for a minute; $when"
+        diag
+    else
+        wait "$wpid"
+        rc=$?
+        said=$(head -n 1 "$wout" 2> /dev/null | awk '{ print substr($0, 1, 160) }')
+        if [ "$rc" = 0 ]; then
+            stage "round $n: host: gets the device back when it asks $what" ok "$said; $when"
+        else
+            stage "round $n: host: gets the device back when it asks $what" FAILED "$said"
+            diag
+        fi
+    fi
+    # What VirtualBox makes of it: a minute for the VM to be off for it.  A
+    # VM whose process ended by itself is "aborted" for it.
+    i=0
+    while [ "$i" -lt 60 ]; do
+        st=$(vmstate)
+        case "$st" in poweroff|aborted) break ;; esac
+        sleep 1
+        i=$((i + 1))
+    done
+    f1=$(offremove_faults)
+    [ "$st" = poweroff ] || bad="VirtualBox has the VM as '${st:-nothing}'"
+    grep -a -q "Changing the VM state from 'DESTROYING' to 'TERMINATED'" "$log" 2> /dev/null \
+        || bad="${bad:+$bad; }the log of the VM does not end with the VM destroyed"
+    [ "${f1:-0}" -gt "${f0:-0}" ] && bad="${bad:+$bad; }the kernel of the host tells of a process which ended by a fault"
+    if [ -z "$bad" ]; then
+        stage "round $n: the VM is powered off and destroyed in order" ok
+    else
+        stage "round $n: the VM is powered off and destroyed in order" FAILED "$bad"
+        dmesg 2> /dev/null | grep -E 'segfault at|general protection fault|traps: ' | tail -n 4 | awk '{ print "    | " substr($0, 1, 200) }'
+        diag
+    fi
+    lines=$(grep -a -c -E 'Requests pending|Waiting for the watcher thread' "$log" 2> /dev/null)
+    if [ "${lines:-0}" = 0 ]; then
+        stage "round $n: the log of the VM has no line about requests left pending or a wait for the watcher thread" ok
+    else
+        stage "round $n: the log of the VM has no line about requests left pending or a wait for the watcher thread" FAILED "$lines"
+        grep -a -E 'Requests pending|Waiting for the watcher thread' "$log" | head -n 4 | awk '{ print "    | " substr($0, 1, 200) }'
+    fi
+    grep -a -E 'Changing the VM state from|PDMR3PowerOff|VFIO#[0-9.]*: The ' "$log" 2> /dev/null | tail -n 9 | awk '{ print "    | " substr($0, 1, 180) }'
+    case "$st" in
+        poweroff|aborted) ;;
+        *) power_off ;;
+    esac
+    keep_logs "-$n"
+    echo "+ echo 1 > /sys/bus/pci/rescan"
+    echo 1 > /sys/bus/pci/rescan
+    if bind_dev; then
+        stage "round $n: host: has the device again after a rescan, bound to vfio-pci" ok
+    else
+        stage "round $n: host: has the device again after a rescan, bound to vfio-pci" FAILED
+    fi
+    settle
+}
+
+phase_offremove()
+{
+    PHASE=offremove
+    reset_vm
+    bind_dev || { stage "the device is bound to vfio-pci" FAILED; return; }
+    run modifyvm "$VM" --pci-attach "$HOSTADDR@0000:01:00.0" && ATTACHED=$HOSTADDR
+    run setextradata "$VM" VBoxInternal2/HostPCIHotPlug 1
+    offremove_round 1 "a second and a half before the VM is powered off" before 1500
+    offremove_round 2 "when the VM begins to power off" "to 'POWERING_OFF'" 0
+    offremove_round 3 "when the VM begins to be destroyed" "to 'DESTROYING'" 0
+    offremove_round 4 "5 ms after the VM began to be destroyed" "to 'DESTROYING'" 5
+    offremove_round 5 "12 ms after the VM began to be destroyed" "to 'DESTROYING'" 12
+    offremove_round 6 "20 ms after the VM began to be destroyed" "to 'DESTROYING'" 20
+    # The device is of use to a guest after all that.
+    if bind_dev && boot "after the rounds a VM with the device in the slot boots the guest"; then
+        guest_reads 1 "guest: reads from the drive in the slot after the rounds"
+        check_log_quiet
+    fi
+    end_phase
+    [ -e "/sys/bus/pci/devices/$HOSTADDR" ] || echo 1 > /sys/bus/pci/rescan
+    bind_dev
+}
+
 # Asks the runner to do to this machine what it cannot do to itself, see
 # host-agent.sh: the request goes into the directory this machine shares with
 # the runner, and so does the answer, which is shown.  Fails if there is no
@@ -3310,6 +3463,7 @@ if setup; then
             passthrough) phase_passthrough ;;
             hotplug)     phase_hotplug ;;
             hostremove)  phase_hostremove ;;
+            offremove)   phase_offremove ;;
             hosterror)   phase_hosterror ;;
             lostaddr)    phase_lostaddr ;;
             hostplug)    phase_hostplug ;;
