@@ -2309,6 +2309,13 @@ out; a snapshot of the running VM refused, with the VM running on; the
 device taken out with the guest asked and by force, with one function
 and with two; and the reset of the bus behind the port.
 
+**On 2026-12-05** the phases about the hot-plug of the host and about
+an error of the device ran in VMs with the sanitizers, and so did
+Windows with the device of two functions (runs 445 and 446), see "The
+7.1 line, and VMs with the sanitizers" under "The end of a VM, and a
+device which goes at that moment". From run 446 on such a run checks
+by itself that the programs have the address sanitizer in them.
+
 ### An error of the device, in the simulation (2026-11-24)
 
 What VirtualBox does when the host reports an error of a device it has
@@ -4358,8 +4365,8 @@ hardware up to 2026-12-04 had the code as it was, with a KVM backend.
 The change stays as it is: a port which is being destroyed has no
 business with a guest, whatever the backend makes of it.
 
-**The 7.1 line, and VMs with the sanitizers (2026-12-05, runs 444 and
-445).** Both are the part `plughost`, which has four rounds of the
+**The 7.1 line, and VMs with the sanitizers (2026-12-05, runs 444 to
+446).** The first two are the part `plughost`, which has four rounds of the
 phase and after them the device unplugged on the host and put back,
 and an error of the device, after which it is held on to.
 
@@ -4386,6 +4393,25 @@ and an error of the device, after which it is held on to.
   about the hot-plug of the host and about an error had not run with
   them in a VM (runs 304 to 383 had the parts `simhost`, `mfhost`,
   `barhost`, `vgahost` and those with Windows).
+- Run 446 is the same head and build with Windows Server 2025 and the
+  device of two functions (the parts `win` and `mfwinhost`), which is
+  what comes nearest to a graphics card with its audio function here
+  and had not run with the sanitizers: run 323 had Windows with the
+  drive alone, on the head of 2026-11-24. All 180 checks pass, none
+  is left out, and the sanitizers wrote nothing in any of the three
+  places they are looked for. Windows starts with both functions in
+  the slot, lets go of the device when asked, takes it again, has it
+  taken by force, has it unplugged from the host and plugged in
+  again, and takes it again after each of the two errors of the host,
+  after which VirtualBox holds on to the device for a moment and lets
+  go of it then.
+  The run is also the first with a check of its own for the
+  sanitizers being there (meta `4532b14`): with the first VM a part
+  starts, the library of the address sanitizer has to be among what
+  is mapped into the VM process and into VBoxSVC. It is, on the
+  runner with the Linux guest, on the runner with Windows and in the
+  machine standing in for a host. The runs before it told that by how
+  their tree was built only.
 
 **What is left.**
 
@@ -4849,7 +4875,12 @@ Guest Additions, which the simulation does not have, and it is not a
 request. The same day the heads of upstream were looked at: `main`,
 `VBox-7.2` and `VBox-7.1` are where they were (`b6bea721`, `edfe7955`,
 `e307f442`), and the KVM backend of Cyberus Technology has no version
-after the one of 2026-10-21 which the branches have.
+after the one of 2026-10-21 which the branches have. Later that day
+one more report came (1034): the packages for Linux hosts install the
+icons for VDI, VHD and VMDK images under names which the MIME database
+of today does not ask for. It is about the installer for a host with a
+desktop, the packages are not what the workflow here builds, and it is
+not taken up.
 
 ### The 7.1 line and what the 7.2 line received after it (2026-11-20)
 
@@ -5923,6 +5954,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-05 | The change about the end of a VM stays as it is, although the interrupt it prevents ended no VM process with a KVM backend in six rounds | For a VM whose processor the kernel driver of VirtualBox runs the reading stands, read and not seen; and a port has no business with a guest once the VM is powered off |
 | 2026-12-05 | Four rounds of the phase are in the part `plughost`; the six stay in a part to ask for, `offhost` | Every run with a change to the code has them then, for about 400 seconds. The rounds after the fourth went as the fourth in five runs |
 | 2026-12-05 | The part `plughost` is run on the 7.1 line with the KVM backend (run 444) and once with the whole tree built with the sanitizers (run 445), both without a change to the code | The phase had run on two of the three lines. And what the last two changes to the device are about, a thread which lets go of a device while the VM is destroyed and a device held on to after an error, had been with the sanitizers in the testcase only, whose stand-in for PDM is not PDM; no part about the hot-plug of the host or about an error had run with them in a VM |
+| 2026-12-05 | A run with the sanitizers checks by itself that the VM process and VBoxSVC have the address sanitizer in them (meta `4532b14`), and Windows with the device of two functions is run that way once (run 446) | Such a run told that its programs have the sanitizers by how its tree was built only, which is a conclusion and not something seen in the run. And of what the simulation has, Windows with a device of two functions is nearest to what this is for; it had not run with the sanitizers, and Windows with the drive alone had last on the head of 2026-11-24 |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6318,5 +6350,6 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 443 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the part plughost, not strict | passed | 30 minutes, Intel Xeon 6975P-C. The first run of the part `plughost` with four rounds of the phase `offremove` in front of its three phases (meta `96d720b`). 128 checks pass, none fails, 1 is left out as before (the plugging in after an error). The 24 checks of the phase pass: the function is taken out of service while the VM is being destroyed in two rounds and with the VM off and not yet being destroyed in one, and in the fourth the destructor closes the device; the three phases after it go as before (16, 24 and 9 checks). The part took 791 seconds, where it took 331 on average before |
 | 444 | `pci-passthrough-hotplug-7.1-kvm` @ `2a7823a8` | sim with the part plughost, strict for the Linux guest | passed | 31 minutes, Intel Xeon 6975P-C. The phase `offremove` on the 7.1 line with the KVM backend, which had not had it: 128 checks pass, none fails, 1 is left out as before (the plugging in after an error). The 24 checks of the phase pass: the function is taken out of service while the VM is being destroyed in two rounds and with the VM off and not yet being destroyed in one, the port is told 35 to 39 ms after the VM began to be destroyed, and in the fourth round the destructor closes the device. The three phases after it go as before (16, 24 and 9 checks). The part took 841 seconds. With this run the phase has run on all three lines |
 | 445 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the part plughost, the whole tree built with the sanitizers, exploring | passed | 31 minutes, Intel Xeon 6975P-C. 130 checks pass, none fails, 1 is left out as before, and the sanitizers wrote nothing, no file, on the runner and in the machine standing in for a host. The first VMs with the sanitizers on the head with the change about the end of a VM, and the first time the phases about the hot-plug of the host and about an error of the device ran with them: the host asks for its device in the moment a VM is powered off or destroyed (four rounds, the port told 38 to 41 ms after the VM began to be destroyed in three), the device is unplugged on the host and put back, and it is held on to after an error. The build took 11 minutes 32 seconds and the part 797 seconds |
+| 446 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the parts win and mfwinhost, the whole tree built with the sanitizers, exploring | passed | 41 minutes, Intel Xeon Platinum 8573C. All 180 checks pass, none is left out, and the sanitizers wrote nothing, no file, on the runner with the Linux guest, on the runner with Windows and in the machine standing in for a host. Windows Server 2025 with the device of two functions in the hot-plug capable slot, VBoxSVC and the VM process built with both sanitizers: 90 checks in that part, the device taken out when asked, put in, taken by force, unplugged from the host and plugged in again, and held on to after each of the two errors of the host. The first run with the check that the library of the address sanitizer is mapped into the VM process and into VBoxSVC (meta `4532b14`), which passes in all three places. The build took 15 minutes 10 seconds, the installation of Windows 447 seconds and the part 484 seconds |
 
 Run numbers are those GitHub shows for the `build` workflow.
