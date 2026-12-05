@@ -4147,8 +4147,7 @@ DECLHIDDEN(void) devpciR3HotPlugSlotSetPresence(PPDMDEVINS pDevInsPort, bool fPr
         pSlot->fPresent = fPresent;
 
         /* Before the VM construction is complete there is nobody to tell,
-           ich9pcibridgeR3InitComplete() takes it from there, and there is nobody
-           once the VM is powered off, see ich9pcibridgeR3PowerOff(). */
+           ich9pcibridgeR3InitComplete() takes it from there. */
         if (pSlot->fInitComplete)
             ich9pcibridgeR3SlotUpdate(pDevInsPort, 0 /*fEvents*/);
     }
@@ -4298,34 +4297,6 @@ static DECLCALLBACK(int) ich9pcibridgeR3InitComplete(PPDMDEVINS pDevIns)
         ich9pcibridgeR3SlotReset(pDevIns);
     }
     return VINF_SUCCESS;
-}
-
-
-/**
- * @interface_method_impl{PDMDEVREG,pfnPowerOff}
- */
-static DECLCALLBACK(void) ich9pcibridgeR3PowerOff(PPDMDEVINS pDevIns)
-{
-    /*
-     * There is no guest to tell about the hot-plug capable slot from here on, and
-     * what telling it takes is gone before the device is which takes care of what
-     * is in the slot: the devices of a VM are destroyed in the order they were
-     * created in, which has the buses first, the interrupt controllers after them
-     * and a device of the host late.  That device may report a change on a thread
-     * which doesn't care what state the VM is in, see
-     * devpciR3HotPlugSlotSetPresence(), until its destructor ends the thread.
-     * Such a thread is done with telling the guest when the lock is had here, or
-     * it finds nobody to tell.
-     */
-    if (PDMINS_2_DATA(pDevIns, PDEVPCIBUS)->fHotPlugSlot)
-    {
-        PDEVPCIBUSCC const pBusCC = PDMINS_2_DATA_CC(pDevIns, PDEVPCIBUSCC);
-        int const rcLock = pBusCC->pPciHlpR3->pfnLock(pDevIns, VERR_IGNORED);
-        AssertRC(rcLock);
-        pBusCC->HotPlugSlot.fInitComplete = false;
-        if (RT_SUCCESS(rcLock))
-            pBusCC->pPciHlpR3->pfnUnlock(pDevIns);
-    }
 }
 
 
@@ -4777,7 +4748,7 @@ const PDMDEVREG g_DevicePciIch9Bridge =
     /* .pfnDetach = */              NULL,
     /* .pfnQueryInterface = */      NULL,
     /* .pfnInitComplete = */        ich9pcibridgeR3InitComplete,
-    /* .pfnPowerOff = */            ich9pcibridgeR3PowerOff,
+    /* .pfnPowerOff = */            NULL,
     /* .pfnSoftReset = */           NULL,
     /* .pfnReserved0 = */           NULL,
     /* .pfnReserved1 = */           NULL,
