@@ -1777,6 +1777,24 @@ uint32_t tstVfioKrnlDevGetOpenCount(PTSTVFIODEV pDev)
 
 
 /**
+ * Returns how many mappings of regions of PCI functions there are in the
+ * process.  A mapping keeps its function in use like an open file does.
+ *
+ * @returns Number of mappings; one over which something else was mapped is gone.
+ */
+uint32_t tstVfioKrnlGetMappingCount(void)
+{
+    uint32_t cMaps = 0;
+    RTCritSectEnter(&g_Krnl.CritSect);
+    for (unsigned i = 0; i < RT_ELEMENTS(g_Krnl.aMaps); i++)
+        if (g_Krnl.aMaps[i].pv)
+            cMaps++;
+    RTCritSectLeave(&g_Krnl.CritSect);
+    return cMaps;
+}
+
+
+/**
  * Removes the PCI function from the host or brings it back.
  *
  * While the function is gone, every ioctl, read and write on its file
