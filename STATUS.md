@@ -4358,6 +4358,35 @@ hardware up to 2026-12-04 had the code as it was, with a KVM backend.
 The change stays as it is: a port which is being destroyed has no
 business with a guest, whatever the backend makes of it.
 
+**The 7.1 line, and VMs with the sanitizers (2026-12-05, runs 444 and
+445).** Both are the part `plughost`, which has four rounds of the
+phase and after them the device unplugged on the host and put back,
+and an error of the device, after which it is held on to.
+
+- Run 444 is `pci-passthrough-hotplug-7.1-kvm` @ `2a7823a8`, which had
+  not had the phase. All 24 checks of it pass. The function is taken
+  out of service 1.5 ms after the VM began to be destroyed, 0.4 ms
+  after the VM was off, which is 4.4 ms before it began to be
+  destroyed, and 0.7 ms after it began; the port is told 38, 35 and
+  39 ms after it began; the host waits 37 ms from the command in the
+  first round and 41 and 39 ms in the others. In the fourth round the
+  destructor closes the device and the host waits 112 ms. With that
+  the phase has run on all three lines.
+- Run 445 is `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` with the
+  whole tree built with the sanitizers of GCC for addresses and
+  undefined behaviour: VBoxSVC, `VBoxManage` and the VM process. The
+  same checks pass, and the sanitizers wrote nothing, no file, for the
+  programs on the runner and for those in the machine standing in for
+  a host. Out of service 2.9 ms after the VM began to be destroyed,
+  0.1 ms after it was off and 0.9 ms after it began to be destroyed;
+  the port is told 39, 41 and 38 ms after it began. What the watcher
+  thread does while a VM is destroyed (2026-12-04) and a device held
+  on to after an error (2026-11-27) had been with the sanitizers in
+  the testcase only, whose stand-in for PDM is not PDM; the parts
+  about the hot-plug of the host and about an error had not run with
+  them in a VM (runs 304 to 383 had the parts `simhost`, `mfhost`,
+  `barhost`, `vgahost` and those with Windows).
+
 **What is left.**
 
 - Powering off waits for the lock of the slot now, with all EMTs
@@ -4379,7 +4408,8 @@ business with a guest, whatever the backend makes of it.
   is powered off or destroyed since 2026-12-05 (the phase `offremove`,
   see above), and four of its rounds are in the part `plughost`,
   which every run of the flavors `sim` and `allsim` has (run 443 is
-  the first, and the part passes with them). A device
+  the first, and the part passes with them; run 444 has them on the
+  7.1 line and run 445 with the sanitizers). A device
   which is unplugged or has an error in that moment is not in it:
   neither can be placed within these milliseconds.
   [HWTEST.md](HWTEST.md), part H, has a step for a machine with real
@@ -4810,6 +4840,16 @@ four reports above (1030), who has two more pull requests there for
 older reports, about the HDA device and about ballooning with the
 native execution engines (1031, 1032). Nothing here sets that option,
 and none of it is a request to take up here.
+
+**The tracker was read up to issue 1033 on 2026-12-05.** New since
+1032: one report, about the size of the screen which does not follow
+the window in a guest with a desktop after the guest was upgraded
+(1033). As with 881 and 936 it takes a guest with a desktop and the
+Guest Additions, which the simulation does not have, and it is not a
+request. The same day the heads of upstream were looked at: `main`,
+`VBox-7.2` and `VBox-7.1` are where they were (`b6bea721`, `edfe7955`,
+`e307f442`), and the KVM backend of Cyberus Technology has no version
+after the one of 2026-10-21 which the branches have.
 
 ### The 7.1 line and what the 7.2 line received after it (2026-11-20)
 
@@ -5652,7 +5692,8 @@ harness since WP5, saved states since the fourth part of WP6.
    end of a VM, and a device which goes at that moment". Done on
    2026-12-05: the simulation has the host ask for its device in the
    moment a VM is powered off or destroyed (the phase `offremove`,
-   runs 438 to 442), and with a KVM backend the interrupt the change
+   runs 438 to 445, on all three lines and once with the whole tree
+   built with the sanitizers), and with a KVM backend the interrupt the change
    prevents ended no VM process there. Left, and not
    planned for the simulation: a port which takes its link down by
    itself on an error is in no test with a kernel, as the port the
@@ -5881,6 +5922,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-05 | The phase is run on the code as it was (run 439) and, as that passes it, on two branches made for it with the port as it was and the device as it is (runs 441 and 442) | A check is worth what it fails on. The code as it was does not tell the port late when a host asks; the two branches do in three rounds of six, which is the moment the reading of 2026-12-04 was about |
 | 2026-12-05 | The change about the end of a VM stays as it is, although the interrupt it prevents ended no VM process with a KVM backend in six rounds | For a VM whose processor the kernel driver of VirtualBox runs the reading stands, read and not seen; and a port has no business with a guest once the VM is powered off |
 | 2026-12-05 | Four rounds of the phase are in the part `plughost`; the six stay in a part to ask for, `offhost` | Every run with a change to the code has them then, for about 400 seconds. The rounds after the fourth went as the fourth in five runs |
+| 2026-12-05 | The part `plughost` is run on the 7.1 line with the KVM backend (run 444) and once with the whole tree built with the sanitizers (run 445), both without a change to the code | The phase had run on two of the three lines. And what the last two changes to the device are about, a thread which lets go of a device while the VM is destroyed and a device held on to after an error, had been with the sanitizers in the testcase only, whose stand-in for PDM is not PDM; no part about the hot-plug of the host or about an error had run with them in a VM |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6274,5 +6316,7 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 441 | `scratch/vmoff-oldport` @ `c39d3544` | sim with the part offhost, not strict, exploring, the testcase to fail | passed (the testcase fails, as it is to) | 37 minutes, Intel Xeon 6975P-C. The development line with the port as it was before the change, without its power-off notification, and the device as it is, which tells the port late. The first new test of the testcase fails with 6 errors. 92 checks pass, none fails, 2 are left out as before: in three rounds the port as it was is told 32 to 34 ms after the VM began to be destroyed, and the VM process ends in order every time |
 | 442 | `scratch/vmoff-oldport-72kvm` @ `beea63d1` | sim with the part offhost, not strict, exploring, the testcase to fail | passed (the testcase fails, as it is to) | 27 minutes, Intel Xeon Platinum 8573C. The same on the 7.2 line with the KVM backend. The first new test fails with 6 errors. All 97 checks pass: the port as it was is told 33 to 38 ms after the VM began to be destroyed in three rounds, and the VM process ends in order every time. With run 441: with a KVM backend the interrupt of the port in that moment ended no VM process |
 | 443 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the part plughost, not strict | passed | 30 minutes, Intel Xeon 6975P-C. The first run of the part `plughost` with four rounds of the phase `offremove` in front of its three phases (meta `96d720b`). 128 checks pass, none fails, 1 is left out as before (the plugging in after an error). The 24 checks of the phase pass: the function is taken out of service while the VM is being destroyed in two rounds and with the VM off and not yet being destroyed in one, and in the fourth the destructor closes the device; the three phases after it go as before (16, 24 and 9 checks). The part took 791 seconds, where it took 331 on average before |
+| 444 | `pci-passthrough-hotplug-7.1-kvm` @ `2a7823a8` | sim with the part plughost, strict for the Linux guest | passed | 31 minutes, Intel Xeon 6975P-C. The phase `offremove` on the 7.1 line with the KVM backend, which had not had it: 128 checks pass, none fails, 1 is left out as before (the plugging in after an error). The 24 checks of the phase pass: the function is taken out of service while the VM is being destroyed in two rounds and with the VM off and not yet being destroyed in one, the port is told 35 to 39 ms after the VM began to be destroyed, and in the fourth round the destructor closes the device. The three phases after it go as before (16, 24 and 9 checks). The part took 841 seconds. With this run the phase has run on all three lines |
+| 445 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the part plughost, the whole tree built with the sanitizers, exploring | passed | 31 minutes, Intel Xeon 6975P-C. 130 checks pass, none fails, 1 is left out as before, and the sanitizers wrote nothing, no file, on the runner and in the machine standing in for a host. The first VMs with the sanitizers on the head with the change about the end of a VM, and the first time the phases about the hot-plug of the host and about an error of the device ran with them: the host asks for its device in the moment a VM is powered off or destroyed (four rounds, the port told 38 to 41 ms after the VM began to be destroyed in three), the device is unplugged on the host and put back, and it is held on to after an error. The build took 11 minutes 32 seconds and the part 797 seconds |
 
 Run numbers are those GitHub shows for the `build` workflow.
