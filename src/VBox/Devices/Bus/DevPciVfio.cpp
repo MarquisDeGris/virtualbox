@@ -5135,7 +5135,7 @@ static DECLCALLBACK(int) pciVfioWatcherThread(RTTHREAD hThreadSelf, void *pvUser
         int const rcLnx = poll(&Fd, 1, -1);
         if (   rcLnx == -1
             && errno != EINTR)
-            break;
+            RTThreadSleep(10); /* Nothing to wait with, so the flags are looked at now and then. */
         if (   rcLnx > 0
             && (Fd.revents & POLLIN))
         {
@@ -5213,18 +5213,32 @@ static DECLCALLBACK(int) pciVfioWatcherThread(RTTHREAD hThreadSelf, void *pvUser
         for (nfds_t i = 1; i < cFds; i++)
             if (aFds[i].revents & POLLIN)
             {
-                /* Which device this is about is noted down when the notification was taken.
-                   A device which is being put into the slot counts as the one in the slot
-                   before it can tell anything, and nothing of the device before it is left
-                   to be taken by then, see pciVfioSlotAttachWorker().  What is decided
-                   here is done if that device is still the one in the slot when this
-                   thread gets to it, see pciVfioSlotEmpty(). */
-                uint64_t       u64Ign   = 0;
-                ssize_t const  cbRead   = read(aFds[i].fd, &u64Ign, sizeof(u64Ign));
+                /* Taking the notification and noting down which device it is about are one
+                   thing for whoever puts a device into the slot.  That is done with the
+                   critical section of the slot held, from before what the device before has
+                   left in the eventfds is taken out of them until the device is in service,
+                   see pciVfioSlotAttachWorker().  So what is taken here before that is about
+                   the device before and goes with its number, and what is taken after it is
+                   about the device in the slot and goes with that number.  What is decided
+                   here is done if that device is still the one in the slot when this thread
+                   gets to it, see pciVfioSlotEmpty().  This is not done for a function whose
+                   device is held on to: no device is put into the slot while one is, and the
+                   host is not kept waiting for the critical section then. */
+                PVFIOPCIFUN const pFun     = &pThis->aPciFuns[aiPciFuns[i]];
+                bool const        fHeldNow = ASMAtomicReadBool(&pFun->fHeld);
+                int               rcLock   = VERR_IGNORED;
+                if (!fHeldNow)
+                {
+                    rcLock = RTCritSectEnter(&pThis->CritSectSlot);
+                    AssertRC(rcLock);
+                }
+                uint64_t          u64Ign   = 0;
+                ssize_t const     cbRead   = read(aFds[i].fd, &u64Ign, sizeof(u64Ign));
+                uint32_t const    uSlotGen = ASMAtomicReadU32(&pThis->uSlotGen);
+                if (RT_SUCCESS(rcLock))
+                    RTCritSectLeave(&pThis->CritSectSlot);
                 if (cbRead != (ssize_t)sizeof(u64Ign))
                     continue;
-                uint32_t const uSlotGen = ASMAtomicReadU32(&pThis->uSlotGen);
-                PVFIOPCIFUN const pFun = &pThis->aPciFuns[aiPciFuns[i]];
                 if (ASMAtomicReadBool(&pFun->fHeld))
                 {
                     /* The device is held on to after an error, and the host gets it, all of it, without
@@ -6011,9 +6025,10 @@ static int pciVfioSlotAttachWorker(PPDMDEVINS pDevIns)
      * What comes is another device for the watcher thread from here on, see
      * VFIOPCI::uSlotGen, which is before it can tell anything: a notification
      * about it counts from its first moment, and the thread gets to it when this
-     * is done, as it needs the critical section of the slot.  What the device
-     * before has left in the eventfds goes first, so that none of it is taken for
-     * a notification about this one.  That device is closed as a rule, and
+     * is done, as it takes a notification with the critical section of the slot
+     * held and needs it for what it does about one.  What the device before has
+     * left in the eventfds goes first, so that none of it is taken for a
+     * notification about this one.  That device is closed as a rule, and
      * nothing more comes of it then.
      */
     for (uint8_t iPciFun = 0; iPciFun < RT_ELEMENTS(pThis->aPciFuns); iPciFun++)
@@ -7210,6 +7225,7 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
     pThis->hThrdWatcher     = NIL_RTTHREAD;
     pThis->iFdWatcherWakeup = -1;
     pThis->fWatcherStop     = false;
+    pThis->fWatcherGo       = false;
     pThis->fVmOff           = false;
     pThis->pDevInsPort      = NULL;
     pThis->cMsGuestRelease  = 15 * RT_MS_1SEC;

@@ -1569,6 +1569,9 @@ static void tstMsixTriggerAndCheck(PTSTVFIODEV pDev, uint32_t idxVector, uint32_
         RTTESTI_CHECK_MSG(Msi.uAddr == UINT64_C(0xfee00000), ("vector %u: address %#RX64\n", idxVector, Msi.uAddr));
         RTTESTI_CHECK_MSG(Msi.uData == uDataExpected, ("vector %u: data %#RX32, expected %#RX32\n", idxVector, Msi.uData, uDataExpected));
     }
+    else
+        RTTestIFailed("vector %u: the interrupt is not among those which are kept for a look, %u came so far\n",
+                      idxVector, tstPdmMsiGetCount());
 }
 
 
@@ -9769,6 +9772,12 @@ static void tstSlotAttachUnderLoad(void)
            before the device went. */
         tstPdmSetRequestProcessing(false /*fAutomatic*/);
 
+        /* The guest doesn't ask for interrupts of the slot here: what gets to the interrupt
+           controller is kept for a look up to a number only, and the interrupt of the device
+           at the end is to be among that. */
+        tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED, 2);
+        tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+
         TSTSLOTATTACHLOAD Load;
         Load.GCPhysTable = TST_BAR0_ADDR + offTable;
         Load.GCPhysPba   = TST_BAR0_ADDR + offPba;
@@ -9801,7 +9810,7 @@ static void tstSlotAttachUnderLoad(void)
             }
 
             /* The guest takes the device. */
-            tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED | TSTPORT_SLTCTL_ENABLES, 2);
+            tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED, 2);
             tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
             tstSlotGuestEnableDevice();
             cRounds++;
