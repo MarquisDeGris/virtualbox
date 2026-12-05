@@ -4264,6 +4264,25 @@ about a wait for the watcher thread, in this run and in run 429. The
 build of run 433 was published after this run, see "Machines with real
 hardware".
 
+**Run 437 is the same on the 7.1 line** (2026-12-05,
+`pci-passthrough-hotplug-7.1-kvm` @ `2a7823a8`, an Intel Xeon 6975P-C,
+72 minutes; 360 checks pass, none fails, 1 is left out as before).
+Windows with a device had last run on that line on 2026-11-21 (runs
+265 and 268), so the run is also the first on it for what the parts
+with Windows got since: the device unplugged from the host and plugged
+in again, the two errors of the host with the device held on to after
+each, the part with a device whose second function is an audio
+controller (`hdawinhost`), and the part with a drive which has four
+gigabytes of memory on a processor with 39 bits of physical address
+(`pmrwinhost39`). In each of the four parts Windows starts with the
+device in the slot, lets go of it when asked, takes it again and shuts
+down, and what the host does to the device in between goes as on the
+7.2 line. The logs of the VMs have no line about requests left pending
+and none about a wait for the watcher thread. What they tell of the
+end of a VM, in the part `winhost`: powering off takes 2 milliseconds,
+the VM is being destroyed 3 milliseconds after that, and destroying it
+takes 31.
+
 **What is left.**
 
 - Powering off waits for the lock of the slot now, with all EMTs
@@ -4276,10 +4295,6 @@ hardware".
   branch.
 - Main beyond the two calls which power a VM off and destroy it was
   not read for this.
-- On the branch for 7.1 with the KVM backend the parts with Windows
-  were not run on a head with this change: run 430 is three parts with
-  the Linux guest there. The code of the device is the same on both
-  lines.
 - No run has the host take its device back in the moment a VM is
   powered off or destroyed: the simulation has no step which places
   that, the testcase is where it is. [HWTEST.md](HWTEST.md), part H,
@@ -5405,9 +5420,11 @@ harness since WP5, saved states since the fourth part of WP6.
    of two functions which can only be reset together, and run 267 on
    the branch of the merge request passes the part with the Linux
    guest, 169 checks in all, and run 268 on the branch for 7.1 has the
-   reset of the bus passing with the Linux guest. Not done: Windows with
+   reset of the bus passing with the Linux guest. Windows with
    functions which can only be reset together on the branch for 7.1,
-   where Windows did not get through its start in run 268 (see 4d).
+   where Windows did not get through its start in run 268 (see 4d),
+   passes since run 437 of 2026-12-05 (the part `mfwinhost`, 89
+   checks).
 4d. Windows which does not get through its start in the VM inside the
    virtual machine standing in for a host, on AMD processors: once in
    run 265, three times out of three in run 268 (the branch for 7.1
@@ -5771,6 +5788,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-04 | Parts with Windows in the machine which stands in for a host are left out on runners with an AMD EPYC 9V45 as well | Run 429: Windows did not get through its start there in any of the four parts, as in run 268 on that processor, and the waiting took three and a half hours of a run which ended 90 seconds before its limit. Every AMD processor a runner has had so far is on the list with that, so such parts tell something on runners with an Intel processor only |
 | 2026-12-04 | The build for machines with real hardware of the head with the change about the end of a VM is not published before a run has had Windows with a device on that head | The change is in what every VM with a device goes through at its end, and the parts which have Windows with a device did not get to the device in run 429. The parts with the Linux guest pass and the code does not know its guest, so this is caution. Nobody waits for the build, and the one which is published stays the one which is fetched |
 | 2026-12-04 | The first new test of the change about the end of a VM is run on the code as it was, on a branch made for that (`scratch/vmoff-old`, run 436) | A fix comes with a test which was seen failing against the device as it was (2026-11-11), and what a reader works out is not a run. A run which is to fail shows it without a failed run |
+| 2026-12-05 | The parts with Windows are run on the 7.1 line with the KVM backend after all, on a runner with an Intel processor (run 437) | Windows with a device had last run on that line on 2026-11-21, before the errors of the host, the device held on to, the audio controller, the large drive and the change about the end of a VM. The code of the device is the same on both lines; the VMM and Main under it are not |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6157,5 +6175,6 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 434 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | winsim with the part pmrwinhost39 added, not strict | passed | 74 minutes, Intel Xeon 6975P-C. What run 429 did not get to: Windows with a device on the head with the change about the end of a VM. 360 checks pass, none fails, 1 is left out as before (Windows has no driver for the audio controller). In each of the four parts Windows starts with the device in the slot, lets go of it when asked, takes it again, reads from the drive and shuts down. In the three parts with the drive alone, the device of two functions and the drive with an audio controller, the device is also taken by force and the host reports its two errors, after each of which the device is held on to, let go of and taken again by Windows; in the first two the device is unplugged from the host and comes back. With the four gigabytes on a processor of 39 bits Windows takes the device into the slot which was empty (46 checks). No log of a VM in the run has a line about requests left pending or about a wait for the watcher thread. The first run with meta `9de4eeb` |
 | 435 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the parts runner and barhost, strict | passed | 37 minutes, Intel Xeon 6975P-C. All 67 pass. The first run which fetches the package of run 433: the script gets the file which is listed, its VBoxManage runs, and the first test of the scripts for a machine with real hardware goes through its 15 checks with that build |
 | 436 | `scratch/vmoff-old` @ `02def1ee` | tests, to fail | passed (the testcase fails, as it is to) | 11 minutes, AMD EPYC 7763. The testcase of the change about the end of a VM with the device and the root port as they were before it: the first new test fails with 9 errors, three in each of its variants (the port tells a guest of a VM which is powered off and sends an interrupt, requests are made for an EMT, a guest which is not there is waited for); the 69 others pass |
+| 437 | `pci-passthrough-hotplug-7.1-kvm` @ `2a7823a8` | winsim with the part pmrwinhost39 added, not strict | passed | 72 minutes, Intel Xeon 6975P-C. Windows with a device on the 7.1 line with the KVM backend, on the head with the change about the end of a VM, and the first run of these parts on that line since run 268 of 2026-11-21. 360 checks pass, none fails, 1 is left out as before (Windows has no driver for the audio controller): the runner 85, `winhost` 73, `mfwinhost` 89, `hdawinhost` 67, `pmrwinhost39` 46. First on this line: the device unplugged from the host and plugged in again and the two errors of the host with Windows as the guest, the device held on to after an error, the parts `hdawinhost` and `pmrwinhost39`, and Windows with two functions which the host can only reset together, which run 268 did not get to. In each of the four parts Windows starts with the device in the slot, lets go of it when asked, takes it again and shuts down; the logs of the VMs have no line about requests left pending and none about a wait for the watcher thread. See "The end of a VM, and a device which goes at that moment" |
 
 Run numbers are those GitHub shows for the `build` workflow.
