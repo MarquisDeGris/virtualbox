@@ -95,6 +95,9 @@
 #      the machine, and the hot-plug of the machine's own kernel takes the
 #      drive out, which is gone from the machine afterwards, and takes it in
 #      again as a new device.  What an enclosure on a cable does to a host.
+#      The part begins with the host asking for the device in the moment a
+#      VM is powered off or destroyed, see phase_offremove in
+#      vbox-phases.sh.
 #
 #   2h. The same with the device of two functions (SIM_PARTS has
 #      "mfplughost"): both functions go when the device is unplugged, and
@@ -137,7 +140,7 @@
 #   2l. The host asks for its device in the moment a VM is powered off or
 #      destroyed (SIM_PARTS has "offhost", a part to ask for by name): the
 #      machine of part 2 and one phase, see phase_offremove in
-#      vbox-phases.sh.
+#      vbox-phases.sh, with six rounds where part 2g has four.
 #
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
@@ -1033,7 +1036,10 @@ if has_part plughost; then
     if part_simhost_prepare; then
         # Once more after an error of the device: a device which had one is
         # what gets unplugged and plugged in again.
-        run_simhost plughost hostplug,hosterror,hostplug-again 600 5 3000
+        # Before all that the host asks for the device in the moment a VM
+        # comes to its end, four times (phase offremove); the phases after it
+        # have the device in a VM again.
+        run_simhost plughost offremove,hostplug,hosterror,hostplug-again 600 5 3000
     fi
 fi
 
@@ -1077,7 +1083,7 @@ if has_part offhost; then
     # Not among the parts a run has by default: it is asked for by name.
     note "Part 2l: the host asks for its device in the moment a VM comes to its end"
     if part_simhost_prepare; then
-        run_simhost offhost offremove 600 5 2400
+        run_simhost offhost offremove-all 600 5 2400
     fi
 fi
 

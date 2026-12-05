@@ -1188,7 +1188,7 @@ offremove_round() # <round> <what the moment is called> <regex of the line in th
     settle
 }
 
-phase_offremove()
+phase_offremove() # [all: six rounds and a VM with the device after them, instead of four rounds]
 {
     PHASE=offremove
     reset_vm
@@ -1199,12 +1199,19 @@ phase_offremove()
     offremove_round 2 "when the VM begins to power off" "to 'POWERING_OFF'" 0
     offremove_round 3 "when the VM begins to be destroyed" "to 'DESTROYING'" 0
     offremove_round 4 "5 ms after the VM began to be destroyed" "to 'DESTROYING'" 5
-    offremove_round 5 "12 ms after the VM began to be destroyed" "to 'DESTROYING'" 12
-    offremove_round 6 "20 ms after the VM began to be destroyed" "to 'DESTROYING'" 20
-    # The device is of use to a guest after all that.
-    if bind_dev && boot "after the rounds a VM with the device in the slot boots the guest"; then
-        guest_reads 1 "guest: reads from the drive in the slot after the rounds"
-        check_log_quiet
+    # The rounds after the fourth went as the fourth in the runs so far (438
+    # to 440): the destructor of the device has ended the watcher thread by
+    # then and closes the device.  They and the VM after them are for the
+    # part which has this phase alone; where phases follow, those have a VM
+    # with the device.
+    if [ "${1:-}" = all ]; then
+        offremove_round 5 "12 ms after the VM began to be destroyed" "to 'DESTROYING'" 12
+        offremove_round 6 "20 ms after the VM began to be destroyed" "to 'DESTROYING'" 20
+        # The device is of use to a guest after all that.
+        if bind_dev && boot "after the rounds a VM with the device in the slot boots the guest"; then
+            guest_reads 1 "guest: reads from the drive in the slot after the rounds"
+            check_log_quiet
+        fi
     fi
     end_phase
     [ -e "/sys/bus/pci/devices/$HOSTADDR" ] || echo 1 > /sys/bus/pci/rescan
@@ -3464,6 +3471,7 @@ if setup; then
             hotplug)     phase_hotplug ;;
             hostremove)  phase_hostremove ;;
             offremove)   phase_offremove ;;
+            offremove-all) phase_offremove all ;;
             hosterror)   phase_hosterror ;;
             lostaddr)    phase_lostaddr ;;
             hostplug)    phase_hostplug ;;
