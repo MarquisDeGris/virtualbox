@@ -1080,7 +1080,7 @@ offremove_when() # <log of the VM>
         /Changing the VM state from .* to .DESTROYING./ && !c { c = NR }
         /Changing the VM state from .* to .TERMINATED./ && !d { d = NR }
         END {
-            if (!g)               print "the device was closed before the host was heard"
+            if (!g)               print "no function was taken out of service for it, the device was closed with the VM"
             else if (!a || g < a) print "the device was taken out of service before the VM began to power off"
             else if (!b || g < b) print "the device was taken out of service while the VM was powering off"
             else if (!c || g < c) print "the device was taken out of service with the VM off and not yet being destroyed"
