@@ -168,6 +168,7 @@ void        tstVfioKrnlDevProtectMappings(PTSTVFIODEV pDev, bool fProtect);
 void        tstVfioKrnlSetCfgWriteHook(PFNTSTVFIOCFGWRITE pfnHook, void *pvUser);
 void        tstVfioKrnlSetCfgReadHook(PFNTSTVFIOCFGREAD pfnHook, void *pvUser);
 uint32_t    tstVfioKrnlDevGetOpenCount(PTSTVFIODEV pDev);
+uint32_t    tstVfioKrnlGetMappingCount(void);
 void        tstVfioKrnlDevSetGone(PTSTVFIODEV pDev, bool fGone);
 void        tstVfioKrnlDevRequest(PTSTVFIODEV pDev);
 void        tstVfioKrnlDevRemove(PTSTVFIODEV pDev);
