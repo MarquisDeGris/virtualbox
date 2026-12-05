@@ -4378,7 +4378,8 @@ business with a guest, whatever the backend makes of it.
 - The simulation has the host ask for its device in the moment a VM
   is powered off or destroyed since 2026-12-05 (the phase `offremove`,
   see above), and four of its rounds are in the part `plughost`,
-  which every run of the flavors `sim` and `allsim` has. A device
+  which every run of the flavors `sim` and `allsim` has (run 443 is
+  the first, and the part passes with them). A device
   which is unplugged or has an error in that moment is not in it:
   neither can be placed within these milliseconds.
   [HWTEST.md](HWTEST.md), part H, has a step for a machine with real
@@ -6272,5 +6273,6 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 440 | `pci-passthrough-hotplug-v1` @ `ad2c2e53` | sim with the part offhost, not strict | passed | 37 minutes, Intel Xeon 6975P-C. The phase on the head of the merge request. 92 checks pass, none fails, 2 are left out as before; the 39 of the phase pass. As in run 438: the port is told 29 to 37 ms after the VM began to be destroyed in three rounds, once with the function taken out of service in the millisecond of powering off |
 | 441 | `scratch/vmoff-oldport` @ `c39d3544` | sim with the part offhost, not strict, exploring, the testcase to fail | passed (the testcase fails, as it is to) | 37 minutes, Intel Xeon 6975P-C. The development line with the port as it was before the change, without its power-off notification, and the device as it is, which tells the port late. The first new test of the testcase fails with 6 errors. 92 checks pass, none fails, 2 are left out as before: in three rounds the port as it was is told 32 to 34 ms after the VM began to be destroyed, and the VM process ends in order every time |
 | 442 | `scratch/vmoff-oldport-72kvm` @ `beea63d1` | sim with the part offhost, not strict, exploring, the testcase to fail | passed (the testcase fails, as it is to) | 27 minutes, Intel Xeon Platinum 8573C. The same on the 7.2 line with the KVM backend. The first new test fails with 6 errors. All 97 checks pass: the port as it was is told 33 to 38 ms after the VM began to be destroyed in three rounds, and the VM process ends in order every time. With run 441: with a KVM backend the interrupt of the port in that moment ended no VM process |
+| 443 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the part plughost, not strict | passed | 30 minutes, Intel Xeon 6975P-C. The first run of the part `plughost` with four rounds of the phase `offremove` in front of its three phases (meta `96d720b`). 128 checks pass, none fails, 1 is left out as before (the plugging in after an error). The 24 checks of the phase pass: the function is taken out of service while the VM is being destroyed in two rounds and with the VM off and not yet being destroyed in one, and in the fourth the destructor closes the device; the three phases after it go as before (16, 24 and 9 checks). The part took 791 seconds, where it took 331 on average before |
 
 Run numbers are those GitHub shows for the `build` workflow.
