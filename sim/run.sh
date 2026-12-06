@@ -142,11 +142,11 @@
 #      machine of part 2 and one phase, see phase_offremove in
 #      vbox-phases.sh, with six rounds where part 2g has four.
 #
-#   2m. Where the firmware puts a region of four gigabytes, against what the
-#      guest is told of the root bus (SIM_PARTS has "fwwinhost", a part to
-#      ask for by name): the device of part 2c without its ROM and one
-#      phase, see phase_fwwindow in vbox-phases.sh.  It is for a tree as
-#      upstream has it.
+#   1a. Where the firmware puts a region of four gigabytes, against what the
+#      guest is told of the root bus (SIM_PARTS has "fwwin", asked for by
+#      name): one phase more on the runner, see phase_fwwindow in
+#      vbox-phases.sh, with the sample device of the tree which has large
+#      BARs.  It is for a tree as upstream has it.
 #
 #   1b. The set-up of the PCI buses by the firmware (SIM_PARTS has "biosbus",
 #      asked for by name): one phase more on the runner, see phase_biosbus in
@@ -258,7 +258,7 @@ finish()
     if has_part offhost && ! grep -q '^offhost/offremove: ' "$STAGES"; then
         missing=1
     fi
-    if has_part fwwinhost && ! grep -q '^fwwinhost/fwwindow: ' "$STAGES"; then
+    if has_part fwwin && ! grep -q '^runner/fwwindow: ' "$STAGES"; then
         missing=1
     fi
     if has_part biosbus && ! grep -q '^runner/biosbus: ' "$STAGES"; then
@@ -600,6 +600,11 @@ runner_phases="$runner_phases devtime"
 # asked for by name, see phase_biosbus.  Before the phase which is to be the
 # last one.
 has_part biosbus && runner_phases="$runner_phases biosbus"
+# Where the firmware puts a region of four gigabytes: asked for by name, see
+# phase_fwwindow.  The device for it is the sample device of the tree with
+# large BARs, which is built with the testcases of the devices.
+playground=$(ls "$WS"/out/*/release/obj/VBoxPlaygroundDevice/VBoxPlaygroundDevice.so 2> /dev/null | head -n 1)
+has_part fwwin && runner_phases="$runner_phases fwwindow"
 # The frontend told to end with the VM paused, as the last phase: in a tree
 # without the two changes to Main for it, told by its source, the service of
 # VirtualBox has to be started anew after it, and what goes wrong is told and
@@ -636,7 +641,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases
@@ -801,18 +806,6 @@ run_simhost() # <name in the results> <phases> <seconds to wait for a guest> <wa
         cmdline="$cmdline SIM_ROM=$(stat -c %s "$WORK/bar.rom"):$(md5sum < "$WORK/bar.rom" | cut -d' ' -f1)"
         dev=(-object "memory-backend-file,id=shm0,share=on,mem-path=$WORK/bar.img,size=4G"
              -device "ivshmem-plain,memdev=shm0,bus=rp1,romfile=$WORK/bar.rom")
-    fi
-    if [ "$funcs" = barplain ]; then
-        # The device of part 2c without its ROM, for a phase of its own and
-        # not for the scripts for real hardware (part 2m): four gigabytes of
-        # memory, a few registers and no capability, which a tree as upstream
-        # has it takes.  The drive is not for that: its capabilities are in an
-        # order the device model of upstream refuses (run 456).
-        port="$port,x-speed=2_5,x-width=1"
-        cmdline="$cmdline SIM_DEVCLASS=0x050000"
-        rm -f "$WORK/bar.img"
-        dev=(-object "memory-backend-file,id=shm0,share=on,mem-path=$WORK/bar.img,size=4G"
-             -device "ivshmem-plain,memdev=shm0,bus=rp1")
     fi
     if [ "$funcs" = pmr ]; then
         # The drive with four gigabytes of memory besides its registers: the
@@ -1144,16 +1137,6 @@ if has_part offhost; then
     note "Part 2l: the host asks for its device in the moment a VM comes to its end"
     if part_simhost_prepare; then
         run_simhost offhost offremove-all 600 5 2400
-    fi
-fi
-
-if has_part fwwinhost; then
-    # Not among the parts a run has by default: it is asked for by name, and
-    # it is for a tree as upstream has it.
-    note "Part 2m: where the firmware puts a region of four gigabytes, and what the guest is told of the root bus"
-    if part_simhost_prepare; then
-        run_simhost fwwinhost fwwindow 600 5 1500 "" barplain
-        sudo rm -f "$WORK/bar.img"
     fi
 fi
 

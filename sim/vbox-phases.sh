@@ -3479,58 +3479,54 @@ phase_vganone()
 
 # Where the firmware puts a region which is too large for below 4 GB, against
 # what the guest is told of the root bus.  This is for showing it with a tree
-# as upstream has it, so the VM is set up the way the top of DevPciVfio.cpp
-# says, and the phase is in a part which is asked for by name (fwwinhost).
-# Its check passes when the kernel of the guest tells of a region or a window
-# it found outside the windows of the root bus, which is what there is to
-# show; the lines are printed either way.
+# as upstream has it and without a device of the host: the device is the
+# sample device of the tree which is there for large BARs (DevPlayground.cpp,
+# built with the testcases), with a prefetchable BAR of four gigabytes and 64
+# bit addresses, on the root bus.  The phase is asked for by name (SIM_PARTS
+# has "fwwin").  Its check passes when the kernel of the guest tells of a
+# region it found outside the windows of the root bus, which is what there is
+# to show; the lines are printed either way.
 phase_fwwindow()
 {
-    local n node= key line
+    local key line
     PHASE=fwwindow
     reset_vm
-    bind_dev || { stage "the device is bound to vfio-pci" FAILED; return; }
-    for n in "/sys/bus/pci/devices/$HOSTADDR"/vfio-dev/vfio*; do
-        [ -e "$n" ] && node=/dev/vfio/devices/${n##*/}
-    done
-    echo "    the device is $HOSTADDR, its node $node"
-    run setextradata "$VM" "VBoxInternal/Devices/ich9pcibridge/0/Config/ExpressEnabled" 1
-    run setextradata "$VM" "VBoxInternal/Devices/ich9pcibridge/0/Config/ExpressPortType" RootCmplxRootPort
-    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/Config/Fun0/VfioPath" "$node"
-    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/Config/IommuPath" /dev/iommu
-    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/PCIBusNo" 1
-    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/PCIDeviceNo" 0
-    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/PCIFunctionNo" 0
-    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/Trusted" 1
-    if boot "a VM with the device passed through boots the guest"; then
-        wait_serial 'GUEST: (IRQ|NODRIVE) 1' 60
-        echo "    what the guest is told of the root bus, and what its kernel says of what it found placed:"
+    if [ ! -e "${SIM_PLAYGROUND:-}.so" ]; then
+        stage "the tree has built its sample device with large BARs" FAILED "${SIM_PLAYGROUND:-no path}"
+        end_phase
+        return 0
+    fi
+    stage "the tree has built its sample device with large BARs" ok
+    run setextradata "$VM" "VBoxInternal/PDM/Devices/playground/Path" "$SIM_PLAYGROUND"
+    run setextradata "$VM" "VBoxInternal/Devices/playground/0/Config/NumFunctions" 1
+    run setextradata "$VM" "VBoxInternal/Devices/playground/0/Config/BigBAR2GB" 4
+    if boot "a VM with a device which has a BAR of four gigabytes boots the guest"; then
+        sleep 5
+        echo "    what the guest is told of the root bus, and what its kernel says of the device:"
         grep -a 'prefetch root bus resource' "$VMDIR/Logs/VBox.log" 2> /dev/null | head -n 2 | awk '{ print "    | " substr($0, 1, 200) }'
-        serial_new | grep -a -E 'root bus resource \[mem|can.t claim|no compatible bridge window|pci 0000:01:00\.0: BAR' \
+        serial_new | grep -a -E 'root bus resource \[mem|80ee:de4e|can.t claim|no compatible bridge window|BAR [0-9] \[mem 0x[0-9a-f]{9,}' \
             | head -n 40 | awk '{ print "    | " substr($0, 1, 220) }'
         line=$(serial_new | grep -a -E 'can.t claim; no compatible bridge window' | head -n 1 | awk '{ print substr($0, 1, 200) }')
         if [ -n "$line" ]; then
-            stage "guest: its kernel finds something the firmware placed outside the windows it is told of the root bus" ok "$line"
+            stage "guest: its kernel finds a region the firmware placed outside the windows it is told of the root bus" ok "$line"
         else
-            stage "guest: its kernel finds something the firmware placed outside the windows it is told of the root bus" FAILED "no such line"
+            stage "guest: its kernel finds a region the firmware placed outside the windows it is told of the root bus" FAILED "no such line"
         fi
-    else
-        grep -a -E 'VFIO#0' "$VMDIR/Logs/VBox.log" 2> /dev/null | tail -n 12 | awk '{ print "    | " substr($0, 1, 200) }'
     fi
     keep_logs -fwwindow
     reset_vm
-    for key in ich9pcibridge/0/Config/ExpressEnabled ich9pcibridge/0/Config/ExpressPortType pci-vfio/0/Config/Fun0/VfioPath \
-               pci-vfio/0/Config/IommuPath pci-vfio/0/PCIBusNo pci-vfio/0/PCIDeviceNo pci-vfio/0/PCIFunctionNo \
-               pci-vfio/0/Trusted; do
-        vbm setextradata "$VM" "VBoxInternal/Devices/$key" > /dev/null 2>&1
+    for key in PDM/Devices/playground/Path Devices/playground/0/Config/NumFunctions Devices/playground/0/Config/BigBAR2GB; do
+        vbm setextradata "$VM" "VBoxInternal/$key" > /dev/null 2>&1
     done
     end_phase
 }
 
 
 # The set-up of the PCI buses which a VM gets from its firmware, with a device
-# behind a bridge: the ninth network adapter of a VM with the ICH9 chipset is
-# on a bus behind a bridge, by the slots Main has for them.  Once with EFI
+# behind a bridge: the first network adapter is given an address on the bus
+# behind a root port, and the port is there by being configured, both through
+# the extra data of the VM.  (A ninth network adapter by itself is put on bus
+# 0, run 457.)  Once with EFI
 # firmware and once with BIOS firmware, for which the guest is booted from a
 # CD (run.sh makes it).  This is for showing something with a tree as upstream
 # has it, and it is asked for by name (SIM_PARTS has "biosbus").  What the
@@ -3539,10 +3535,15 @@ phase_fwwindow()
 # it found a bridge without bus numbers.
 phase_biosbus()
 {
-    local fw line what
+    local fw line what key
     PHASE=biosbus
     reset_vm
-    run modifyvm "$VM" --nic9 null --nictype9 82540EM
+    run modifyvm "$VM" --nic1 null --nictype1 82540EM
+    run setextradata "$VM" "VBoxInternal/Devices/ich9pcibridge/0/Config/ExpressEnabled" 1
+    run setextradata "$VM" "VBoxInternal/Devices/ich9pcibridge/0/Config/ExpressPortType" RootCmplxRootPort
+    run setextradata "$VM" "VBoxInternal/Devices/e1000/0/PCIBusNo" 1
+    run setextradata "$VM" "VBoxInternal/Devices/e1000/0/PCIDeviceNo" 0
+    run setextradata "$VM" "VBoxInternal/Devices/e1000/0/PCIFunctionNo" 0
     for fw in efi bios; do
         what="a VM with a network adapter behind a bridge boots the guest, $fw firmware"
         if [ "$fw" = bios ]; then
@@ -3557,7 +3558,7 @@ phase_biosbus()
         if boot "$what"; then
             sleep 5
             echo "    what the kernel of the guest says of the bridges and of what is behind them, $fw firmware:"
-            serial_new | grep -a -E 'bridge configuration invalid|PCI bridge to \[bus|pci 0000:0[1-9]:|can.t claim|no compatible bridge window|bridge window \[' \
+            serial_new | grep -a -E 'bridge configuration invalid|PCI bridge to \[bus|pci 0000:0[1-9]:|8086:100e|can.t claim|no compatible bridge window|bridge window \[' \
                 | head -n 40 | awk '{ print "    | " substr($0, 1, 220) }'
             line=$(serial_new | grep -a -E 'bridge configuration invalid' | head -n 1 | awk '{ print substr($0, 1, 200) }')
             if [ "$fw" = efi ]; then
@@ -3577,7 +3578,11 @@ phase_biosbus()
     done
     vbm storageattach "$VM" --storagectl sata --port 1 --device 0 --type dvddrive --medium none > /dev/null 2>&1
     vbm storagectl "$VM" --name sata --portcount 1 > /dev/null 2>&1
-    run modifyvm "$VM" --firmware efi --boot1 disk --boot2 none --nic9 none
+    run modifyvm "$VM" --firmware efi --boot1 disk --boot2 none --nic1 none
+    for key in ich9pcibridge/0/Config/ExpressEnabled ich9pcibridge/0/Config/ExpressPortType e1000/0/PCIBusNo e1000/0/PCIDeviceNo \
+               e1000/0/PCIFunctionNo; do
+        vbm setextradata "$VM" "VBoxInternal/Devices/$key" > /dev/null 2>&1
+    done
     end_phase
 }
 
