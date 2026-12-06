@@ -3528,6 +3528,60 @@ phase_fwwindow()
 }
 
 
+# The set-up of the PCI buses which a VM gets from its firmware, with a device
+# behind a bridge: the ninth network adapter of a VM with the ICH9 chipset is
+# on a bus behind a bridge, by the slots Main has for them.  Once with EFI
+# firmware and once with BIOS firmware, for which the guest is booted from a
+# CD (run.sh makes it).  This is for showing something with a tree as upstream
+# has it, and it is asked for by name (SIM_PARTS has "biosbus").  What the
+# kernel of the guest says of the bridges and of what is behind them is
+# printed for both; the checks go by the line in which the kernel tells that
+# it found a bridge without bus numbers.
+phase_biosbus()
+{
+    local fw line what
+    PHASE=biosbus
+    reset_vm
+    run modifyvm "$VM" --nic9 null --nictype9 82540EM
+    for fw in efi bios; do
+        what="a VM with a network adapter behind a bridge boots the guest, $fw firmware"
+        if [ "$fw" = bios ]; then
+            if [ ! -s "${GUEST_BIOS_ISO:-}" ]; then
+                stage "$what" FAILED "there is no CD to boot from"
+                break
+            fi
+            run storagectl "$VM" --name sata --portcount 2
+            run storageattach "$VM" --storagectl sata --port 1 --device 0 --type dvddrive --medium "$GUEST_BIOS_ISO"
+            run modifyvm "$VM" --firmware bios --boot1 dvd --boot2 none
+        fi
+        if boot "$what"; then
+            sleep 5
+            echo "    what the kernel of the guest says of the bridges and of what is behind them, $fw firmware:"
+            serial_new | grep -a -E 'bridge configuration invalid|PCI bridge to \[bus|pci 0000:0[1-9]:|can.t claim|no compatible bridge window|bridge window \[' \
+                | head -n 40 | awk '{ print "    | " substr($0, 1, 220) }'
+            line=$(serial_new | grep -a -E 'bridge configuration invalid' | head -n 1 | awk '{ print substr($0, 1, 200) }')
+            if [ "$fw" = efi ]; then
+                if [ -z "$line" ]; then
+                    stage "guest, EFI firmware: its kernel finds the bridges with their bus numbers" ok
+                else
+                    stage "guest, EFI firmware: its kernel finds the bridges with their bus numbers" FAILED "$line"
+                fi
+            elif [ -n "$line" ]; then
+                stage "guest, BIOS firmware: its kernel finds a bridge without bus numbers and sets it up itself" ok "$line"
+            else
+                stage "guest, BIOS firmware: its kernel finds a bridge without bus numbers and sets it up itself" FAILED "no such line"
+            fi
+        fi
+        keep_logs "-biosbus-$fw"
+        reset_vm
+    done
+    vbm storageattach "$VM" --storagectl sata --port 1 --device 0 --type dvddrive --medium none > /dev/null 2>&1
+    vbm storagectl "$VM" --name sata --portcount 1 > /dev/null 2>&1
+    run modifyvm "$VM" --firmware efi --boot1 disk --boot2 none --nic9 none
+    end_phase
+}
+
+
 # win-phases.sh takes the functions above and has phases of its own.
 [ -n "${SIM_LIB_ONLY:-}" ] && return 0
 
@@ -3559,6 +3613,7 @@ if setup; then
             logtime)     phase_logtime ;;
             vganone)     phase_vganone ;;
             fwwindow)    phase_fwwindow ;;
+            biosbus)     phase_biosbus ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;

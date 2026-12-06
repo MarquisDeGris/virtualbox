@@ -148,6 +148,11 @@
 #      phase_fwwindow in vbox-phases.sh.  It is for a tree as upstream has
 #      it.
 #
+#   1b. The set-up of the PCI buses by the firmware (SIM_PARTS has "biosbus",
+#      asked for by name): one phase more on the runner, see phase_biosbus in
+#      vbox-phases.sh, with a network adapter behind a bridge, EFI firmware
+#      and BIOS firmware.  It is for a tree as upstream has it.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -254,6 +259,9 @@ finish()
         missing=1
     fi
     if has_part fwwinhost && ! grep -q '^fwwinhost/fwwindow: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part biosbus && ! grep -q '^runner/biosbus: ' "$STAGES"; then
         missing=1
     fi
     if [ "$STRICT" = linux ]; then
@@ -490,6 +498,33 @@ make_guest_disk guest-nomsi "console=ttyS0,115200 quiet loglevel=3 mitigations=o
 # A guest which is told not to use the clock of the KVM paravirtualization
 # interface (the phase "devtime").
 make_guest_disk guest-noclock "console=ttyS0,115200 ignore_loglevel rdinit=/init panic=30 pciehp.dyndbg=+p no-kvmclock"
+# A CD which boots the guest with BIOS firmware, where the disk above is for
+# EFI firmware only: ISOLINUX with the kernel and the initramfs of that disk.
+# For the phase "biosbus", which is asked for by name (SIM_PARTS has
+# "biosbus").
+GUEST_BIOS_ISO=
+if has_part biosbus; then
+    for p in isolinux syslinux-common genisoimage; do
+        sudo apt-get install -y -q --no-install-recommends "$p" > "$WORK/apt-$p.log" 2>&1 \
+            || { echo "not installed: $p"; tail -n 3 "$WORK/apt-$p.log"; }
+    done
+    bios_cd=$WORK/guest-bios-cd
+    rm -rf "$bios_cd" "$WORK/guest-bios.iso"
+    mkdir -p "$bios_cd/isolinux"
+    if    cp /usr/lib/ISOLINUX/isolinux.bin /usr/lib/syslinux/modules/bios/ldlinux.c32 "$bios_cd/isolinux/" \
+       && cp "$VMLINUZ" "$bios_cd/vmlinuz" \
+       && cp "$WORK/guest.cpio.gz" "$bios_cd/initrd.img" \
+       && printf 'SERIAL 0 115200\nDEFAULT sim\nPROMPT 0\nLABEL sim\n  KERNEL /vmlinuz\n  INITRD /initrd.img\n  APPEND %s\n' \
+                 "console=ttyS0,115200 ignore_loglevel rdinit=/init panic=30" > "$bios_cd/isolinux/isolinux.cfg" \
+       && genisoimage -quiet -o "$WORK/guest-bios.iso" -b isolinux/isolinux.bin -c isolinux/boot.cat -no-emul-boot \
+                      -boot-load-size 4 -boot-info-table -J -R -V SIMBIOS "$bios_cd"; then
+        GUEST_BIOS_ISO=$WORK/guest-bios.iso
+        echo "guest-bios.iso: $(stat -c %s "$GUEST_BIOS_ISO") bytes"
+    else
+        echo "no CD for booting the guest with BIOS firmware"
+    fi
+    rm -rf "$bios_cd"
+fi
 # A guest which looks at the graphics adapter of its VM and writes to its
 # screen (the phase "gfx3d").  The serial port stays the console the script
 # of the guest talks on.
@@ -561,6 +596,10 @@ runner_phases="$runner_phases logtime"
 # A guest without a clock from a paravirtualization interface, on every tree:
 # its time comes from the devices of the VM, see phase_devtime.
 runner_phases="$runner_phases devtime"
+# The set-up of the PCI buses by the firmware, with EFI and with BIOS firmware:
+# asked for by name, see phase_biosbus.  Before the phase which is to be the
+# last one.
+has_part biosbus && runner_phases="$runner_phases biosbus"
 # The frontend told to end with the VM paused, as the last phase: in a tree
 # without the two changes to Main for it, told by its source, the service of
 # VirtualBox has to be started anew after it, and what goes wrong is told and
@@ -597,7 +636,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases
