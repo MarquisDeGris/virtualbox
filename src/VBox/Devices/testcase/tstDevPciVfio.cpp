@@ -1567,6 +1567,9 @@ static void tstMsixTriggerAndCheck(PTSTVFIODEV pDev, uint32_t idxVector, uint32_
         RTTESTI_CHECK_MSG(Msi.uAddr == UINT64_C(0xfee00000), ("vector %u: address %#RX64\n", idxVector, Msi.uAddr));
         RTTESTI_CHECK_MSG(Msi.uData == uDataExpected, ("vector %u: data %#RX32, expected %#RX32\n", idxVector, Msi.uData, uDataExpected));
     }
+    else
+        RTTestIFailed("vector %u: the interrupt is not among those which are kept for a look, %u came so far\n",
+                      idxVector, tstPdmMsiGetCount());
 }
 
 
@@ -9678,6 +9681,172 @@ static void tstSlotAttachErrorMeanwhile(void)
 }
 
 
+/**
+ * What the threads of tstSlotAttachUnderLoad() go by.
+ */
+typedef struct TSTSLOTATTACHLOAD
+{
+    /** Where the guest has the MSI-X table. */
+    RTGCPHYS            GCPhysTable;
+    /** Where the guest has the pending bit array. */
+    RTGCPHYS            GCPhysPba;
+    /** Number of vectors. */
+    uint32_t            cVectors;
+    /** Set when the threads are to end. */
+    bool volatile       fStop;
+    /** Counts the accesses. */
+    uint64_t volatile   cAccesses;
+} TSTSLOTATTACHLOAD;
+
+
+/**
+ * @callback_method_impl{FNRTTHREAD, Plays a virtual CPU of a guest which keeps
+ *      reading and writing its MSI-X table and reading the pending bits.}
+ */
+static DECLCALLBACK(int) tstSlotAttachUnderLoadThread(RTTHREAD hThreadSelf, void *pvUser)
+{
+    TSTSLOTATTACHLOAD *pLoad = (TSTSLOTATTACHLOAD *)pvUser;
+    RT_NOREF(hThreadSelf);
+    for (uint32_t i = 0; !ASMAtomicReadBool(&pLoad->fStop); i++)
+    {
+        uint32_t const idxVector = (i / 4) % pLoad->cVectors;
+        uint32_t       u32       = i;
+        uint64_t       u64       = 0;
+        switch (i % 4)
+        {
+            case 0:  /* The message data. */
+                tstPdmPhysWrite(pLoad->GCPhysTable + idxVector * 16 + 8, &u32, sizeof(u32));
+                break;
+            case 1:  /* The message address. */
+                tstPdmPhysRead(pLoad->GCPhysTable + idxVector * 16, &u64, sizeof(u64));
+                break;
+            case 2:  /* The vector control: masked, unmasked. */
+                u32 = (i / 4) & 1;
+                tstPdmPhysWrite(pLoad->GCPhysTable + idxVector * 16 + 12, &u32, sizeof(u32));
+                break;
+            default: /* The pending bits. */
+                tstPdmPhysRead(pLoad->GCPhysPba, &u64, sizeof(u64));
+                break;
+        }
+        ASMAtomicIncU64(&pLoad->cAccesses);
+    }
+    return VINF_SUCCESS;
+}
+
+
+/**
+ * A device is taken out of the slot and put in again, over and over, while
+ * other virtual CPUs of the guest are at the MSI-X table and the pending bits.
+ * Nobody waits for an access which is on its way when the device goes, so it
+ * can still be on its way when the next one is put in.  The table and the
+ * pending bits the guest gets stay what they are for that, and work for the
+ * device which is in the slot at the end.
+ */
+static void tstSlotAttachUnderLoad(void)
+{
+    RTTestISub("Hot-plug slot: a device is put in while the guest is at the MSI-X table");
+
+    uint16_t const       cVectors = 8;
+    uint32_t const       offTable = _8K;
+    uint32_t const       offPba   = _8K + _4K;
+    static TSTVFIODEVCFG s_Model; /* Too big for the stack. */
+    tstModelInit(&s_Model, TST_VFIO_NODE, 0x01 /* mass storage */, 0x08 /* non-volatile memory */);
+    tstModelSetBar(&s_Model, 0, TST_BAR0_SIZE, PCI_ADDRESS_SPACE_MEM);
+    tstModelAddExpCap(&s_Model, TST_EXP_CAP_OFF);
+    tstModelAddMsixCap(&s_Model, TST_MSIX_CAP_OFF, cVectors, 0 /*iBar*/, offTable, offPba);
+
+    PTSTVFIODEV pDev        = NULL;
+    PPDMDEVINS  pDevInsPort = NULL;
+    PPDMDEVINS  pDevInsDev  = NULL;
+    int rc = tstSlotFixtureSetup(&s_Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    if (RT_SUCCESS(rc))
+    {
+        tstSlotGuestEnableDevice();
+        RTTESTI_CHECK(tstSlotGuestReachesDevice(pDev));
+        uint32_t const fMsixCtrl = tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, TST_MSIX_CAP_OFF + 2, 2);
+
+        /* What is left to do on an EMT about a device which went is done when this says so:
+           until then the guest has its way to the table, like a virtual CPU which got there
+           before the device went. */
+        tstPdmSetRequestProcessing(false /*fAutomatic*/);
+
+        /* The guest doesn't ask for interrupts of the slot here: what gets to the interrupt
+           controller is kept for a look up to a number only, and the interrupt of the device
+           at the end is to be among that. */
+        tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED, 2);
+        tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+
+        TSTSLOTATTACHLOAD Load;
+        Load.GCPhysTable = TST_BAR0_ADDR + offTable;
+        Load.GCPhysPba   = TST_BAR0_ADDR + offPba;
+        Load.cVectors    = cVectors;
+        Load.fStop       = false;
+        Load.cAccesses   = 0;
+        RTTHREAD ahThreads[12];
+        for (unsigned i = 0; i < RT_ELEMENTS(ahThreads); i++)
+        {
+            ahThreads[i] = NIL_RTTHREAD;
+            RTTESTI_CHECK_RC(RTThreadCreate(&ahThreads[i], tstSlotAttachUnderLoadThread, &Load, 0 /*cbStack*/,
+                                            RTTHREADTYPE_DEFAULT, RTTHREADFLAGS_WAITABLE, "tstVcpu"), VINF_SUCCESS);
+        }
+
+        uint64_t const msStart = RTTimeMilliTS();
+        uint32_t       cRounds = 0;
+        while (   cRounds < 2000
+               && (   cRounds < 40
+                   || RTTimeMilliTS() - msStart < 2500))
+        {
+            /* Out from under the guest, and in again at once. */
+            rc = tstDevSlotDetach(pDevInsDev, 0 /*cMsWait*/, true /*fForce*/);
+            if (rc == VINF_SUCCESS)
+                rc = tstDevSlotAttach(pDevInsDev);
+            tstPdmProcessRequests();
+            if (rc != VINF_SUCCESS)
+            {
+                RTTestIFailed("round %u: %Rrc - %s\n", cRounds, rc, tstPdmGetLastError());
+                break;
+            }
+
+            /* The guest takes the device. */
+            tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED, 2);
+            tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+            tstSlotGuestEnableDevice();
+            cRounds++;
+        }
+
+        ASMAtomicWriteBool(&Load.fStop, true);
+        for (unsigned i = 0; i < RT_ELEMENTS(ahThreads); i++)
+            if (ahThreads[i] != NIL_RTTHREAD)
+                RTTESTI_CHECK_RC(RTThreadWait(ahThreads[i], RT_MS_30SEC, NULL), VINF_SUCCESS);
+        tstPdmProcessRequests();
+        tstPdmSetRequestProcessing(true /*fAutomatic*/);
+        RTTestIPrintf(RTTESTLVL_ALWAYS, "%u rounds, %RU64 accesses to the table and the pending bits\n",
+                      cRounds, ASMAtomicReadU64(&Load.cAccesses));
+        RTTESTI_CHECK(ASMAtomicReadU64(&Load.cAccesses) > 0);
+
+        /* The device which is in the slot now is the guest's, with its table. */
+        if (rc == VINF_SUCCESS)
+        {
+            RTTESTI_CHECK(tstSlotGuestReachesDevice(pDev));
+            tstGuestWriteMsixEntry(Load.GCPhysTable, 3, UINT32_C(0x4711), false /*fMasked*/);
+            uint32_t au32Entry[4] = { 0, 0, 0, 0 };
+            for (unsigned i = 0; i < RT_ELEMENTS(au32Entry); i++)
+                RTTESTI_CHECK_RC(tstPdmPhysRead(Load.GCPhysTable + 3 * 16 + i * 4, &au32Entry[i], sizeof(uint32_t)), VINF_SUCCESS);
+            RTTESTI_CHECK_MSG(   au32Entry[0] == UINT32_C(0xfee00000)
+                              && au32Entry[1] == 0
+                              && au32Entry[2] == UINT32_C(0x4711)
+                              && au32Entry[3] == 0,
+                              ("entry 3 of the table: %#RX32 %#RX32 %#RX32 %#RX32\n",
+                               au32Entry[0], au32Entry[1], au32Entry[2], au32Entry[3]));
+            tstPdmPciCfgWrite(TSTPORT_SEC_BUS, 0, TST_MSIX_CAP_OFF + 2, fMsixCtrl | VBOX_PCI_MSIX_FLAGS_ENABLE, 2);
+            tstMsixTriggerAndCheck(pDev, 3, UINT32_C(0x4711));
+        }
+        RTTESTI_CHECK(tstVfioKrnlGetViolationCount() == 0);
+    }
+    tstFixtureTeardown();
+}
+
+
 int main()
 {
     RTTEST hTest;
@@ -9756,6 +9925,7 @@ int main()
     tstSlotInterface();
     tstSlotHostRequestReset();
     tstSlotLiveStateRefused();
+    tstSlotAttachUnderLoad();
     tstFuzz();
     tstPortFuzz();
     tstSlotFuzz();

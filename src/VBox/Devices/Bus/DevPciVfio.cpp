@@ -664,10 +664,16 @@ typedef struct VFIOPCIFUN
     /** Size of the MSI-X pending bit array in bytes. */
     uint32_t             cbMsixPba;
     /** The MSI-X table the guest sees.  The table of the device is managed by
-     * the host kernel and never exposed to the guest. */
+     * the host kernel and never exposed to the guest.  Allocated once and freed
+     * by the destructor only, see pciVfioMsixStateAlloc(). */
     PMSIXTBLENTRY        paMsixTbl;
-    /** The MSI-X pending bit array the guest sees. */
+    /** The MSI-X pending bit array the guest sees.  Allocated and freed with the
+     * table. */
     volatile uint64_t    *pbmMsixPba;
+    /** Size of what paMsixTbl points to in bytes, 0 if nothing was allocated. */
+    uint32_t             cbMsixTblAlloc;
+    /** Size of what pbmMsixPba points to in bytes, 0 if nothing was allocated. */
+    uint32_t             cbMsixPbaAlloc;
 
     /** What the VM was built from, set once by the constructor. */
     VFIOPCIFUNLAYOUT     Layout;
@@ -1166,7 +1172,13 @@ static void pciVfioMsixSend(PPDMDEVINS pDevIns, PCVFIOPCIFUN pFun, PPDMPCIDEV pP
  */
 DECLINLINE(bool) pciVfioMsixIsVectorOpen(PCVFIOPCIFUN pFun, PPDMPCIDEV pPciDev, uint32_t idxVector)
 {
-    uint16_t const fMsixCtrl = PDMPciDevGetWord(pPciDev, pFun->offMsixCtrl);
+    /* Nothing is open while the config space is put together for a device which is
+       being put into the slot, see pciVfioFunAttach().  A write of the guest to the
+       table which was on its way when the device before went can get here then. */
+    uint8_t const offMsixCtrl = pFun->offMsixCtrl;
+    if (!offMsixCtrl)
+        return false;
+    uint16_t const fMsixCtrl = PDMPciDevGetWord(pPciDev, offMsixCtrl);
     return    (fMsixCtrl & (VBOX_PCI_MSIX_FLAGS_ENABLE | VBOX_PCI_MSIX_FLAGS_FUNCMASK)) == VBOX_PCI_MSIX_FLAGS_ENABLE
            && !(pFun->paMsixTbl[idxVector].u32VecCtrl & RT_BIT_32(0));
 }
@@ -1267,6 +1279,16 @@ static void pciVfioBarDevAccess(PVFIOPCI pThis, PCVFIOPCIFUN pFun, PCVFIOPCIBAR 
  * The access is taken apart into what hits the MSI-X table, the MSI-X pending
  * bit array and the device memory around them.
  *
+ * Nobody waits for an access which is on its way when the function goes out of
+ * service: the guest loses its mappings then, which keeps new accesses away
+ * and not one which got here before.  Such an access can still be at it when
+ * the next device is put into the slot.  So this goes by nothing which changes
+ * after the VM was built: where the table and the pending bit array are is
+ * taken from the layout the VM was built from, which a device has to match to
+ * get into the slot, and the memory of the two is allocated once, see
+ * pciVfioMsixStateAlloc().  What such an access reads or writes there is of
+ * no use to anybody and does no harm.
+ *
  * @param   pDevIns     The device instance.
  * @param   pSeg        The segment being accessed.
  * @param   off         Offset into the segment.
@@ -1280,7 +1302,11 @@ static void pciVfioBarSegAccess(PPDMDEVINS pDevIns, PCVFIOPCIBARSEG pSeg, RTGCPH
     PCVFIOPCIFUN pFun    = &pThis->aPciFuns[pSeg->iPciFun];
     PCVFIOPCIBAR pBar    = &pFun->aBars[pSeg->iBar];
     PPDMPCIDEV   pPciDev = pDevIns->apPciDevs[pSeg->iPciFun];
-    bool const   fMsix   = pFun->offMsixCtrl && pFun->iBarMsix == pSeg->iBar;
+    bool const   fMsix   = pFun->Layout.fMsix && pFun->Layout.iBarMsix == pSeg->iBar;
+    uint32_t const offMsixTbl = pFun->Layout.offMsixTbl;
+    uint32_t const cbMsixTbl  = pFun->Layout.cbMsixTbl;
+    uint32_t const offMsixPba = pFun->Layout.offMsixPba;
+    uint32_t const cbMsixPba  = pFun->Layout.cbMsixPba;
     uint64_t     offBar  = pSeg->offBar + off;
     uint8_t     *pb      = (uint8_t *)pv;
 
@@ -1297,22 +1323,22 @@ static void pciVfioBarSegAccess(PPDMDEVINS pDevIns, PCVFIOPCIBARSEG pSeg, RTGCPH
             cbChunk = RT_MIN(cbChunk, pBar->cbRegion - offBar);
             if (fMsix)
             {
-                if (offBar - pFun->offMsixTbl < pFun->cbMsixTbl)
+                if (offBar - offMsixTbl < cbMsixTbl)
                 {
                     enmWhat = kMsixTbl;
-                    cbChunk = RT_MIN(cbChunk, (uint64_t)pFun->offMsixTbl + pFun->cbMsixTbl - offBar);
+                    cbChunk = RT_MIN(cbChunk, (uint64_t)offMsixTbl + cbMsixTbl - offBar);
                 }
-                else if (offBar - pFun->offMsixPba < pFun->cbMsixPba)
+                else if (offBar - offMsixPba < cbMsixPba)
                 {
                     enmWhat = kMsixPba;
-                    cbChunk = RT_MIN(cbChunk, (uint64_t)pFun->offMsixPba + pFun->cbMsixPba - offBar);
+                    cbChunk = RT_MIN(cbChunk, (uint64_t)offMsixPba + cbMsixPba - offBar);
                 }
                 else
                 {
-                    if (offBar < pFun->offMsixTbl)
-                        cbChunk = RT_MIN(cbChunk, pFun->offMsixTbl - offBar);
-                    if (offBar < pFun->offMsixPba)
-                        cbChunk = RT_MIN(cbChunk, pFun->offMsixPba - offBar);
+                    if (offBar < offMsixTbl)
+                        cbChunk = RT_MIN(cbChunk, offMsixTbl - offBar);
+                    if (offBar < offMsixPba)
+                        cbChunk = RT_MIN(cbChunk, offMsixPba - offBar);
                 }
             }
         }
@@ -1324,14 +1350,14 @@ static void pciVfioBarSegAccess(PPDMDEVINS pDevIns, PCVFIOPCIBARSEG pSeg, RTGCPH
                 break;
             case kMsixTbl:
                 if (fWrite)
-                    pciVfioMsixTblWrite(pDevIns, pFun, pPciDev, (uint32_t)(offBar - pFun->offMsixTbl), pb, (size_t)cbChunk);
+                    pciVfioMsixTblWrite(pDevIns, pFun, pPciDev, (uint32_t)(offBar - offMsixTbl), pb, (size_t)cbChunk);
                 else
-                    memcpy(pb, (uint8_t const *)pFun->paMsixTbl + (offBar - pFun->offMsixTbl), (size_t)cbChunk);
+                    memcpy(pb, (uint8_t const *)pFun->paMsixTbl + (offBar - offMsixTbl), (size_t)cbChunk);
                 break;
             case kMsixPba:
                 /* Read-only for the guest. */
                 if (!fWrite)
-                    memcpy(pb, (uint8_t const *)pFun->pbmMsixPba + (offBar - pFun->offMsixPba), (size_t)cbChunk);
+                    memcpy(pb, (uint8_t const *)pFun->pbmMsixPba + (offBar - offMsixPba), (size_t)cbChunk);
                 break;
             default:
                 if (!fWrite)
@@ -2759,6 +2785,58 @@ DECLINLINE(uint8_t) pciVfioCfgSpaceGetInterceptWr(PVFIOPCIFUN pFun, uint32_t off
 }
 
 
+/**
+ * Makes sure a function has the MSI-X table and the pending bit array the
+ * guest gets to see, of the given sizes, and starts them over: every vector
+ * masked, nothing pending.
+ *
+ * The two are allocated once for a function and stay until the instance is
+ * destroyed, whatever goes in and out of a hot-plug capable slot meanwhile:
+ * an access of the guest which is on its way when a function goes out of
+ * service is not waited for and may get to them at any time after, see
+ * pciVfioBarSegAccess().  A device which is put into the slot later has its
+ * table where the first one had it and of the same size, or it doesn't get
+ * in, see pciVfioFunAttach().
+ *
+ * @returns VBox status code.
+ * @retval  VERR_MISMATCH if the function has the two in other sizes already.
+ * @param   pFun        The function.
+ * @param   cbTbl       Size of the table in bytes.
+ * @param   cbPba       Size of the pending bit array in bytes.
+ */
+static int pciVfioMsixStateAlloc(PVFIOPCIFUN pFun, uint32_t cbTbl, uint32_t cbPba)
+{
+    if (!pFun->paMsixTbl)
+    {
+        PMSIXTBLENTRY      paTbl  = (PMSIXTBLENTRY)RTMemAllocZ(cbTbl);
+        volatile uint64_t *pbmPba = (volatile uint64_t *)RTMemAllocZ(cbPba);
+        if (!paTbl || !pbmPba)
+        {
+            RTMemFree(paTbl);
+            RTMemFree((void *)pbmPba);
+            return VERR_NO_MEMORY;
+        }
+        pFun->paMsixTbl      = paTbl;
+        pFun->pbmMsixPba     = pbmPba;
+        pFun->cbMsixTblAlloc = cbTbl;
+        pFun->cbMsixPbaAlloc = cbPba;
+    }
+    else if (   cbTbl != pFun->cbMsixTblAlloc
+             || cbPba != pFun->cbMsixPbaAlloc)
+        return VERR_MISMATCH;
+    else
+    {
+        RT_BZERO(pFun->paMsixTbl, cbTbl);
+        RT_BZERO((void *)pFun->pbmMsixPba, cbPba);
+    }
+
+    /* Each vector is masked by default. */
+    for (uint32_t i = 0; i < cbTbl / sizeof(MSIXTBLENTRY); i++)
+        pFun->paMsixTbl[i].u32VecCtrl = RT_BIT_32(0);
+    return VINF_SUCCESS;
+}
+
+
 static int pciVfioTrySetupMsix(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCIDEV pPciDev, uint8_t offCap)
 {
     /*
@@ -2815,22 +2893,17 @@ static int pciVfioTrySetupMsix(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCIDEV pPci
         return VERR_NOT_SUPPORTED;
     }
 
-    pFun->paMsixTbl  = (PMSIXTBLENTRY)RTMemAllocZ(cbTbl);
-    pFun->pbmMsixPba = (volatile uint64_t *)RTMemAllocZ(cbPba);
-    if (!pFun->paMsixTbl || !pFun->pbmMsixPba)
+    /* The table and the pending bit array for the guest, which a function gets once. */
+    rc = pciVfioMsixStateAlloc(pFun, cbTbl, cbPba);
+    if (rc == VERR_MISMATCH)
+        return pciVfioSetError(pThis, rc, RT_SRC_POS,
+                               N_("The PCI device is not like the one the VM was started with: the %s differ"), "MSI-X tables");
+    if (RT_FAILURE(rc))
     {
         LogRel(("VFIO#%d.%u: Failed to allocate the MSI-X state for %u vectors, MSI-X not supported for this device\n",
                 pThis->iInstance, pFun->uPciFun, cVectors));
-        RTMemFree(pFun->paMsixTbl);
-        RTMemFree((void *)pFun->pbmMsixPba);
-        pFun->paMsixTbl  = NULL;
-        pFun->pbmMsixPba = NULL;
-        return VERR_NO_MEMORY;
+        return rc;
     }
-
-    /* Each vector is masked by default. */
-    for (uint32_t i = 0; i < cVectors; i++)
-        pFun->paMsixTbl[i].u32VecCtrl = RT_BIT_32(0);
 
     pFun->offMsixTbl = offTbl;
     pFun->cbMsixTbl  = cbTbl;
@@ -5829,10 +5902,8 @@ static int pciVfioFunAttach(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCIDEV pPciDev
     pFun->cbMsixTbl    = 0;
     pFun->offMsixPba   = 0;
     pFun->cbMsixPba    = 0;
-    RTMemFree(pFun->paMsixTbl);
-    pFun->paMsixTbl = NULL;
-    RTMemFree((void *)pFun->pbmMsixPba);
-    pFun->pbmMsixPba = NULL;
+    /* The table and the pending bit array for the guest stay where they are and are started
+       over when the capability is found again, see pciVfioMsixStateAlloc(). */
     memset(&pPciDev->abConfig[0x40], 0, sizeof(pPciDev->abConfig) - 0x40);
 
     rc = pciVfioCfgSpaceSetup(pFun, pPciDev);
@@ -6149,6 +6220,8 @@ static DECLCALLBACK(int) pciVfioDestruct(PPDMDEVINS pDevIns)
         pFun->paMsixTbl = NULL;
         RTMemFree((void *)pFun->pbmMsixPba);
         pFun->pbmMsixPba = NULL;
+        pFun->cbMsixTblAlloc = 0;
+        pFun->cbMsixPbaAlloc = 0;
 
         if (pFun->iFdWakeup != -1)
             close(pFun->iFdWakeup);
@@ -6959,6 +7032,13 @@ static int pciVfioFunConstructEmpty(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCIDEV
         pFun->Layout.cbMsixTbl  = pLayout->acIrqVectors[VFIO_PCI_MSIX_IRQ_INDEX] * sizeof(MSIXTBLENTRY);
         pFun->Layout.offMsixPba = pLayout->offMsixPba;
         pFun->Layout.cbMsixPba  = RT_ALIGN_32(pLayout->acIrqVectors[VFIO_PCI_MSIX_IRQ_INDEX], 64) / 8;
+
+        /* The table and the pending bit array for the guest are there from the start, for
+           whatever is put in later, see pciVfioMsixStateAlloc(). */
+        int const rcAlloc = pciVfioMsixStateAlloc(pFun, pFun->Layout.cbMsixTbl, pFun->Layout.cbMsixPba);
+        if (RT_FAILURE(rcAlloc))
+            return pciVfioSetError(pThis, rcAlloc, RT_SRC_POS,
+                                   N_("Failed to allocate the MSI-X state of function %u"), pFun->uPciFun);
     }
 
     /*
