@@ -9583,6 +9583,101 @@ static void tstRomSize(void)
 }
 
 
+/**
+ * What tstSlotAttachErrorHook() goes by.
+ */
+typedef struct TSTSLOTATTACHERROR
+{
+    /** The function whose config space gets read while the device is put into the slot. */
+    PTSTVFIODEV         pDevRead;
+    /** The function the host reports an error of at that moment. */
+    PTSTVFIODEV         pDevError;
+    /** Whether the error was reported. */
+    bool volatile       fReported;
+} TSTSLOTATTACHERROR;
+
+
+/**
+ * @callback_method_impl{FNTSTVFIOCFGREAD, Has the host report an error of one
+ *      function at the first read from the config space of another one.}
+ */
+static DECLCALLBACK(void) tstSlotAttachErrorHook(PTSTVFIODEV pDev, uint32_t offReg, size_t cb, void *pvUser)
+{
+    TSTSLOTATTACHERROR *pState = (TSTSLOTATTACHERROR *)pvUser;
+    RT_NOREF(offReg, cb);
+    if (   pDev == pState->pDevRead
+        && !ASMAtomicXchgBool(&pState->fReported, true))
+        tstVfioKrnlDevSignalError(pState->pDevError);
+}
+
+
+/**
+ * The host reports an error of a device which is just being put into the
+ * slot: its first function is in, the second one is on its way.  The error is
+ * about the device which is in the slot when that is done, and the device goes
+ * for it, all of it.  The device before it was taken out by the management,
+ * which is not the thread watching the notifications of the host.
+ */
+static void tstSlotAttachErrorMeanwhile(void)
+{
+    RTTestISub("Hot-plug slot: an error of a device which is just being put into the slot");
+
+    TSTVFIODEVCFG aModels[2];
+    tstModelInit(&aModels[0], "/dev/vfio/devices/vfio0", 0x03 /* display */, 0x80 /* other */);
+    tstModelInit(&aModels[1], "/dev/vfio/devices/vfio1", 0x04 /* multimedia */, 0x03 /* audio device */);
+    tstModelSetU16(&aModels[1], VBOX_PCI_DEVICE_ID, TST_DEVICE_ID + 1);
+    for (uint32_t i = 0; i < RT_ELEMENTS(aModels); i++)
+    {
+        tstModelSetBar(&aModels[i], 0, _64K, PCI_ADDRESS_SPACE_MEM);
+        tstModelAddExpCap(&aModels[i], TST_EXP_CAP_OFF);
+    }
+
+    PTSTVFIODEV apDevs[2]   = { NULL, NULL };
+    PPDMDEVINS  pDevInsPort = NULL;
+    PPDMDEVINS  pDevInsDev  = NULL;
+    int rc = tstSlotFixtureSetup(aModels, RT_ELEMENTS(aModels), apDevs, &pDevInsPort, &pDevInsDev);
+    if (RT_SUCCESS(rc))
+    {
+        tstSlotGuestEnableDevice();
+        RTTESTI_CHECK(tstSlotGuestReachesDevice(apDevs[0]));
+
+        for (unsigned iRound = 0; iRound < 3; iRound++)
+        {
+            /* Out, by the management. */
+            tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_EMPTY | TSTPORT_SLTCTL_ENABLES, 2);
+            RTTESTI_CHECK_RC(tstDevSlotDetach(pDevInsDev, 0 /*cMsWait*/, true /*fForce*/), VINF_SUCCESS);
+            RTTESTI_CHECK_MSG(   tstVfioKrnlDevGetOpenCount(apDevs[0]) == 0
+                              && tstVfioKrnlDevGetOpenCount(apDevs[1]) == 0, ("round %u\n", iRound));
+            tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+
+            /* In again, with the host reporting an error of the first function while the second one is put in. */
+            TSTSLOTATTACHERROR State;
+            State.pDevRead  = apDevs[1];
+            State.pDevError = apDevs[0];
+            State.fReported = false;
+            tstVfioKrnlSetCfgReadHook(tstSlotAttachErrorHook, &State);
+            rc = tstDevSlotAttach(pDevInsDev);
+            tstVfioKrnlSetCfgReadHook(NULL, NULL);
+            RTTESTI_CHECK_MSG(rc == VINF_SUCCESS, ("round %u: %Rrc\n", iRound, rc));
+            RTTESTI_CHECK_MSG(State.fReported, ("round %u: no error was reported while the device was put in\n", iRound));
+
+            /* The device goes for that error, and the guest finds the slot empty. */
+            RTTESTI_CHECK_MSG(tstSlotWaitForRelease(apDevs[0], RT_MS_5SEC), ("round %u: the first function stays in use\n", iRound));
+            RTTESTI_CHECK_MSG(tstSlotWaitForRelease(apDevs[1], RT_MS_5SEC), ("round %u: the second function stays in use\n", iRound));
+            RTTESTI_CHECK_MSG(tstSlotWaitForEmpty(RT_MS_5SEC), ("round %u: the slot still tells of a card\n", iRound));
+            RTTESTI_CHECK_MSG(tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, VBOX_PCI_VENDOR_ID, 2) == UINT32_C(0xffff), ("round %u\n", iRound));
+            tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+
+            /* It can be put in again, and the guest gets it. */
+            RTTESTI_CHECK_MSG(tstDevSlotAttach(pDevInsDev) == VINF_SUCCESS, ("round %u\n", iRound));
+            tstSlotCheckDeviceArrived(__LINE__, pDevInsPort, apDevs[0]);
+        }
+        RTTESTI_CHECK(tstVfioKrnlGetViolationCount() == 0);
+    }
+    tstFixtureTeardown();
+}
+
+
 int main()
 {
     RTTEST hTest;
@@ -9648,6 +9743,7 @@ int main()
     tstSlotPowerOffHostRequest();
     tstDestructWaitsForWatcher();
     tstSlotAttach();
+    tstSlotAttachErrorMeanwhile();
     tstSlotIrqLeftOver();
     tstSlotStartEmpty();
     tstSlotVga();

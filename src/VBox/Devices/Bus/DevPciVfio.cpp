@@ -729,6 +729,9 @@ typedef struct VFIOPCI
     int                  iFdWatcherWakeup;
     /** Flag telling the watcher thread to terminate. */
     bool volatile        fWatcherStop;
+    /** Flag telling the watcher thread that the constructor is done with the
+     * instance, which is when its work starts. */
+    bool volatile        fWatcherGo;
     /** Flag set when the VM is powered off, and by the destructor for a VM which was
      * not: there is no guest from then on, so nobody is asked or given time and
      * nothing is asked of an EMT.  Set with the critical section of the slot held. */
@@ -749,8 +752,8 @@ typedef struct VFIOPCI
     /** When the attention button of the slot was pressed last to ask the guest to let
      * go of the device, 0 if it wasn't since the link to the slot went down last. */
     uint64_t volatile    msAttnPressed;
-    /** Counts how often a device was put into the slot, for telling whether the device
-     * in the slot is still the one something was decided about. */
+    /** Counts how often putting a device into the slot was begun, for telling whether
+     * the device in the slot is still the one something was decided about. */
     uint32_t volatile    uSlotGen;
     /** Serializes what is done about the slot being empty or not: putting a device in,
      * completing the removal of one on an EMT, and saving and loading the state of the
@@ -4563,6 +4566,17 @@ static void pciVfioFunSetGone(PVFIOPCI pThis, PVFIOPCIFUN pFun, const char *pszW
         LogRel(("VFIO#%d.%u: The function is taken out of service: %s\n", pThis->iInstance, pFun->uPciFun, pszWhy));
         pciVfioFunLetGo(pThis, pFun, fHold);
 
+        /* The watcher thread has less to watch.  It is not to go on looking at the
+           notifications of a function which is out of service: what a device tells which
+           is put into the slot later is for the thread to take when it knows of that
+           device, see pciVfioSlotAttachWorker(). */
+        if (pThis->iFdWatcherWakeup != -1)
+        {
+            uint64_t const uOne      = 1;
+            ssize_t const  cbWritten = write(pThis->iFdWatcherWakeup, &uOne, sizeof(uOne));
+            RT_NOREF(cbWritten);
+        }
+
         /* The rest is for an EMT to do, unless the VM is powered off: no guest is left
            to reach anything then, and a request which is made while the VM is being
            destroyed is served by nobody.  This is asked for with the critical section
@@ -5014,6 +5028,32 @@ static DECLCALLBACK(int) pciVfioWatcherThread(RTTHREAD hThreadSelf, void *pvUser
     /* How long it is until there is something to do about a device which is held on to, -1 if none is. */
     int      cMsHoldWait     = -1;
 
+    /*
+     * Not before the constructor is done with the instance: whether the device is in
+     * the slot of a port is the last thing it finds out, and what is done about a
+     * notification depends on that.  A notification which comes meanwhile waits in
+     * its eventfd.
+     */
+    while (   !ASMAtomicReadBool(&pThis->fWatcherGo)
+           && !ASMAtomicReadBool(&pThis->fWatcherStop))
+    {
+        struct pollfd Fd;
+        Fd.fd      = pThis->iFdWatcherWakeup;
+        Fd.events  = POLLIN;
+        Fd.revents = 0;
+        int const rcLnx = poll(&Fd, 1, -1);
+        if (   rcLnx == -1
+            && errno != EINTR)
+            RTThreadSleep(10); /* Nothing to wait with, so the flags are looked at now and then. */
+        if (   rcLnx > 0
+            && (Fd.revents & POLLIN))
+        {
+            uint64_t      u64Ign = 0;
+            ssize_t const cbRead = read(Fd.fd, &u64Ign, sizeof(u64Ign));
+            RT_NOREF(cbRead);
+        }
+    }
+
     while (!ASMAtomicReadBool(&pThis->fWatcherStop))
     {
         /* The wakeup eventfd and what there is to watch of the functions which are still in service.
@@ -5082,15 +5122,32 @@ static DECLCALLBACK(int) pciVfioWatcherThread(RTTHREAD hThreadSelf, void *pvUser
         for (nfds_t i = 1; i < cFds; i++)
             if (aFds[i].revents & POLLIN)
             {
-                /* Which device this is about is noted down before the notification is taken.
-                   If another device was put into the slot meanwhile, the notification is gone,
-                   see pciVfioNotifierSetup(), or it is not about the device in the slot. */
-                uint32_t const uSlotGen = ASMAtomicReadU32(&pThis->uSlotGen);
-                uint64_t       u64Ign   = 0;
-                ssize_t const  cbRead   = read(aFds[i].fd, &u64Ign, sizeof(u64Ign));
+                /* Taking the notification and noting down which device it is about are one
+                   thing for whoever puts a device into the slot.  That is done with the
+                   critical section of the slot held, from before what the device before has
+                   left in the eventfds is taken out of them until the device is in service,
+                   see pciVfioSlotAttachWorker().  So what is taken here before that is about
+                   the device before and goes with its number, and what is taken after it is
+                   about the device in the slot and goes with that number.  What is decided
+                   here is done if that device is still the one in the slot when this thread
+                   gets to it, see pciVfioSlotEmpty().  This is not done for a function whose
+                   device is held on to: no device is put into the slot while one is, and the
+                   host is not kept waiting for the critical section then. */
+                PVFIOPCIFUN const pFun     = &pThis->aPciFuns[aiPciFuns[i]];
+                bool const        fHeldNow = ASMAtomicReadBool(&pFun->fHeld);
+                int               rcLock   = VERR_IGNORED;
+                if (!fHeldNow)
+                {
+                    rcLock = RTCritSectEnter(&pThis->CritSectSlot);
+                    AssertRC(rcLock);
+                }
+                uint64_t          u64Ign   = 0;
+                ssize_t const     cbRead   = read(aFds[i].fd, &u64Ign, sizeof(u64Ign));
+                uint32_t const    uSlotGen = ASMAtomicReadU32(&pThis->uSlotGen);
+                if (RT_SUCCESS(rcLock))
+                    RTCritSectLeave(&pThis->CritSectSlot);
                 if (cbRead != (ssize_t)sizeof(u64Ign))
                     continue;
-                PVFIOPCIFUN const pFun = &pThis->aPciFuns[aiPciFuns[i]];
                 if (ASMAtomicReadBool(&pFun->fHeld))
                 {
                     /* The device is held on to after an error, and the host gets it, all of it, without
@@ -5876,6 +5933,29 @@ static int pciVfioSlotAttachWorker(PPDMDEVINS pDevIns)
             pciVfioFunGoneOnEmt(pDevIns, iPciFun);
 
     /*
+     * What comes is another device for the watcher thread from here on, see
+     * VFIOPCI::uSlotGen, which is before it can tell anything: a notification
+     * about it counts from its first moment, and the thread gets to it when this
+     * is done, as it takes a notification with the critical section of the slot
+     * held and needs it for what it does about one.  What the device before has
+     * left in the eventfds goes first, so that none of it is taken for a
+     * notification about this one.  That device is closed as a rule, and
+     * nothing more comes of it then.
+     */
+    for (uint8_t iPciFun = 0; iPciFun < RT_ELEMENTS(pThis->aPciFuns); iPciFun++)
+    {
+        int const aiFdEvts[2] = { pThis->aPciFuns[iPciFun].iFdEvtReq, pThis->aPciFuns[iPciFun].iFdEvtErr };
+        for (unsigned i = 0; i < RT_ELEMENTS(aiFdEvts); i++)
+            if (aiFdEvts[i] != -1)
+            {
+                uint64_t      u64Ign = 0;
+                ssize_t const cbRead = read(aiFdEvts[i], &u64Ign, sizeof(u64Ign));
+                RT_NOREF(cbRead);
+            }
+    }
+    ASMAtomicIncU32(&pThis->uSlotGen);
+
+    /*
      * All functions or none.
      */
     int rc = VINF_SUCCESS;
@@ -5895,7 +5975,6 @@ static int pciVfioSlotAttachWorker(PPDMDEVINS pDevIns)
      * Back in service.  The device starts out disabled and reset, like it does
      * after a reset of the VM.  The guest gets at it once it has the link up.
      */
-    ASMAtomicIncU32(&pThis->uSlotGen);
     for (uint8_t iPciFun = 0; iPciFun < RT_ELEMENTS(pThis->aPciFuns); iPciFun++)
         if (pThis->aPciFuns[iPciFun].iFdVfio != -1)
         {
@@ -7039,6 +7118,7 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
     pThis->hThrdWatcher     = NIL_RTTHREAD;
     pThis->iFdWatcherWakeup = -1;
     pThis->fWatcherStop     = false;
+    pThis->fWatcherGo       = false;
     pThis->fVmOff           = false;
     pThis->pDevInsPort      = NULL;
     pThis->cMsGuestRelease  = 15 * RT_MS_1SEC;
@@ -7534,6 +7614,12 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
             PDMPciDevSetHeaderType(pPciDev, u8HdrType | RT_BIT(7));
         }
     }
+
+    /* The watcher thread starts its work, with everything in place it goes by. */
+    ASMAtomicWriteBool(&pThis->fWatcherGo, true);
+    uint64_t const uOne      = 1;
+    ssize_t const  cbWritten = write(pThis->iFdWatcherWakeup, &uOne, sizeof(uOne));
+    RT_NOREF(cbWritten);
 
     pThis->fSetupErrorsToLog = true;
     return rc;
