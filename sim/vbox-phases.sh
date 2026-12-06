@@ -3505,6 +3505,7 @@ phase_fwwindow()
     if boot "a VM with the device passed through boots the guest"; then
         wait_serial 'GUEST: (IRQ|NODRIVE) 1' 60
         echo "    what the guest is told of the root bus, and what its kernel says of what it found placed:"
+        grep -a 'prefetch root bus resource' "$VMDIR/Logs/VBox.log" 2> /dev/null | head -n 2 | awk '{ print "    | " substr($0, 1, 200) }'
         serial_new | grep -a -E 'root bus resource \[mem|can.t claim|no compatible bridge window|pci 0000:01:00\.0: BAR' \
             | head -n 40 | awk '{ print "    | " substr($0, 1, 220) }'
         line=$(serial_new | grep -a -E 'can.t claim; no compatible bridge window' | head -n 1 | awk '{ print substr($0, 1, 200) }')
