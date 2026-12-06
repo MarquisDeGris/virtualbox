@@ -464,6 +464,8 @@ static void tstFixtureTeardown(void)
                       ("%u file descriptor(s) still open after the VM is gone\n", tstVfioKrnlGetOpenFdCount()));
     RTTESTI_CHECK_MSG(tstVfioKrnlGetDmaMappedBytes() == 0,
                       ("%RU64 bytes still mapped for DMA after the VM is gone\n", tstVfioKrnlGetDmaMappedBytes()));
+    RTTESTI_CHECK_MSG(tstVfioKrnlGetMappingCount() == 0,
+                      ("%u mapping(s) of device memory still there after the VM is gone\n", tstVfioKrnlGetMappingCount()));
     tstVfioKrnlTerm();
 }
 
