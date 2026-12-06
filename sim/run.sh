@@ -144,9 +144,9 @@
 #
 #   2m. Where the firmware puts a region of four gigabytes, against what the
 #      guest is told of the root bus (SIM_PARTS has "fwwinhost", a part to
-#      ask for by name): the machine of part 2j and one phase, see
-#      phase_fwwindow in vbox-phases.sh.  It is for a tree as upstream has
-#      it.
+#      ask for by name): the device of part 2c without its ROM and one
+#      phase, see phase_fwwindow in vbox-phases.sh.  It is for a tree as
+#      upstream has it.
 #
 #   1b. The set-up of the PCI buses by the firmware (SIM_PARTS has "biosbus",
 #      asked for by name): one phase more on the runner, see phase_biosbus in
@@ -802,6 +802,18 @@ run_simhost() # <name in the results> <phases> <seconds to wait for a guest> <wa
         dev=(-object "memory-backend-file,id=shm0,share=on,mem-path=$WORK/bar.img,size=4G"
              -device "ivshmem-plain,memdev=shm0,bus=rp1,romfile=$WORK/bar.rom")
     fi
+    if [ "$funcs" = barplain ]; then
+        # The device of part 2c without its ROM, for a phase of its own and
+        # not for the scripts for real hardware (part 2m): four gigabytes of
+        # memory, a few registers and no capability, which a tree as upstream
+        # has it takes.  The drive is not for that: its capabilities are in an
+        # order the device model of upstream refuses (run 456).
+        port="$port,x-speed=2_5,x-width=1"
+        cmdline="$cmdline SIM_DEVCLASS=0x050000"
+        rm -f "$WORK/bar.img"
+        dev=(-object "memory-backend-file,id=shm0,share=on,mem-path=$WORK/bar.img,size=4G"
+             -device "ivshmem-plain,memdev=shm0,bus=rp1")
+    fi
     if [ "$funcs" = pmr ]; then
         # The drive with four gigabytes of memory besides its registers: the
         # controller is given memory of the runner, kept in a file there, as
@@ -1140,7 +1152,8 @@ if has_part fwwinhost; then
     # it is for a tree as upstream has it.
     note "Part 2m: where the firmware puts a region of four gigabytes, and what the guest is told of the root bus"
     if part_simhost_prepare; then
-        run_simhost fwwinhost fwwindow 600 5 1500 "" pmr
+        run_simhost fwwinhost fwwindow 600 5 1500 "" barplain
+        sudo rm -f "$WORK/bar.img"
     fi
 fi
 
