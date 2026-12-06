@@ -3563,6 +3563,17 @@ static DECLCALLBACK(VBOXSTRICTRC) pciVfioConfigRead(PPDMDEVINS pDevIns, PPDMPCID
     PVFIOPCIFUN pFun = &pThis->aPciFuns[pPciDev->idxSubDev];
 
     /*
+     * There is nothing to read but one, two or four bytes.  An access through the
+     * MCFG region gets here with the size it has, whatever that is, and the bus
+     * looks at the size when it has the answer.
+     */
+    if (RT_UNLIKELY(cb > sizeof(*pu32Value)))
+    {
+        *pu32Value = UINT32_MAX;
+        return VINF_SUCCESS;
+    }
+
+    /*
      * A function which is out of service reads like one which isn't there.  Not
      * before the guest mappings of its BARs are removed though: the PCI bus gets
      * what it needs to know for that through here too.
@@ -3861,7 +3872,10 @@ static DECLCALLBACK(VBOXSTRICTRC) pciVfioConfigWrite(PPDMDEVINS pDevIns, PPDMPCI
 {
     PVFIOPCI    pThis = PDMDEVINS_2_DATA(pDevIns, PVFIOPCI);
     PVFIOPCIFUN pFun  = &pThis->aPciFuns[pPciDev->idxSubDev];
-    AssertReturn(cb <= sizeof(u32Value), VINF_SUCCESS);
+
+    /* There is nothing to write but one, two or four bytes, see pciVfioConfigRead(). */
+    if (RT_UNLIKELY(cb > sizeof(u32Value)))
+        return VINF_SUCCESS;
 
     /* Nothing can be written to a function which is out of service. */
     if (pFun->fGone)
