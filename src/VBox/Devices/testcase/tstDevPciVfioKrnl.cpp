@@ -218,7 +218,9 @@ typedef struct TSTVFIOMAP
     void               *pv;
     /** Its size. */
     size_t              cb;
-    /** The PCI function. */
+    /** The PCI function, NULL when ordinary memory has taken the place of what was
+     * mapped of one: nothing of a function any more, and kept here for unmapping it
+     * when the fake kernel goes. */
     struct TSTVFIODEV  *pDev;
 } TSTVFIOMAP;
 
@@ -1777,6 +1779,25 @@ uint32_t tstVfioKrnlDevGetOpenCount(PTSTVFIODEV pDev)
 
 
 /**
+ * Returns how many mappings of regions of PCI functions there are in the
+ * process.  A mapping keeps its function in use like an open file does.
+ *
+ * @returns Number of mappings; one over which something else was mapped is gone.
+ */
+uint32_t tstVfioKrnlGetMappingCount(void)
+{
+    uint32_t cMaps = 0;
+    RTCritSectEnter(&g_Krnl.CritSect);
+    for (unsigned i = 0; i < RT_ELEMENTS(g_Krnl.aMaps); i++)
+        if (   g_Krnl.aMaps[i].pv
+            && g_Krnl.aMaps[i].pDev)
+            cMaps++;
+    RTCritSectLeave(&g_Krnl.CritSect);
+    return cMaps;
+}
+
+
+/**
  * Removes the PCI function from the host or brings it back.
  *
  * While the function is gone, every ioctl, read and write on its file
@@ -2599,14 +2620,21 @@ static void *tstVfioKrnlMmapRecord(int iFd, void *pv, size_t cb)
     if (pv != MAP_FAILED && g_Krnl.fInitialized)
     {
         RTCritSectEnter(&g_Krnl.CritSect);
-        /* Whatever was mapped there before is gone. */
+        /* Whatever was mapped there before is gone.  If it was something of a function and
+           this isn't, it is ordinary memory in its place now, which stays noted down as that. */
+        PTSTVFIOFD pFd = tstVfioKrnlFdLookup(iFd);
+        bool const fOfDevice = pFd && pFd->enmType == TSTVFIOFDTYPE_DEVICE;
         for (unsigned i = 0; i < RT_ELEMENTS(g_Krnl.aMaps); i++)
             if (   g_Krnl.aMaps[i].pv
                 && (uintptr_t)g_Krnl.aMaps[i].pv >= (uintptr_t)pv
                 && (uintptr_t)g_Krnl.aMaps[i].pv + g_Krnl.aMaps[i].cb <= (uintptr_t)pv + cb)
-                RT_ZERO(g_Krnl.aMaps[i]);
-        PTSTVFIOFD pFd = tstVfioKrnlFdLookup(iFd);
-        if (pFd && pFd->enmType == TSTVFIOFDTYPE_DEVICE)
+            {
+                if (fOfDevice)
+                    RT_ZERO(g_Krnl.aMaps[i]);
+                else
+                    g_Krnl.aMaps[i].pDev = NULL;
+            }
+        if (fOfDevice)
             for (unsigned i = 0; i < RT_ELEMENTS(g_Krnl.aMaps); i++)
                 if (!g_Krnl.aMaps[i].pv)
                 {

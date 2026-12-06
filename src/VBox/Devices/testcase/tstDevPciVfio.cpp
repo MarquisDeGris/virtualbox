@@ -464,6 +464,8 @@ static void tstFixtureTeardown(void)
                       ("%u file descriptor(s) still open after the VM is gone\n", tstVfioKrnlGetOpenFdCount()));
     RTTESTI_CHECK_MSG(tstVfioKrnlGetDmaMappedBytes() == 0,
                       ("%RU64 bytes still mapped for DMA after the VM is gone\n", tstVfioKrnlGetDmaMappedBytes()));
+    RTTESTI_CHECK_MSG(tstVfioKrnlGetMappingCount() == 0,
+                      ("%u mapping(s) of device memory still there after the VM is gone\n", tstVfioKrnlGetMappingCount()));
     tstVfioKrnlTerm();
 }
 
@@ -1567,6 +1569,9 @@ static void tstMsixTriggerAndCheck(PTSTVFIODEV pDev, uint32_t idxVector, uint32_
         RTTESTI_CHECK_MSG(Msi.uAddr == UINT64_C(0xfee00000), ("vector %u: address %#RX64\n", idxVector, Msi.uAddr));
         RTTESTI_CHECK_MSG(Msi.uData == uDataExpected, ("vector %u: data %#RX32, expected %#RX32\n", idxVector, Msi.uData, uDataExpected));
     }
+    else
+        RTTestIFailed("vector %u: the interrupt is not among those which are kept for a look, %u came so far\n",
+                      idxVector, tstPdmMsiGetCount());
 }
 
 
@@ -9435,6 +9440,415 @@ static void tstHostAddressOrder(void)
 }
 
 
+/**
+ * An access to the config space through the MCFG region gets to the bus and
+ * to the device with the size it has.  Nothing but one, two and four bytes is
+ * read or written: an access of another size comes back at once and changes
+ * nothing, for the device and for the port with the hot-plug capable slot.
+ */
+static void tstCfgAccessSizes(void)
+{
+    RTTestISub("Config space accesses of other sizes than 1, 2 and 4 bytes");
+
+    TSTVFIODEVCFG Model;
+    tstModelInitDefault(&Model);
+    PTSTVFIODEV pDev        = NULL;
+    PPDMDEVINS  pDevInsPort = NULL;
+    PPDMDEVINS  pDevInsDev  = NULL;
+    int rc = tstSlotFixtureSetup(&Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    if (RT_SUCCESS(rc))
+    {
+        tstSlotGuestEnableDevice();
+        RTTESTI_CHECK(tstSlotGuestReachesDevice(pDev));
+
+        static unsigned const s_acbAccess[] = { 5, 8, 16, 255, 256, 512, _1K };
+        static uint32_t const s_aoffRegs[]  = { VBOX_PCI_VENDOR_ID, VBOX_PCI_COMMAND, VBOX_PCI_BASE_ADDRESS_0, TST_MSI_CAP_OFF,
+                                                TST_EXP_CAP_OFF, TSTPORT_SLTCTL, 0xfc };
+        static uint8_t        s_abBuf[_1K];
+        RTGCPHYS const        aGCPhysCfg[2] =
+        {
+            TSTPDM_MCFG_BASE + ((RTGCPHYS)TSTPORT_SEC_BUS << 20),   /* The device in the slot. */
+            TSTPDM_MCFG_BASE + ((RTGCPHYS)TSTPORT_DEVFN << 12)      /* The port. */
+        };
+        uint32_t              aau32Before[2][64];
+        for (unsigned iWho = 0; iWho < RT_ELEMENTS(aGCPhysCfg); iWho++)
+            for (unsigned i = 0; i < RT_ELEMENTS(aau32Before[0]); i++)
+            {
+                aau32Before[iWho][i] = 0;
+                RTTESTI_CHECK_RC(tstPdmPhysRead(aGCPhysCfg[iWho] + i * 4, &aau32Before[iWho][i], sizeof(uint32_t)), VINF_SUCCESS);
+            }
+
+        /* What comes back for such an access is up to the bus.  It has to come back, and to leave things as they are. */
+        for (unsigned iWho = 0; iWho < RT_ELEMENTS(aGCPhysCfg); iWho++)
+            for (unsigned iReg = 0; iReg < RT_ELEMENTS(s_aoffRegs); iReg++)
+                for (unsigned iSize = 0; iSize < RT_ELEMENTS(s_acbAccess); iSize++)
+                {
+                    memset(s_abBuf, 0xa5, sizeof(s_abBuf));
+                    tstPdmPhysRead(aGCPhysCfg[iWho] + s_aoffRegs[iReg], s_abBuf, s_acbAccess[iSize]);
+                    memset(s_abBuf, 0, sizeof(s_abBuf));
+                    tstPdmPhysWrite(aGCPhysCfg[iWho] + s_aoffRegs[iReg], s_abBuf, s_acbAccess[iSize]);
+                }
+
+        for (unsigned iWho = 0; iWho < RT_ELEMENTS(aGCPhysCfg); iWho++)
+            for (unsigned i = 0; i < RT_ELEMENTS(aau32Before[0]); i++)
+            {
+                uint32_t u32 = 0;
+                RTTESTI_CHECK_RC(tstPdmPhysRead(aGCPhysCfg[iWho] + i * 4, &u32, sizeof(u32)), VINF_SUCCESS);
+                if (u32 != aau32Before[iWho][i])
+                    RTTestIFailed("%s: config space offset %#x is %#RX32, was %#RX32\n",
+                                  iWho == 0 ? "device" : "port", i * 4, u32, aau32Before[iWho][i]);
+            }
+        RTTESTI_CHECK(tstSlotGuestReachesDevice(pDev));
+        RTTESTI_CHECK(tstVfioKrnlGetViolationCount() == 0);
+    }
+    tstFixtureTeardown();
+}
+
+
+/**
+ * The guest enables decoding and bus mastering with a write to the command
+ * register which the device doesn't take, as the host has lost the device and
+ * has not told yet.  What the device was not told it doesn't do: the guest
+ * gets no mapping of the BAR and reads the register as it was.
+ */
+static void tstCmdRegDeviceRefuses(void)
+{
+    RTTestISub("Command register, the device doesn't take the write");
+
+    TSTVFIODEVCFG Model;
+    tstModelInitDefault(&Model);
+    PTSTVFIODEV pDev = NULL;
+    int rc = tstFixtureSetup(&Model, 1, &pDev, NULL);
+    RTTESTI_CHECK_MSG(RT_SUCCESS(rc), ("pci-vfio: %Rrc - %s\n", rc, tstPdmGetLastError()));
+    if (RT_SUCCESS(rc))
+    {
+        tstPdmPowerOn();
+        tstPdmPciCfgWrite(0, TST_PCI_DEVFN, VBOX_PCI_BASE_ADDRESS_0, TST_BAR0_ADDR, 4);
+        uint16_t const fActive = VBOX_PCI_COMMAND_IO | VBOX_PCI_COMMAND_MEMORY | VBOX_PCI_COMMAND_MASTER;
+
+        /* Nothing is enabled, and the device takes nothing. */
+        tstVfioKrnlDevSetGone(pDev, true);
+        tstPdmPciCfgWrite(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, VBOX_PCI_COMMAND_MEMORY | VBOX_PCI_COMMAND_MASTER, 2);
+        RTTESTI_CHECK_MSG(!tstPdmIsMmio2Mapped(TST_BAR0_ADDR), ("BAR0 is mapped into the guest\n"));
+        tstVfioKrnlDevSetGone(pDev, false);
+        uint32_t u32 = tstPdmPciCfgRead(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, 2);
+        RTTESTI_CHECK_MSG(!(u32 & fActive), ("command register %#RX32\n", u32));
+        RTTESTI_CHECK_MSG(!tstPdmIsMmio2Mapped(TST_BAR0_ADDR), ("BAR0 is mapped into the guest\n"));
+
+        /* The device takes it: enabled, mapped. */
+        tstPdmPciCfgWrite(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, VBOX_PCI_COMMAND_MEMORY | VBOX_PCI_COMMAND_MASTER, 2);
+        u32 = tstPdmPciCfgRead(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, 2);
+        RTTESTI_CHECK_MSG((u32 & fActive) == (VBOX_PCI_COMMAND_MEMORY | VBOX_PCI_COMMAND_MASTER), ("command register %#RX32\n", u32));
+        RTTESTI_CHECK_MSG(tstPdmIsMmio2Mapped(TST_BAR0_ADDR), ("BAR0 is not mapped into the guest\n"));
+
+        /* What is enabled stays as it is when the device doesn't take a write which changes
+           nothing about it, and what the guest disables is disabled for the guest. */
+        tstVfioKrnlDevSetGone(pDev, true);
+        tstPdmPciCfgWrite(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, fActive, 2);
+        RTTESTI_CHECK_MSG(tstPdmIsMmio2Mapped(TST_BAR0_ADDR), ("BAR0 is not mapped into the guest\n"));
+        tstPdmPciCfgWrite(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, 0, 2);
+        RTTESTI_CHECK_MSG(!tstPdmIsMmio2Mapped(TST_BAR0_ADDR), ("BAR0 is mapped into the guest\n"));
+        tstVfioKrnlDevSetGone(pDev, false);
+        u32 = tstPdmPciCfgRead(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, 2);
+        RTTESTI_CHECK_MSG(!(u32 & fActive), ("command register %#RX32\n", u32));
+    }
+    tstFixtureTeardown();
+}
+
+
+/**
+ * The ROM of a device is copied into memory of the VM process, as much of it
+ * as the device says it has.  A device whose ROM has a size no layout can
+ * have is not passed through.
+ */
+static void tstRomSize(void)
+{
+    RTTestISub("ROM of a size which is not passed through");
+
+    static TSTVFIODEVCFG  s_Model; /* Too big for the stack. */
+    static uint64_t const s_acbRom[] = { _64K, _64K + _4K, _512M };
+    for (unsigned iVariant = 0; iVariant < RT_ELEMENTS(s_acbRom); iVariant++)
+    {
+        tstModelInitDefault(&s_Model);
+        s_Model.aRegions[VFIO_PCI_ROM_REGION_INDEX].cb     = s_acbRom[iVariant];
+        s_Model.aRegions[VFIO_PCI_ROM_REGION_INDEX].fFlags = VFIO_REGION_INFO_FLAG_READ;
+        PTSTVFIODEV pDev = NULL;
+        int rc = tstFixtureSetup(&s_Model, 1, &pDev, NULL);
+        if (iVariant == 0)
+            RTTESTI_CHECK_MSG(RT_SUCCESS(rc), ("ROM of %#RX64 bytes: %Rrc - %s\n", s_acbRom[iVariant], rc, tstPdmGetLastError()));
+        else
+        {
+            RTTESTI_CHECK_MSG(rc == VERR_NOT_SUPPORTED,
+                              ("ROM of %#RX64 bytes: %Rrc - %s\n", s_acbRom[iVariant], rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(strstr(tstPdmGetLastError(), "ROM") != NULL,
+                              ("ROM of %#RX64 bytes, the message: %s\n", s_acbRom[iVariant], tstPdmGetLastError()));
+        }
+        tstFixtureTeardown();
+    }
+}
+
+
+/**
+ * What tstSlotAttachErrorHook() goes by.
+ */
+typedef struct TSTSLOTATTACHERROR
+{
+    /** The function whose config space gets read while the device is put into the slot. */
+    PTSTVFIODEV         pDevRead;
+    /** The function the host reports an error of at that moment. */
+    PTSTVFIODEV         pDevError;
+    /** Whether the error was reported. */
+    bool volatile       fReported;
+} TSTSLOTATTACHERROR;
+
+
+/**
+ * @callback_method_impl{FNTSTVFIOCFGREAD, Has the host report an error of one
+ *      function at the first read from the config space of another one.}
+ */
+static DECLCALLBACK(void) tstSlotAttachErrorHook(PTSTVFIODEV pDev, uint32_t offReg, size_t cb, void *pvUser)
+{
+    TSTSLOTATTACHERROR *pState = (TSTSLOTATTACHERROR *)pvUser;
+    RT_NOREF(offReg, cb);
+    if (   pDev == pState->pDevRead
+        && !ASMAtomicXchgBool(&pState->fReported, true))
+        tstVfioKrnlDevSignalError(pState->pDevError);
+}
+
+
+/**
+ * The host reports an error of a device which is just being put into the
+ * slot: its first function is in, the second one is on its way.  The error is
+ * about the device which is in the slot when that is done, and the device goes
+ * for it, all of it.  The device before it was taken out by the management,
+ * which is not the thread watching the notifications of the host.
+ */
+static void tstSlotAttachErrorMeanwhile(void)
+{
+    RTTestISub("Hot-plug slot: an error of a device which is just being put into the slot");
+
+    TSTVFIODEVCFG aModels[2];
+    tstModelInit(&aModels[0], "/dev/vfio/devices/vfio0", 0x03 /* display */, 0x80 /* other */);
+    tstModelInit(&aModels[1], "/dev/vfio/devices/vfio1", 0x04 /* multimedia */, 0x03 /* audio device */);
+    tstModelSetU16(&aModels[1], VBOX_PCI_DEVICE_ID, TST_DEVICE_ID + 1);
+    for (uint32_t i = 0; i < RT_ELEMENTS(aModels); i++)
+    {
+        tstModelSetBar(&aModels[i], 0, _64K, PCI_ADDRESS_SPACE_MEM);
+        tstModelAddExpCap(&aModels[i], TST_EXP_CAP_OFF);
+    }
+
+    PTSTVFIODEV apDevs[2]   = { NULL, NULL };
+    PPDMDEVINS  pDevInsPort = NULL;
+    PPDMDEVINS  pDevInsDev  = NULL;
+    int rc = tstSlotFixtureSetup(aModels, RT_ELEMENTS(aModels), apDevs, &pDevInsPort, &pDevInsDev);
+    if (RT_SUCCESS(rc))
+    {
+        tstSlotGuestEnableDevice();
+        RTTESTI_CHECK(tstSlotGuestReachesDevice(apDevs[0]));
+
+        for (unsigned iRound = 0; iRound < 3; iRound++)
+        {
+            /* Out, by the management. */
+            tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_EMPTY | TSTPORT_SLTCTL_ENABLES, 2);
+            RTTESTI_CHECK_RC(tstDevSlotDetach(pDevInsDev, 0 /*cMsWait*/, true /*fForce*/), VINF_SUCCESS);
+            RTTESTI_CHECK_MSG(   tstVfioKrnlDevGetOpenCount(apDevs[0]) == 0
+                              && tstVfioKrnlDevGetOpenCount(apDevs[1]) == 0, ("round %u\n", iRound));
+            tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+
+            /* In again, with the host reporting an error of the first function while the second one is put in. */
+            TSTSLOTATTACHERROR State;
+            State.pDevRead  = apDevs[1];
+            State.pDevError = apDevs[0];
+            State.fReported = false;
+            tstVfioKrnlSetCfgReadHook(tstSlotAttachErrorHook, &State);
+            rc = tstDevSlotAttach(pDevInsDev);
+            tstVfioKrnlSetCfgReadHook(NULL, NULL);
+            RTTESTI_CHECK_MSG(rc == VINF_SUCCESS, ("round %u: %Rrc\n", iRound, rc));
+            RTTESTI_CHECK_MSG(State.fReported, ("round %u: no error was reported while the device was put in\n", iRound));
+
+            /* The device goes for that error, and the guest finds the slot empty. */
+            RTTESTI_CHECK_MSG(tstSlotWaitForRelease(apDevs[0], RT_MS_5SEC), ("round %u: the first function stays in use\n", iRound));
+            RTTESTI_CHECK_MSG(tstSlotWaitForRelease(apDevs[1], RT_MS_5SEC), ("round %u: the second function stays in use\n", iRound));
+            RTTESTI_CHECK_MSG(tstSlotWaitForEmpty(RT_MS_5SEC), ("round %u: the slot still tells of a card\n", iRound));
+            RTTESTI_CHECK_MSG(tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, VBOX_PCI_VENDOR_ID, 2) == UINT32_C(0xffff), ("round %u\n", iRound));
+            tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+
+            /* It can be put in again, and the guest gets it. */
+            RTTESTI_CHECK_MSG(tstDevSlotAttach(pDevInsDev) == VINF_SUCCESS, ("round %u\n", iRound));
+            tstSlotCheckDeviceArrived(__LINE__, pDevInsPort, apDevs[0]);
+        }
+        RTTESTI_CHECK(tstVfioKrnlGetViolationCount() == 0);
+    }
+    tstFixtureTeardown();
+}
+
+
+/**
+ * What the threads of tstSlotAttachUnderLoad() go by.
+ */
+typedef struct TSTSLOTATTACHLOAD
+{
+    /** Where the guest has the MSI-X table. */
+    RTGCPHYS            GCPhysTable;
+    /** Where the guest has the pending bit array. */
+    RTGCPHYS            GCPhysPba;
+    /** Number of vectors. */
+    uint32_t            cVectors;
+    /** Set when the threads are to end. */
+    bool volatile       fStop;
+    /** Counts the accesses. */
+    uint64_t volatile   cAccesses;
+} TSTSLOTATTACHLOAD;
+
+
+/**
+ * @callback_method_impl{FNRTTHREAD, Plays a virtual CPU of a guest which keeps
+ *      reading and writing its MSI-X table and reading the pending bits.}
+ */
+static DECLCALLBACK(int) tstSlotAttachUnderLoadThread(RTTHREAD hThreadSelf, void *pvUser)
+{
+    TSTSLOTATTACHLOAD *pLoad = (TSTSLOTATTACHLOAD *)pvUser;
+    RT_NOREF(hThreadSelf);
+    for (uint32_t i = 0; !ASMAtomicReadBool(&pLoad->fStop); i++)
+    {
+        uint32_t const idxVector = (i / 4) % pLoad->cVectors;
+        uint32_t       u32       = i;
+        uint64_t       u64       = 0;
+        switch (i % 4)
+        {
+            case 0:  /* The message data. */
+                tstPdmPhysWrite(pLoad->GCPhysTable + idxVector * 16 + 8, &u32, sizeof(u32));
+                break;
+            case 1:  /* The message address. */
+                tstPdmPhysRead(pLoad->GCPhysTable + idxVector * 16, &u64, sizeof(u64));
+                break;
+            case 2:  /* The vector control: masked, unmasked. */
+                u32 = (i / 4) & 1;
+                tstPdmPhysWrite(pLoad->GCPhysTable + idxVector * 16 + 12, &u32, sizeof(u32));
+                break;
+            default: /* The pending bits. */
+                tstPdmPhysRead(pLoad->GCPhysPba, &u64, sizeof(u64));
+                break;
+        }
+        ASMAtomicIncU64(&pLoad->cAccesses);
+    }
+    return VINF_SUCCESS;
+}
+
+
+/**
+ * A device is taken out of the slot and put in again, over and over, while
+ * other virtual CPUs of the guest are at the MSI-X table and the pending bits.
+ * Nobody waits for an access which is on its way when the device goes, so it
+ * can still be on its way when the next one is put in.  The table and the
+ * pending bits the guest gets stay what they are for that, and work for the
+ * device which is in the slot at the end.
+ */
+static void tstSlotAttachUnderLoad(void)
+{
+    RTTestISub("Hot-plug slot: a device is put in while the guest is at the MSI-X table");
+
+    uint16_t const       cVectors = 8;
+    uint32_t const       offTable = _8K;
+    uint32_t const       offPba   = _8K + _4K;
+    static TSTVFIODEVCFG s_Model; /* Too big for the stack. */
+    tstModelInit(&s_Model, TST_VFIO_NODE, 0x01 /* mass storage */, 0x08 /* non-volatile memory */);
+    tstModelSetBar(&s_Model, 0, TST_BAR0_SIZE, PCI_ADDRESS_SPACE_MEM);
+    tstModelAddExpCap(&s_Model, TST_EXP_CAP_OFF);
+    tstModelAddMsixCap(&s_Model, TST_MSIX_CAP_OFF, cVectors, 0 /*iBar*/, offTable, offPba);
+
+    PTSTVFIODEV pDev        = NULL;
+    PPDMDEVINS  pDevInsPort = NULL;
+    PPDMDEVINS  pDevInsDev  = NULL;
+    int rc = tstSlotFixtureSetup(&s_Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    if (RT_SUCCESS(rc))
+    {
+        tstSlotGuestEnableDevice();
+        RTTESTI_CHECK(tstSlotGuestReachesDevice(pDev));
+        uint32_t const fMsixCtrl = tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, TST_MSIX_CAP_OFF + 2, 2);
+
+        /* What is left to do on an EMT about a device which went is done when this says so:
+           until then the guest has its way to the table, like a virtual CPU which got there
+           before the device went. */
+        tstPdmSetRequestProcessing(false /*fAutomatic*/);
+
+        /* The guest doesn't ask for interrupts of the slot here: what gets to the interrupt
+           controller is kept for a look up to a number only, and the interrupt of the device
+           at the end is to be among that. */
+        tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED, 2);
+        tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+
+        TSTSLOTATTACHLOAD Load;
+        Load.GCPhysTable = TST_BAR0_ADDR + offTable;
+        Load.GCPhysPba   = TST_BAR0_ADDR + offPba;
+        Load.cVectors    = cVectors;
+        Load.fStop       = false;
+        Load.cAccesses   = 0;
+        RTTHREAD ahThreads[12];
+        for (unsigned i = 0; i < RT_ELEMENTS(ahThreads); i++)
+        {
+            ahThreads[i] = NIL_RTTHREAD;
+            RTTESTI_CHECK_RC(RTThreadCreate(&ahThreads[i], tstSlotAttachUnderLoadThread, &Load, 0 /*cbStack*/,
+                                            RTTHREADTYPE_DEFAULT, RTTHREADFLAGS_WAITABLE, "tstVcpu"), VINF_SUCCESS);
+        }
+
+        uint64_t const msStart = RTTimeMilliTS();
+        uint32_t       cRounds = 0;
+        while (   cRounds < 2000
+               && (   cRounds < 40
+                   || RTTimeMilliTS() - msStart < 2500))
+        {
+            /* Out from under the guest, and in again at once. */
+            rc = tstDevSlotDetach(pDevInsDev, 0 /*cMsWait*/, true /*fForce*/);
+            if (rc == VINF_SUCCESS)
+                rc = tstDevSlotAttach(pDevInsDev);
+            tstPdmProcessRequests();
+            if (rc != VINF_SUCCESS)
+            {
+                RTTestIFailed("round %u: %Rrc - %s\n", cRounds, rc, tstPdmGetLastError());
+                break;
+            }
+
+            /* The guest takes the device. */
+            tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED, 2);
+            tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+            tstSlotGuestEnableDevice();
+            cRounds++;
+        }
+
+        ASMAtomicWriteBool(&Load.fStop, true);
+        for (unsigned i = 0; i < RT_ELEMENTS(ahThreads); i++)
+            if (ahThreads[i] != NIL_RTTHREAD)
+                RTTESTI_CHECK_RC(RTThreadWait(ahThreads[i], RT_MS_30SEC, NULL), VINF_SUCCESS);
+        tstPdmProcessRequests();
+        tstPdmSetRequestProcessing(true /*fAutomatic*/);
+        RTTestIPrintf(RTTESTLVL_ALWAYS, "%u rounds, %RU64 accesses to the table and the pending bits\n",
+                      cRounds, ASMAtomicReadU64(&Load.cAccesses));
+        RTTESTI_CHECK(ASMAtomicReadU64(&Load.cAccesses) > 0);
+
+        /* The device which is in the slot now is the guest's, with its table. */
+        if (rc == VINF_SUCCESS)
+        {
+            RTTESTI_CHECK(tstSlotGuestReachesDevice(pDev));
+            tstGuestWriteMsixEntry(Load.GCPhysTable, 3, UINT32_C(0x4711), false /*fMasked*/);
+            uint32_t au32Entry[4] = { 0, 0, 0, 0 };
+            for (unsigned i = 0; i < RT_ELEMENTS(au32Entry); i++)
+                RTTESTI_CHECK_RC(tstPdmPhysRead(Load.GCPhysTable + 3 * 16 + i * 4, &au32Entry[i], sizeof(uint32_t)), VINF_SUCCESS);
+            RTTESTI_CHECK_MSG(   au32Entry[0] == UINT32_C(0xfee00000)
+                              && au32Entry[1] == 0
+                              && au32Entry[2] == UINT32_C(0x4711)
+                              && au32Entry[3] == 0,
+                              ("entry 3 of the table: %#RX32 %#RX32 %#RX32 %#RX32\n",
+                               au32Entry[0], au32Entry[1], au32Entry[2], au32Entry[3]));
+            tstPdmPciCfgWrite(TSTPORT_SEC_BUS, 0, TST_MSIX_CAP_OFF + 2, fMsixCtrl | VBOX_PCI_MSIX_FLAGS_ENABLE, 2);
+            tstMsixTriggerAndCheck(pDev, 3, UINT32_C(0x4711));
+        }
+        RTTESTI_CHECK(tstVfioKrnlGetViolationCount() == 0);
+    }
+    tstFixtureTeardown();
+}
+
+
 int main()
 {
     RTTEST hTest;
@@ -9451,6 +9865,7 @@ int main()
     tstMsiSmallLayout();
     tstMsiMasking();
     tstCfgWriteWidths();
+    tstCfgAccessSizes();
     tstCapsDescending();
     tstCapsLoop();
     tstExtCapsLoop();
@@ -9472,6 +9887,8 @@ int main()
     tstHostAddress();
     tstHostAddressOrder();
     tstCmdRegOrder();
+    tstCmdRegDeviceRefuses();
+    tstRomSize();
     tstResetFallback();
     tstTrappedAccessMappingGone();
     tstDuplicateCaps();
@@ -9497,6 +9914,7 @@ int main()
     tstSlotPowerOffHostRequest();
     tstDestructWaitsForWatcher();
     tstSlotAttach();
+    tstSlotAttachErrorMeanwhile();
     tstSlotIrqLeftOver();
     tstSlotStartEmpty();
     tstSlotVga();
@@ -9509,6 +9927,7 @@ int main()
     tstSlotInterface();
     tstSlotHostRequestReset();
     tstSlotLiveStateRefused();
+    tstSlotAttachUnderLoad();
     tstFuzz();
     tstPortFuzz();
     tstSlotFuzz();
