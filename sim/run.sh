@@ -142,6 +142,12 @@
 #      machine of part 2 and one phase, see phase_offremove in
 #      vbox-phases.sh, with six rounds where part 2g has four.
 #
+#   2m. Where the firmware puts a region of four gigabytes, against what the
+#      guest is told of the root bus (SIM_PARTS has "fwwinhost", a part to
+#      ask for by name): the machine of part 2j and one phase, see
+#      phase_fwwindow in vbox-phases.sh.  It is for a tree as upstream has
+#      it.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -245,6 +251,9 @@ finish()
         missing=1
     fi
     if has_part offhost && ! grep -q '^offhost/offremove: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part fwwinhost && ! grep -q '^fwwinhost/fwwindow: ' "$STAGES"; then
         missing=1
     fi
     if [ "$STRICT" = linux ]; then
@@ -1084,6 +1093,15 @@ if has_part offhost; then
     note "Part 2l: the host asks for its device in the moment a VM comes to its end"
     if part_simhost_prepare; then
         run_simhost offhost offremove-all 600 5 2400
+    fi
+fi
+
+if has_part fwwinhost; then
+    # Not among the parts a run has by default: it is asked for by name, and
+    # it is for a tree as upstream has it.
+    note "Part 2m: where the firmware puts a region of four gigabytes, and what the guest is told of the root bus"
+    if part_simhost_prepare; then
+        run_simhost fwwinhost fwwindow 600 5 1500 "" pmr
     fi
 fi
 

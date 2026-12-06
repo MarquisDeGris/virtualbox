@@ -3477,6 +3477,56 @@ phase_vganone()
 }
 
 
+# Where the firmware puts a region which is too large for below 4 GB, against
+# what the guest is told of the root bus.  This is for showing it with a tree
+# as upstream has it, so the VM is set up the way the top of DevPciVfio.cpp
+# says, and the phase is in a part which is asked for by name (fwwinhost).
+# Its check passes when the kernel of the guest tells of a region or a window
+# it found outside the windows of the root bus, which is what there is to
+# show; the lines are printed either way.
+phase_fwwindow()
+{
+    local n node= key line
+    PHASE=fwwindow
+    reset_vm
+    bind_dev || { stage "the device is bound to vfio-pci" FAILED; return; }
+    for n in "/sys/bus/pci/devices/$HOSTADDR"/vfio-dev/vfio*; do
+        [ -e "$n" ] && node=/dev/vfio/devices/${n##*/}
+    done
+    echo "    the device is $HOSTADDR, its node $node"
+    run setextradata "$VM" "VBoxInternal/Devices/ich9pcibridge/0/Config/ExpressEnabled" 1
+    run setextradata "$VM" "VBoxInternal/Devices/ich9pcibridge/0/Config/ExpressPortType" RootCmplxRootPort
+    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/Config/Fun0/VfioPath" "$node"
+    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/Config/IommuPath" /dev/iommu
+    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/PCIBusNo" 1
+    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/PCIDeviceNo" 0
+    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/PCIFunctionNo" 0
+    run setextradata "$VM" "VBoxInternal/Devices/pci-vfio/0/Trusted" 1
+    if boot "a VM with the device passed through boots the guest"; then
+        wait_serial 'GUEST: (IRQ|NODRIVE) 1' 60
+        echo "    what the guest is told of the root bus, and what its kernel says of what it found placed:"
+        serial_new | grep -a -E 'root bus resource \[mem|can.t claim|no compatible bridge window|pci 0000:01:00\.0: BAR' \
+            | head -n 40 | awk '{ print "    | " substr($0, 1, 220) }'
+        line=$(serial_new | grep -a -E 'can.t claim; no compatible bridge window' | head -n 1 | awk '{ print substr($0, 1, 200) }')
+        if [ -n "$line" ]; then
+            stage "guest: its kernel finds something the firmware placed outside the windows it is told of the root bus" ok "$line"
+        else
+            stage "guest: its kernel finds something the firmware placed outside the windows it is told of the root bus" FAILED "no such line"
+        fi
+    else
+        grep -a -E 'VFIO#0' "$VMDIR/Logs/VBox.log" 2> /dev/null | tail -n 12 | awk '{ print "    | " substr($0, 1, 200) }'
+    fi
+    keep_logs -fwwindow
+    reset_vm
+    for key in ich9pcibridge/0/Config/ExpressEnabled ich9pcibridge/0/Config/ExpressPortType pci-vfio/0/Config/Fun0/VfioPath \
+               pci-vfio/0/Config/IommuPath pci-vfio/0/PCIBusNo pci-vfio/0/PCIDeviceNo pci-vfio/0/PCIFunctionNo \
+               pci-vfio/0/Trusted; do
+        vbm setextradata "$VM" "VBoxInternal/Devices/$key" > /dev/null 2>&1
+    done
+    end_phase
+}
+
+
 # win-phases.sh takes the functions above and has phases of its own.
 [ -n "${SIM_LIB_ONLY:-}" ] && return 0
 
@@ -3507,6 +3557,7 @@ if setup; then
             endpaused)   phase_endpaused ;;
             logtime)     phase_logtime ;;
             vganone)     phase_vganone ;;
+            fwwindow)    phase_fwwindow ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;
