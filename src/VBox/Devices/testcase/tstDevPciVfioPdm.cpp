@@ -2807,25 +2807,34 @@ int tstPdmIoPortWrite(RTIOPORT uPort, uint32_t u32, unsigned cb)
 int tstPdmPhysRead(RTGCPHYS GCPhys, void *pv, unsigned cb)
 {
     tstPdmAutoProcessRequests();
+    /* Where a range is mapped is looked at once: a test may have a thread play another
+       virtual CPU while the mapping changes, and this goes by what it found then, like
+       an access which got past the lookup of the real thing. */
     for (uint32_t i = 0; i < g_Pdm.cMmio; i++)
-        if (   g_Pdm.aMmio[i].GCPhys != NIL_RTGCPHYS
+    {
+        RTGCPHYS const GCPhysRange = ASMAtomicUoReadU64(&g_Pdm.aMmio[i].GCPhys);
+        if (   GCPhysRange != NIL_RTGCPHYS
             && g_Pdm.aMmio[i].pfnRead
-            && GCPhys >= g_Pdm.aMmio[i].GCPhys
-            && GCPhys + cb <= g_Pdm.aMmio[i].GCPhys + g_Pdm.aMmio[i].cbRegion)
+            && GCPhys >= GCPhysRange
+            && GCPhys + cb <= GCPhysRange + g_Pdm.aMmio[i].cbRegion)
         {
-            RTGCPHYS const off = g_Pdm.aMmio[i].fFlags & IOMMMIO_FLAGS_ABS ? GCPhys : GCPhys - g_Pdm.aMmio[i].GCPhys;
+            RTGCPHYS const off = g_Pdm.aMmio[i].fFlags & IOMMMIO_FLAGS_ABS ? GCPhys : GCPhys - GCPhysRange;
             VBOXSTRICTRC rcStrict = g_Pdm.aMmio[i].pfnRead(g_Pdm.aMmio[i].pDevIns, g_Pdm.aMmio[i].pvUser, off, pv, cb);
             return VBOXSTRICTRC_VAL(rcStrict);
         }
+    }
 
     for (uint32_t i = 0; i < g_Pdm.cMmio2; i++)
-        if (   g_Pdm.aMmio2[i].GCPhys != NIL_RTGCPHYS
-            && GCPhys >= g_Pdm.aMmio2[i].GCPhys
-            && GCPhys + cb <= g_Pdm.aMmio2[i].GCPhys + g_Pdm.aMmio2[i].cbRegion)
+    {
+        RTGCPHYS const GCPhysRange = ASMAtomicUoReadU64(&g_Pdm.aMmio2[i].GCPhys);
+        if (   GCPhysRange != NIL_RTGCPHYS
+            && GCPhys >= GCPhysRange
+            && GCPhys + cb <= GCPhysRange + g_Pdm.aMmio2[i].cbRegion)
         {
-            memcpy(pv, &g_Pdm.aMmio2[i].pbBacking[GCPhys - g_Pdm.aMmio2[i].GCPhys], cb);
+            memcpy(pv, &g_Pdm.aMmio2[i].pbBacking[GCPhys - GCPhysRange], cb);
             return VINF_SUCCESS;
         }
+    }
 
     if (GCPhys + cb <= g_Pdm.cbRam)
         memcpy(pv, &g_Pdm.pbRam[GCPhys], cb);
@@ -2849,23 +2858,30 @@ int tstPdmPhysRead(RTGCPHYS GCPhys, void *pv, unsigned cb)
 int tstPdmPhysWrite(RTGCPHYS GCPhys, const void *pv, unsigned cb)
 {
     tstPdmAutoProcessRequests();
+    /* Where a range is mapped is looked at once, see tstPdmPhysRead(). */
     for (uint32_t i = 0; i < g_Pdm.cMmio; i++)
-        if (   g_Pdm.aMmio[i].GCPhys != NIL_RTGCPHYS
+    {
+        RTGCPHYS const GCPhysRange = ASMAtomicUoReadU64(&g_Pdm.aMmio[i].GCPhys);
+        if (   GCPhysRange != NIL_RTGCPHYS
             && g_Pdm.aMmio[i].pfnWrite
-            && GCPhys >= g_Pdm.aMmio[i].GCPhys
-            && GCPhys + cb <= g_Pdm.aMmio[i].GCPhys + g_Pdm.aMmio[i].cbRegion)
+            && GCPhys >= GCPhysRange
+            && GCPhys + cb <= GCPhysRange + g_Pdm.aMmio[i].cbRegion)
         {
-            RTGCPHYS const off = g_Pdm.aMmio[i].fFlags & IOMMMIO_FLAGS_ABS ? GCPhys : GCPhys - g_Pdm.aMmio[i].GCPhys;
+            RTGCPHYS const off = g_Pdm.aMmio[i].fFlags & IOMMMIO_FLAGS_ABS ? GCPhys : GCPhys - GCPhysRange;
             VBOXSTRICTRC rcStrict = g_Pdm.aMmio[i].pfnWrite(g_Pdm.aMmio[i].pDevIns, g_Pdm.aMmio[i].pvUser, off, pv, cb);
             return VBOXSTRICTRC_VAL(rcStrict);
         }
+    }
 
     uint8_t *pbDst = NULL;
     for (uint32_t i = 0; i < g_Pdm.cMmio2 && !pbDst; i++)
-        if (   g_Pdm.aMmio2[i].GCPhys != NIL_RTGCPHYS
-            && GCPhys >= g_Pdm.aMmio2[i].GCPhys
-            && GCPhys + cb <= g_Pdm.aMmio2[i].GCPhys + g_Pdm.aMmio2[i].cbRegion)
-            pbDst = &g_Pdm.aMmio2[i].pbBacking[GCPhys - g_Pdm.aMmio2[i].GCPhys];
+    {
+        RTGCPHYS const GCPhysRange = ASMAtomicUoReadU64(&g_Pdm.aMmio2[i].GCPhys);
+        if (   GCPhysRange != NIL_RTGCPHYS
+            && GCPhys >= GCPhysRange
+            && GCPhys + cb <= GCPhysRange + g_Pdm.aMmio2[i].cbRegion)
+            pbDst = &g_Pdm.aMmio2[i].pbBacking[GCPhys - GCPhysRange];
+    }
     if (!pbDst && GCPhys + cb <= g_Pdm.cbRam)
         pbDst = &g_Pdm.pbRam[GCPhys];
     if (!pbDst)

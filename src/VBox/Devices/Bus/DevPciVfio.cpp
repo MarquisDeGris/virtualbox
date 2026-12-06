@@ -663,10 +663,16 @@ typedef struct VFIOPCIFUN
     /** Size of the MSI-X pending bit array in bytes. */
     uint32_t             cbMsixPba;
     /** The MSI-X table the guest sees.  The table of the device is managed by
-     * the host kernel and never exposed to the guest. */
+     * the host kernel and never exposed to the guest.  Allocated once and freed
+     * by the destructor only, see pciVfioMsixStateAlloc(). */
     PMSIXTBLENTRY        paMsixTbl;
-    /** The MSI-X pending bit array the guest sees. */
+    /** The MSI-X pending bit array the guest sees.  Allocated and freed with the
+     * table. */
     volatile uint64_t    *pbmMsixPba;
+    /** Size of what paMsixTbl points to in bytes, 0 if nothing was allocated. */
+    uint32_t             cbMsixTblAlloc;
+    /** Size of what pbmMsixPba points to in bytes, 0 if nothing was allocated. */
+    uint32_t             cbMsixPbaAlloc;
 
     /** What the VM was built from, set once by the constructor. */
     VFIOPCIFUNLAYOUT     Layout;
@@ -729,6 +735,9 @@ typedef struct VFIOPCI
     int                  iFdWatcherWakeup;
     /** Flag telling the watcher thread to terminate. */
     bool volatile        fWatcherStop;
+    /** Flag telling the watcher thread that the constructor is done with the
+     * instance, which is when its work starts. */
+    bool volatile        fWatcherGo;
     /** Flag set when the VM is powered off, and by the destructor for a VM which was
      * not: there is no guest from then on, so nobody is asked or given time and
      * nothing is asked of an EMT.  Set with the critical section of the slot held. */
@@ -749,8 +758,8 @@ typedef struct VFIOPCI
     /** When the attention button of the slot was pressed last to ask the guest to let
      * go of the device, 0 if it wasn't since the link to the slot went down last. */
     uint64_t volatile    msAttnPressed;
-    /** Counts how often a device was put into the slot, for telling whether the device
-     * in the slot is still the one something was decided about. */
+    /** Counts how often putting a device into the slot was begun, for telling whether
+     * the device in the slot is still the one something was decided about. */
     uint32_t volatile    uSlotGen;
     /** Serializes what is done about the slot being empty or not: putting a device in,
      * completing the removal of one on an EMT, and saving and loading the state of the
@@ -1162,7 +1171,13 @@ static void pciVfioMsixSend(PPDMDEVINS pDevIns, PCVFIOPCIFUN pFun, PPDMPCIDEV pP
  */
 DECLINLINE(bool) pciVfioMsixIsVectorOpen(PCVFIOPCIFUN pFun, PPDMPCIDEV pPciDev, uint32_t idxVector)
 {
-    uint16_t const fMsixCtrl = PDMPciDevGetWord(pPciDev, pFun->offMsixCtrl);
+    /* Nothing is open while the config space is put together for a device which is
+       being put into the slot, see pciVfioFunAttach().  A write of the guest to the
+       table which was on its way when the device before went can get here then. */
+    uint8_t const offMsixCtrl = pFun->offMsixCtrl;
+    if (!offMsixCtrl)
+        return false;
+    uint16_t const fMsixCtrl = PDMPciDevGetWord(pPciDev, offMsixCtrl);
     return    (fMsixCtrl & (VBOX_PCI_MSIX_FLAGS_ENABLE | VBOX_PCI_MSIX_FLAGS_FUNCMASK)) == VBOX_PCI_MSIX_FLAGS_ENABLE
            && !(pFun->paMsixTbl[idxVector].u32VecCtrl & RT_BIT_32(0));
 }
@@ -1263,6 +1278,16 @@ static void pciVfioBarDevAccess(PVFIOPCI pThis, PCVFIOPCIFUN pFun, PCVFIOPCIBAR 
  * The access is taken apart into what hits the MSI-X table, the MSI-X pending
  * bit array and the device memory around them.
  *
+ * Nobody waits for an access which is on its way when the function goes out of
+ * service: the guest loses its mappings then, which keeps new accesses away
+ * and not one which got here before.  Such an access can still be at it when
+ * the next device is put into the slot.  So this goes by nothing which changes
+ * after the VM was built: where the table and the pending bit array are is
+ * taken from the layout the VM was built from, which a device has to match to
+ * get into the slot, and the memory of the two is allocated once, see
+ * pciVfioMsixStateAlloc().  What such an access reads or writes there is of
+ * no use to anybody and does no harm.
+ *
  * @param   pDevIns     The device instance.
  * @param   pSeg        The segment being accessed.
  * @param   off         Offset into the segment.
@@ -1276,7 +1301,11 @@ static void pciVfioBarSegAccess(PPDMDEVINS pDevIns, PCVFIOPCIBARSEG pSeg, RTGCPH
     PCVFIOPCIFUN pFun    = &pThis->aPciFuns[pSeg->iPciFun];
     PCVFIOPCIBAR pBar    = &pFun->aBars[pSeg->iBar];
     PPDMPCIDEV   pPciDev = pDevIns->apPciDevs[pSeg->iPciFun];
-    bool const   fMsix   = pFun->offMsixCtrl && pFun->iBarMsix == pSeg->iBar;
+    bool const   fMsix   = pFun->Layout.fMsix && pFun->Layout.iBarMsix == pSeg->iBar;
+    uint32_t const offMsixTbl = pFun->Layout.offMsixTbl;
+    uint32_t const cbMsixTbl  = pFun->Layout.cbMsixTbl;
+    uint32_t const offMsixPba = pFun->Layout.offMsixPba;
+    uint32_t const cbMsixPba  = pFun->Layout.cbMsixPba;
     uint64_t     offBar  = pSeg->offBar + off;
     uint8_t     *pb      = (uint8_t *)pv;
 
@@ -1293,22 +1322,22 @@ static void pciVfioBarSegAccess(PPDMDEVINS pDevIns, PCVFIOPCIBARSEG pSeg, RTGCPH
             cbChunk = RT_MIN(cbChunk, pBar->cbRegion - offBar);
             if (fMsix)
             {
-                if (offBar - pFun->offMsixTbl < pFun->cbMsixTbl)
+                if (offBar - offMsixTbl < cbMsixTbl)
                 {
                     enmWhat = kMsixTbl;
-                    cbChunk = RT_MIN(cbChunk, (uint64_t)pFun->offMsixTbl + pFun->cbMsixTbl - offBar);
+                    cbChunk = RT_MIN(cbChunk, (uint64_t)offMsixTbl + cbMsixTbl - offBar);
                 }
-                else if (offBar - pFun->offMsixPba < pFun->cbMsixPba)
+                else if (offBar - offMsixPba < cbMsixPba)
                 {
                     enmWhat = kMsixPba;
-                    cbChunk = RT_MIN(cbChunk, (uint64_t)pFun->offMsixPba + pFun->cbMsixPba - offBar);
+                    cbChunk = RT_MIN(cbChunk, (uint64_t)offMsixPba + cbMsixPba - offBar);
                 }
                 else
                 {
-                    if (offBar < pFun->offMsixTbl)
-                        cbChunk = RT_MIN(cbChunk, pFun->offMsixTbl - offBar);
-                    if (offBar < pFun->offMsixPba)
-                        cbChunk = RT_MIN(cbChunk, pFun->offMsixPba - offBar);
+                    if (offBar < offMsixTbl)
+                        cbChunk = RT_MIN(cbChunk, offMsixTbl - offBar);
+                    if (offBar < offMsixPba)
+                        cbChunk = RT_MIN(cbChunk, offMsixPba - offBar);
                 }
             }
         }
@@ -1320,14 +1349,14 @@ static void pciVfioBarSegAccess(PPDMDEVINS pDevIns, PCVFIOPCIBARSEG pSeg, RTGCPH
                 break;
             case kMsixTbl:
                 if (fWrite)
-                    pciVfioMsixTblWrite(pDevIns, pFun, pPciDev, (uint32_t)(offBar - pFun->offMsixTbl), pb, (size_t)cbChunk);
+                    pciVfioMsixTblWrite(pDevIns, pFun, pPciDev, (uint32_t)(offBar - offMsixTbl), pb, (size_t)cbChunk);
                 else
-                    memcpy(pb, (uint8_t const *)pFun->paMsixTbl + (offBar - pFun->offMsixTbl), (size_t)cbChunk);
+                    memcpy(pb, (uint8_t const *)pFun->paMsixTbl + (offBar - offMsixTbl), (size_t)cbChunk);
                 break;
             case kMsixPba:
                 /* Read-only for the guest. */
                 if (!fWrite)
-                    memcpy(pb, (uint8_t const *)pFun->pbmMsixPba + (offBar - pFun->offMsixPba), (size_t)cbChunk);
+                    memcpy(pb, (uint8_t const *)pFun->pbmMsixPba + (offBar - offMsixPba), (size_t)cbChunk);
                 break;
             default:
                 if (!fWrite)
@@ -1850,6 +1879,19 @@ static int pciVfioSetupRom(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCIDEV pPciDev,
     if (   RegionInfo.flags == 0
         && RegionInfo.size == 0)
         return VINF_SUCCESS;
+
+    /*
+     * The ROM is copied into memory of this process, as much of it as the device
+     * says it has.  The size has to be one a layout can have, which is what a
+     * VM starting without the device is built from, see pciVfioFunLayoutFromCfg().
+     */
+    if (   RegionInfo.size
+        && (   !RT_IS_POWER_OF_TWO(RegionInfo.size)
+            || (RegionInfo.size & GUEST_PAGE_OFFSET_MASK)
+            || RegionInfo.size > _256M))
+        return PDMDevHlpVMSetError(pDevIns, VERR_NOT_SUPPORTED, RT_SRC_POS,
+                                   N_("The ROM of the PCI device has a size which can't be passed through (%#RX64 bytes)"),
+                                   (uint64_t)RegionInfo.size);
 
     pFun->offRom = RegionInfo.offset;
     pFun->cbRom  = RegionInfo.size;
@@ -2742,6 +2784,58 @@ DECLINLINE(uint8_t) pciVfioCfgSpaceGetInterceptWr(PVFIOPCIFUN pFun, uint32_t off
 }
 
 
+/**
+ * Makes sure a function has the MSI-X table and the pending bit array the
+ * guest gets to see, of the given sizes, and starts them over: every vector
+ * masked, nothing pending.
+ *
+ * The two are allocated once for a function and stay until the instance is
+ * destroyed, whatever goes in and out of a hot-plug capable slot meanwhile:
+ * an access of the guest which is on its way when a function goes out of
+ * service is not waited for and may get to them at any time after, see
+ * pciVfioBarSegAccess().  A device which is put into the slot later has its
+ * table where the first one had it and of the same size, or it doesn't get
+ * in, see pciVfioFunAttach().
+ *
+ * @returns VBox status code.
+ * @retval  VERR_MISMATCH if the function has the two in other sizes already.
+ * @param   pFun        The function.
+ * @param   cbTbl       Size of the table in bytes.
+ * @param   cbPba       Size of the pending bit array in bytes.
+ */
+static int pciVfioMsixStateAlloc(PVFIOPCIFUN pFun, uint32_t cbTbl, uint32_t cbPba)
+{
+    if (!pFun->paMsixTbl)
+    {
+        PMSIXTBLENTRY      paTbl  = (PMSIXTBLENTRY)RTMemAllocZ(cbTbl);
+        volatile uint64_t *pbmPba = (volatile uint64_t *)RTMemAllocZ(cbPba);
+        if (!paTbl || !pbmPba)
+        {
+            RTMemFree(paTbl);
+            RTMemFree((void *)pbmPba);
+            return VERR_NO_MEMORY;
+        }
+        pFun->paMsixTbl      = paTbl;
+        pFun->pbmMsixPba     = pbmPba;
+        pFun->cbMsixTblAlloc = cbTbl;
+        pFun->cbMsixPbaAlloc = cbPba;
+    }
+    else if (   cbTbl != pFun->cbMsixTblAlloc
+             || cbPba != pFun->cbMsixPbaAlloc)
+        return VERR_MISMATCH;
+    else
+    {
+        RT_BZERO(pFun->paMsixTbl, cbTbl);
+        RT_BZERO((void *)pFun->pbmMsixPba, cbPba);
+    }
+
+    /* Each vector is masked by default. */
+    for (uint32_t i = 0; i < cbTbl / sizeof(MSIXTBLENTRY); i++)
+        pFun->paMsixTbl[i].u32VecCtrl = RT_BIT_32(0);
+    return VINF_SUCCESS;
+}
+
+
 static int pciVfioTrySetupMsix(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCIDEV pPciDev, uint8_t offCap)
 {
     /*
@@ -2798,22 +2892,17 @@ static int pciVfioTrySetupMsix(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCIDEV pPci
         return VERR_NOT_SUPPORTED;
     }
 
-    pFun->paMsixTbl  = (PMSIXTBLENTRY)RTMemAllocZ(cbTbl);
-    pFun->pbmMsixPba = (volatile uint64_t *)RTMemAllocZ(cbPba);
-    if (!pFun->paMsixTbl || !pFun->pbmMsixPba)
+    /* The table and the pending bit array for the guest, which a function gets once. */
+    rc = pciVfioMsixStateAlloc(pFun, cbTbl, cbPba);
+    if (rc == VERR_MISMATCH)
+        return pciVfioSetError(pThis, rc, RT_SRC_POS,
+                               N_("The PCI device is not like the one the VM was started with: the %s differ"), "MSI-X tables");
+    if (RT_FAILURE(rc))
     {
         LogRel(("VFIO#%d.%u: Failed to allocate the MSI-X state for %u vectors, MSI-X not supported for this device\n",
                 pThis->iInstance, pFun->uPciFun, cVectors));
-        RTMemFree(pFun->paMsixTbl);
-        RTMemFree((void *)pFun->pbmMsixPba);
-        pFun->paMsixTbl  = NULL;
-        pFun->pbmMsixPba = NULL;
-        return VERR_NO_MEMORY;
+        return rc;
     }
-
-    /* Each vector is masked by default. */
-    for (uint32_t i = 0; i < cVectors; i++)
-        pFun->paMsixTbl[i].u32VecCtrl = RT_BIT_32(0);
 
     pFun->offMsixTbl = offTbl;
     pFun->cbMsixTbl  = cbTbl;
@@ -3562,6 +3651,17 @@ static DECLCALLBACK(VBOXSTRICTRC) pciVfioConfigRead(PPDMDEVINS pDevIns, PPDMPCID
     PVFIOPCIFUN pFun = &pThis->aPciFuns[pPciDev->idxSubDev];
 
     /*
+     * There is nothing to read but one, two or four bytes.  An access through the
+     * MCFG region gets here with the size it has, whatever that is, and the bus
+     * looks at the size when it has the answer.
+     */
+    if (RT_UNLIKELY(cb > sizeof(*pu32Value)))
+    {
+        *pu32Value = UINT32_MAX;
+        return VINF_SUCCESS;
+    }
+
+    /*
      * A function which is out of service reads like one which isn't there.  Not
      * before the guest mappings of its BARs are removed though: the PCI bus gets
      * what it needs to know for that through here too.
@@ -3784,10 +3884,18 @@ static void pciVfioCfgEmulatedRegWrite(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCI
         /* A function which went out of service while this was on its way has the stand-in in the
            place of its device, which refuses the write.  That is no failure to tell about. */
         int rc = pciVfioCfgSpaceWriteU16(pFun, VBOX_PCI_COMMAND, (uint16_t)uValue);
-        if (   RT_FAILURE(rc)
-            && !pFun->fGone)
-            LogRelMax(64, ("VFIO#%d.%u: Failed to update command register in device (%Rrc)\n",
-                           pThis->iInstance, pFun->uPciFun, rc));
+        if (RT_FAILURE(rc))
+        {
+            if (!pFun->fGone)
+                LogRelMax(64, ("VFIO#%d.%u: Failed to update command register in device (%Rrc)\n",
+                               pThis->iInstance, pFun->uPciFun, rc));
+
+            /* What the device was not told it does not do.  The guest is not given a
+               mapping of what the device does not decode as far as this end knows, nor
+               is it told that the device is a bus master now. */
+            uint16_t const fNotNew = fDecode | VBOX_PCI_COMMAND_MASTER;
+            uValue = (uValue & ~(uint32_t)fNotNew) | (uValue & u16Old & fNotNew);
+        }
 
         rcStrict = PDMDevHlpPCIConfigWrite(pDevIns, pPciDev, VBOX_PCI_COMMAND, sizeof(uint16_t), uValue);
         Assert(rcStrict == VINF_SUCCESS); RT_NOREF(rcStrict);
@@ -3860,7 +3968,10 @@ static DECLCALLBACK(VBOXSTRICTRC) pciVfioConfigWrite(PPDMDEVINS pDevIns, PPDMPCI
 {
     PVFIOPCI    pThis = PDMDEVINS_2_DATA(pDevIns, PVFIOPCI);
     PVFIOPCIFUN pFun  = &pThis->aPciFuns[pPciDev->idxSubDev];
-    AssertReturn(cb <= sizeof(u32Value), VINF_SUCCESS);
+
+    /* There is nothing to write but one, two or four bytes, see pciVfioConfigRead(). */
+    if (RT_UNLIKELY(cb > sizeof(u32Value)))
+        return VINF_SUCCESS;
 
     /* Nothing can be written to a function which is out of service. */
     if (pFun->fGone)
@@ -4493,6 +4604,39 @@ static void pciVfioFunHeldIrqsOff(PCVFIOPCIFUN pFun)
 
 
 /**
+ * Puts ordinary memory into the place of the device memory of a function
+ * which is mapped into this process and through that into the guest.  The
+ * addresses stay valid for everybody who refers to them, and the device is
+ * not kept in use by a mapping any more.
+ *
+ * @returns Whether a mapping of device memory is left because it could not be
+ *          replaced.
+ * @param   pThis       The VFIO PCI device instance.
+ * @param   pFun        The function.
+ */
+static bool pciVfioFunDevMemLetGo(PVFIOPCI pThis, PCVFIOPCIFUN pFun)
+{
+    bool fDevMemLeft = false;
+    for (uint32_t iBar = 0; iBar < RT_ELEMENTS(pFun->aBars); iBar++)
+    {
+        PCVFIOPCIBAR pBar = &pFun->aBars[iBar];
+        if (pBar->pvMmio)
+        {
+            void *pv = mmap((void *)pBar->pvMmio, pBar->cbRegion, PROT_READ | PROT_WRITE,
+                            MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1 /*fd*/, 0 /*offset*/);
+            if (pv == MAP_FAILED)
+            {
+                LogRel(("VFIO#%d.%u: Failed to replace the mapping of BAR%u (%d), the device stays in use by it\n",
+                        pThis->iInstance, pFun->uPciFun, iBar, errno));
+                fDevMemLeft = true;
+            }
+        }
+    }
+    return fDevMemLeft;
+}
+
+
+/**
  * Takes a function out of service and lets go of the device, because the host
  * wants it back or because it reported an error it can't recover from.
  *
@@ -4527,6 +4671,17 @@ static void pciVfioFunSetGone(PVFIOPCI pThis, PVFIOPCIFUN pFun, const char *pszW
     {
         LogRel(("VFIO#%d.%u: The function is taken out of service: %s\n", pThis->iInstance, pFun->uPciFun, pszWhy));
         pciVfioFunLetGo(pThis, pFun, fHold);
+
+        /* The watcher thread has less to watch.  It is not to go on looking at the
+           notifications of a function which is out of service: what a device tells which
+           is put into the slot later is for the thread to take when it knows of that
+           device, see pciVfioSlotAttachWorker(). */
+        if (pThis->iFdWatcherWakeup != -1)
+        {
+            uint64_t const uOne      = 1;
+            ssize_t const  cbWritten = write(pThis->iFdWatcherWakeup, &uOne, sizeof(uOne));
+            RT_NOREF(cbWritten);
+        }
 
         /* The rest is for an EMT to do, unless the VM is powered off: no guest is left
            to reach anything then, and a request which is made while the VM is being
@@ -4588,22 +4743,7 @@ static void pciVfioFunSetGone(PVFIOPCI pThis, PVFIOPCIFUN pFun, const char *pszW
 static void pciVfioFunLetGo(PVFIOPCI pThis, PVFIOPCIFUN pFun, bool fHold)
 {
     /* The device memory mapped into this process and through that into the guest. */
-    bool fDevMemLeft = false;
-    for (uint32_t iBar = 0; iBar < RT_ELEMENTS(pFun->aBars); iBar++)
-    {
-        PCVFIOPCIBAR pBar = &pFun->aBars[iBar];
-        if (pBar->pvMmio)
-        {
-            void *pv = mmap((void *)pBar->pvMmio, pBar->cbRegion, PROT_READ | PROT_WRITE,
-                            MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1 /*fd*/, 0 /*offset*/);
-            if (pv == MAP_FAILED)
-            {
-                LogRel(("VFIO#%d.%u: Failed to replace the mapping of BAR%u (%d), the device stays in use by it\n",
-                        pThis->iInstance, pFun->uPciFun, iBar, errno));
-                fDevMemLeft = true;
-            }
-        }
-    }
+    bool fDevMemLeft = pciVfioFunDevMemLetGo(pThis, pFun);
 
     /* For holding on to the device its file gets a second number before it loses the first. */
     bool fHeld = false;
@@ -4979,6 +5119,32 @@ static DECLCALLBACK(int) pciVfioWatcherThread(RTTHREAD hThreadSelf, void *pvUser
     /* How long it is until there is something to do about a device which is held on to, -1 if none is. */
     int      cMsHoldWait     = -1;
 
+    /*
+     * Not before the constructor is done with the instance: whether the device is in
+     * the slot of a port is the last thing it finds out, and what is done about a
+     * notification depends on that.  A notification which comes meanwhile waits in
+     * its eventfd.
+     */
+    while (   !ASMAtomicReadBool(&pThis->fWatcherGo)
+           && !ASMAtomicReadBool(&pThis->fWatcherStop))
+    {
+        struct pollfd Fd;
+        Fd.fd      = pThis->iFdWatcherWakeup;
+        Fd.events  = POLLIN;
+        Fd.revents = 0;
+        int const rcLnx = poll(&Fd, 1, -1);
+        if (   rcLnx == -1
+            && errno != EINTR)
+            RTThreadSleep(10); /* Nothing to wait with, so the flags are looked at now and then. */
+        if (   rcLnx > 0
+            && (Fd.revents & POLLIN))
+        {
+            uint64_t      u64Ign = 0;
+            ssize_t const cbRead = read(Fd.fd, &u64Ign, sizeof(u64Ign));
+            RT_NOREF(cbRead);
+        }
+    }
+
     while (!ASMAtomicReadBool(&pThis->fWatcherStop))
     {
         /* The wakeup eventfd and what there is to watch of the functions which are still in service.
@@ -5047,15 +5213,32 @@ static DECLCALLBACK(int) pciVfioWatcherThread(RTTHREAD hThreadSelf, void *pvUser
         for (nfds_t i = 1; i < cFds; i++)
             if (aFds[i].revents & POLLIN)
             {
-                /* Which device this is about is noted down before the notification is taken.
-                   If another device was put into the slot meanwhile, the notification is gone,
-                   see pciVfioNotifierSetup(), or it is not about the device in the slot. */
-                uint32_t const uSlotGen = ASMAtomicReadU32(&pThis->uSlotGen);
-                uint64_t       u64Ign   = 0;
-                ssize_t const  cbRead   = read(aFds[i].fd, &u64Ign, sizeof(u64Ign));
+                /* Taking the notification and noting down which device it is about are one
+                   thing for whoever puts a device into the slot.  That is done with the
+                   critical section of the slot held, from before what the device before has
+                   left in the eventfds is taken out of them until the device is in service,
+                   see pciVfioSlotAttachWorker().  So what is taken here before that is about
+                   the device before and goes with its number, and what is taken after it is
+                   about the device in the slot and goes with that number.  What is decided
+                   here is done if that device is still the one in the slot when this thread
+                   gets to it, see pciVfioSlotEmpty().  This is not done for a function whose
+                   device is held on to: no device is put into the slot while one is, and the
+                   host is not kept waiting for the critical section then. */
+                PVFIOPCIFUN const pFun     = &pThis->aPciFuns[aiPciFuns[i]];
+                bool const        fHeldNow = ASMAtomicReadBool(&pFun->fHeld);
+                int               rcLock   = VERR_IGNORED;
+                if (!fHeldNow)
+                {
+                    rcLock = RTCritSectEnter(&pThis->CritSectSlot);
+                    AssertRC(rcLock);
+                }
+                uint64_t          u64Ign   = 0;
+                ssize_t const     cbRead   = read(aFds[i].fd, &u64Ign, sizeof(u64Ign));
+                uint32_t const    uSlotGen = ASMAtomicReadU32(&pThis->uSlotGen);
+                if (RT_SUCCESS(rcLock))
+                    RTCritSectLeave(&pThis->CritSectSlot);
                 if (cbRead != (ssize_t)sizeof(u64Ign))
                     continue;
-                PVFIOPCIFUN const pFun = &pThis->aPciFuns[aiPciFuns[i]];
                 if (ASMAtomicReadBool(&pFun->fHeld))
                 {
                     /* The device is held on to after an error, and the host gets it, all of it, without
@@ -5736,10 +5919,8 @@ static int pciVfioFunAttach(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCIDEV pPciDev
     pFun->cbMsixTbl    = 0;
     pFun->offMsixPba   = 0;
     pFun->cbMsixPba    = 0;
-    RTMemFree(pFun->paMsixTbl);
-    pFun->paMsixTbl = NULL;
-    RTMemFree((void *)pFun->pbmMsixPba);
-    pFun->pbmMsixPba = NULL;
+    /* The table and the pending bit array for the guest stay where they are and are started
+       over when the capability is found again, see pciVfioMsixStateAlloc(). */
     memset(&pPciDev->abConfig[0x40], 0, sizeof(pPciDev->abConfig) - 0x40);
 
     rc = pciVfioCfgSpaceSetup(pFun, pPciDev);
@@ -5841,6 +6022,29 @@ static int pciVfioSlotAttachWorker(PPDMDEVINS pDevIns)
             pciVfioFunGoneOnEmt(pDevIns, iPciFun);
 
     /*
+     * What comes is another device for the watcher thread from here on, see
+     * VFIOPCI::uSlotGen, which is before it can tell anything: a notification
+     * about it counts from its first moment, and the thread gets to it when this
+     * is done, as it takes a notification with the critical section of the slot
+     * held and needs it for what it does about one.  What the device before has
+     * left in the eventfds goes first, so that none of it is taken for a
+     * notification about this one.  That device is closed as a rule, and
+     * nothing more comes of it then.
+     */
+    for (uint8_t iPciFun = 0; iPciFun < RT_ELEMENTS(pThis->aPciFuns); iPciFun++)
+    {
+        int const aiFdEvts[2] = { pThis->aPciFuns[iPciFun].iFdEvtReq, pThis->aPciFuns[iPciFun].iFdEvtErr };
+        for (unsigned i = 0; i < RT_ELEMENTS(aiFdEvts); i++)
+            if (aiFdEvts[i] != -1)
+            {
+                uint64_t      u64Ign = 0;
+                ssize_t const cbRead = read(aiFdEvts[i], &u64Ign, sizeof(u64Ign));
+                RT_NOREF(cbRead);
+            }
+    }
+    ASMAtomicIncU32(&pThis->uSlotGen);
+
+    /*
      * All functions or none.
      */
     int rc = VINF_SUCCESS;
@@ -5860,7 +6064,6 @@ static int pciVfioSlotAttachWorker(PPDMDEVINS pDevIns)
      * Back in service.  The device starts out disabled and reset, like it does
      * after a reset of the VM.  The guest gets at it once it has the link up.
      */
-    ASMAtomicIncU32(&pThis->uSlotGen);
     for (uint8_t iPciFun = 0; iPciFun < RT_ELEMENTS(pThis->aPciFuns); iPciFun++)
         if (pThis->aPciFuns[iPciFun].iFdVfio != -1)
         {
@@ -5969,6 +6172,7 @@ static DECLCALLBACK(void) pciVfioPowerOff(PPDMDEVINS pDevIns)
  */
 static DECLCALLBACK(int) pciVfioDestruct(PPDMDEVINS pDevIns)
 {
+    PDMDEV_CHECK_VERSIONS_RETURN_QUIET(pDevIns);
     PVFIOPCI pThis = PDMDEVINS_2_DATA(pDevIns, PVFIOPCI);
 
     /* A VM whose construction failed is destroyed without having been powered off. */
@@ -6007,6 +6211,14 @@ static DECLCALLBACK(int) pciVfioDestruct(PPDMDEVINS pDevIns)
 
         if (pFun->iFdVfio != -1)
         {
+            /* The device memory which is mapped into this process keeps the device in use
+               as its file does.  Ordinary memory takes its place, as for a function which
+               goes out of service: the addresses stay valid for a VM which is destroyed
+               after its devices, and the host has the device when its file is closed. */
+            if (   !pFun->fGone
+                || pFun->fDevMemLeft)
+                pciVfioFunDevMemLetGo(pThis, pFun);
+
             /* Detach the address space if the function got attached to one. */
             if (pFun->fIoasAttached)
             {
@@ -6034,6 +6246,8 @@ static DECLCALLBACK(int) pciVfioDestruct(PPDMDEVINS pDevIns)
         pFun->paMsixTbl = NULL;
         RTMemFree((void *)pFun->pbmMsixPba);
         pFun->pbmMsixPba = NULL;
+        pFun->cbMsixTblAlloc = 0;
+        pFun->cbMsixPbaAlloc = 0;
 
         if (pFun->iFdWakeup != -1)
             close(pFun->iFdWakeup);
@@ -6844,6 +7058,13 @@ static int pciVfioFunConstructEmpty(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCIDEV
         pFun->Layout.cbMsixTbl  = pLayout->acIrqVectors[VFIO_PCI_MSIX_IRQ_INDEX] * sizeof(MSIXTBLENTRY);
         pFun->Layout.offMsixPba = pLayout->offMsixPba;
         pFun->Layout.cbMsixPba  = RT_ALIGN_32(pLayout->acIrqVectors[VFIO_PCI_MSIX_IRQ_INDEX], 64) / 8;
+
+        /* The table and the pending bit array for the guest are there from the start, for
+           whatever is put in later, see pciVfioMsixStateAlloc(). */
+        int const rcAlloc = pciVfioMsixStateAlloc(pFun, pFun->Layout.cbMsixTbl, pFun->Layout.cbMsixPba);
+        if (RT_FAILURE(rcAlloc))
+            return pciVfioSetError(pThis, rcAlloc, RT_SRC_POS,
+                                   N_("Failed to allocate the MSI-X state of function %u"), pFun->uPciFun);
     }
 
     /*
@@ -7004,6 +7225,7 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
     pThis->hThrdWatcher     = NIL_RTTHREAD;
     pThis->iFdWatcherWakeup = -1;
     pThis->fWatcherStop     = false;
+    pThis->fWatcherGo       = false;
     pThis->fVmOff           = false;
     pThis->pDevInsPort      = NULL;
     pThis->cMsGuestRelease  = 15 * RT_MS_1SEC;
@@ -7499,6 +7721,12 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
             PDMPciDevSetHeaderType(pPciDev, u8HdrType | RT_BIT(7));
         }
     }
+
+    /* The watcher thread starts its work, with everything in place it goes by. */
+    ASMAtomicWriteBool(&pThis->fWatcherGo, true);
+    uint64_t const uOne      = 1;
+    ssize_t const  cbWritten = write(pThis->iFdWatcherWakeup, &uOne, sizeof(uOne));
+    RT_NOREF(cbWritten);
 
     pThis->fSetupErrorsToLog = true;
     return rc;
