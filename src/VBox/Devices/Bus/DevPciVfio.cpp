@@ -3796,10 +3796,18 @@ static void pciVfioCfgEmulatedRegWrite(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCI
         /* A function which went out of service while this was on its way has the stand-in in the
            place of its device, which refuses the write.  That is no failure to tell about. */
         int rc = pciVfioCfgSpaceWriteU16(pFun, VBOX_PCI_COMMAND, (uint16_t)uValue);
-        if (   RT_FAILURE(rc)
-            && !pFun->fGone)
-            LogRelMax(64, ("VFIO#%d.%u: Failed to update command register in device (%Rrc)\n",
-                           pThis->iInstance, pFun->uPciFun, rc));
+        if (RT_FAILURE(rc))
+        {
+            if (!pFun->fGone)
+                LogRelMax(64, ("VFIO#%d.%u: Failed to update command register in device (%Rrc)\n",
+                               pThis->iInstance, pFun->uPciFun, rc));
+
+            /* What the device was not told it does not do.  The guest is not given a
+               mapping of what the device does not decode as far as this end knows, nor
+               is it told that the device is a bus master now. */
+            uint16_t const fNotNew = fDecode | VBOX_PCI_COMMAND_MASTER;
+            uValue = (uValue & ~(uint32_t)fNotNew) | (uValue & u16Old & fNotNew);
+        }
 
         rcStrict = PDMDevHlpPCIConfigWrite(pDevIns, pPciDev, VBOX_PCI_COMMAND, sizeof(uint16_t), uValue);
         Assert(rcStrict == VINF_SUCCESS); RT_NOREF(rcStrict);

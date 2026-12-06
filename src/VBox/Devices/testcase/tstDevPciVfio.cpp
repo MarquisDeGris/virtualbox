@@ -9500,6 +9500,57 @@ static void tstCfgAccessSizes(void)
 }
 
 
+/**
+ * The guest enables decoding and bus mastering with a write to the command
+ * register which the device doesn't take, as the host has lost the device and
+ * has not told yet.  What the device was not told it doesn't do: the guest
+ * gets no mapping of the BAR and reads the register as it was.
+ */
+static void tstCmdRegDeviceRefuses(void)
+{
+    RTTestISub("Command register, the device doesn't take the write");
+
+    TSTVFIODEVCFG Model;
+    tstModelInitDefault(&Model);
+    PTSTVFIODEV pDev = NULL;
+    int rc = tstFixtureSetup(&Model, 1, &pDev, NULL);
+    RTTESTI_CHECK_MSG(RT_SUCCESS(rc), ("pci-vfio: %Rrc - %s\n", rc, tstPdmGetLastError()));
+    if (RT_SUCCESS(rc))
+    {
+        tstPdmPowerOn();
+        tstPdmPciCfgWrite(0, TST_PCI_DEVFN, VBOX_PCI_BASE_ADDRESS_0, TST_BAR0_ADDR, 4);
+        uint16_t const fActive = VBOX_PCI_COMMAND_IO | VBOX_PCI_COMMAND_MEMORY | VBOX_PCI_COMMAND_MASTER;
+
+        /* Nothing is enabled, and the device takes nothing. */
+        tstVfioKrnlDevSetGone(pDev, true);
+        tstPdmPciCfgWrite(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, VBOX_PCI_COMMAND_MEMORY | VBOX_PCI_COMMAND_MASTER, 2);
+        RTTESTI_CHECK_MSG(!tstPdmIsMmio2Mapped(TST_BAR0_ADDR), ("BAR0 is mapped into the guest\n"));
+        tstVfioKrnlDevSetGone(pDev, false);
+        uint32_t u32 = tstPdmPciCfgRead(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, 2);
+        RTTESTI_CHECK_MSG(!(u32 & fActive), ("command register %#RX32\n", u32));
+        RTTESTI_CHECK_MSG(!tstPdmIsMmio2Mapped(TST_BAR0_ADDR), ("BAR0 is mapped into the guest\n"));
+
+        /* The device takes it: enabled, mapped. */
+        tstPdmPciCfgWrite(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, VBOX_PCI_COMMAND_MEMORY | VBOX_PCI_COMMAND_MASTER, 2);
+        u32 = tstPdmPciCfgRead(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, 2);
+        RTTESTI_CHECK_MSG((u32 & fActive) == (VBOX_PCI_COMMAND_MEMORY | VBOX_PCI_COMMAND_MASTER), ("command register %#RX32\n", u32));
+        RTTESTI_CHECK_MSG(tstPdmIsMmio2Mapped(TST_BAR0_ADDR), ("BAR0 is not mapped into the guest\n"));
+
+        /* What is enabled stays as it is when the device doesn't take a write which changes
+           nothing about it, and what the guest disables is disabled for the guest. */
+        tstVfioKrnlDevSetGone(pDev, true);
+        tstPdmPciCfgWrite(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, fActive, 2);
+        RTTESTI_CHECK_MSG(tstPdmIsMmio2Mapped(TST_BAR0_ADDR), ("BAR0 is not mapped into the guest\n"));
+        tstPdmPciCfgWrite(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, 0, 2);
+        RTTESTI_CHECK_MSG(!tstPdmIsMmio2Mapped(TST_BAR0_ADDR), ("BAR0 is mapped into the guest\n"));
+        tstVfioKrnlDevSetGone(pDev, false);
+        u32 = tstPdmPciCfgRead(0, TST_PCI_DEVFN, VBOX_PCI_COMMAND, 2);
+        RTTESTI_CHECK_MSG(!(u32 & fActive), ("command register %#RX32\n", u32));
+    }
+    tstFixtureTeardown();
+}
+
+
 int main()
 {
     RTTEST hTest;
@@ -9538,6 +9589,7 @@ int main()
     tstHostAddress();
     tstHostAddressOrder();
     tstCmdRegOrder();
+    tstCmdRegDeviceRefuses();
     tstResetFallback();
     tstTrappedAccessMappingGone();
     tstDuplicateCaps();
