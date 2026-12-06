@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-04
+Updated: 2026-12-06
 
 ## Where things are
 
@@ -2316,6 +2316,28 @@ Windows with the device of two functions (runs 445 and 446), see "The
 device which goes at that moment". From run 446 on such a run checks
 by itself that the programs have the address sanitizer in them.
 
+**The other parts on that head** (runs 447 and 448, 2026-12-05,
+`pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e`, the whole tree built
+with the sanitizers, both for finding out). Run 447 has the nine parts
+with the Linux guest which had not run that way on this head: the
+drive, the device of two functions, the device with four gigabytes of
+memory, the graphics card of the emulator, an error of the device with
+one function and with two, the device of two functions and the drive
+behind a switch unplugged on the host, and the drive with four
+gigabytes of memory on a host of 39 bits of physical address. 526
+checks pass, none fails, 2 are left out as before (the plugging in
+after an error, which the emulated port does not do). Run 448 has
+Windows with the drive, with the drive and an audio controller, and
+with the drive with four gigabytes of memory on a host of 39 bits: 281
+pass, none fails, 1 is left out as before (Windows has no driver for
+the audio controller). The sanitizers wrote nothing in either, no file
+in any of fifteen places, and the check that the programs have the
+address sanitizer in them passes in thirteen: every part but the two
+which only run the scripts for a machine with real hardware, which
+start their VM another way. With runs 445 and 446 every part the
+flavor `allsim` has, sixteen, has run with the sanitizers on the head
+of 2026-12-04.
+
 ### An error of the device, in the simulation (2026-11-24)
 
 What VirtualBox does when the host reports an error of a device it has
@@ -4441,6 +4463,133 @@ and an error of the device, after which it is held on to.
   [HWTEST.md](HWTEST.md), part H, has a step for a machine with real
   hardware, a cable pulled while the VM goes away.
 
+### A reading of the whole device for security (2026-12-05)
+
+Every change since the middle of November had a reader of its own.
+Nobody had read the device as a whole as it is now, 7600 lines, with
+what the changes do to each other. Before the hardware test two
+readers who wrote none of it read all of it, each with one question,
+and neither was given an answer to confirm:
+
+- What comes from the guest or from the device: the config space, the
+  capability lists, MSI and MSI-X, the BARs and the ROM, the memory of
+  the guest for the device. Both count as hostile here, the guest and
+  a device on a cable.
+- Threads, locks and lifetimes: the watcher thread, the slot, what is
+  asked of an EMT, a device which goes and comes, the end of a VM.
+
+Each finding was checked against the code before anything was changed.
+
+**What they found right.** No array is indexed by something the guest
+or the device says without a check, no size from the device gets to
+memory unchecked, and no count overflows on the way; both parsers of
+capability lists end on every list; the table of MSI-X is where the
+device says only if that is inside its BAR, and its pages are never
+mapped into the guest. A file descriptor is closed by the destructor
+only and gets another device by having it put on its number; mapped
+device memory is replaced in place and not unmapped. The lock of the
+slot is taken before the PCI lock everywhere. A device which is held
+on to after an error is let go of in a bounded time on every path.
+Nothing is asked of an EMT once the VM is off, and Main calls the
+device without its own lock and waits for its callers before the VM is
+powered off.
+
+**What was changed**, six commits, each with its test:
+
+| Commit | What the device does now |
+|--------|--------------------------|
+| "config space accesses of other sizes than one, two and four bytes" | An access to the config space through the MCFG region gets to a device with the size it has. The passthrough device and the port with the hot-plug capable slot answer one of more than four bytes at once, a read with all bits set, a write with nothing done |
+| "a write to the command register which the device does not take" | When the write to the device fails, the guest gets no decoding and no bus mastering it did not have: no BAR is mapped for the guest which the device does not decode as far as the device model knows |
+| "the size of the ROM of a device which is there when the VM is built" | The ROM is copied into memory of the VM process. Its size has to be one a configured layout can have: a power of two, a multiple of the page size, 256 MB at most. Another size is refused with a message when the VM is built |
+| "a notification of the host about a device which is just being put into the slot" | The watcher thread is woken whenever a function goes out of service; who puts a device into the slot empties the eventfds and counts the device as another one first; the thread takes a notification and notes down which device it is about with the lock of the slot held; and it starts its work when the constructor is done |
+| "the MSI-X table of the guest stays for the life of the instance" | The table and the pending bits the guest gets are allocated once for a function and freed by the destructor, a device which is put in starts them over, and the handler of the trapped pages goes by the layout the VM was built from |
+| "the destructor lets go of mapped device memory before it closes the device" | Ordinary memory takes the place of mapped device memory before the file of the device is closed, so the host has its device when the VM is destroyed and not when the process ends. The destructor checks the versions first |
+
+Two of them are about defects of this work, and what these were is
+said here. The MSI-X table and the pending bits were freed and
+allocated anew each time a device was put into the slot. Nobody waits
+for an access of the guest to their pages which is on its way when the
+device before goes: the guest loses its mappings, which keeps new
+accesses away and not one which got to the handler before, and the
+handlers of this device run without a lock. Such an access, on another
+virtual CPU, could read or write memory which had been freed a moment
+ago. It takes two virtual CPUs, a device which is put in again, and a
+thread which stays off its processor for a millisecond at the wrong
+place. The other one: an error the host reported of a device while it
+was being put in, its first function in and the second on its way, was
+dropped when the device before had been taken out by the management,
+and the device stayed in service.
+
+**The tests, and what they show on the device as it was.** The
+testcase has five tests more, 71 and four random ones, and its fixture
+checks after every test that no device memory is left mapped when the
+VM is gone. Run 449 is the first build, with the sanitizers: all pass,
+no report. Run 450 is the same tests with the device as it was, in a
+run which is to fail:
+
+| Test | On the device as it was |
+|------|-------------------------|
+| "Hot-plug slot: a device is put in while the guest is at the MSI-X table": twelve threads play virtual CPUs at the table and the pending bits while the device is taken out and put in, 2000 times | the address sanitizer reports a use of freed memory: the pending bits, read by one of the threads after the device was put in again. By its own checks the test does not fail there; it takes the sanitizer to see it |
+| "Hot-plug slot: an error of a device which is just being put into the slot" | fails in each of three rounds: both functions stay in use and the slot tells of a card |
+| "Command register, the device doesn't take the write" | fails: the BAR is mapped into the guest |
+| "ROM of a size which is not passed through" | fails for both sizes which are to be refused |
+| The check of the fixture | fails after every test which ends with a mapped BAR, 111 times |
+
+The test of the sizes of config space accesses was not run on the
+device as it was.
+
+**The reading of the change.** A third reader, who had written none of
+it and read neither report, went through the six changes and their
+tests. All six do what they say, and nothing which worked is broken.
+One thing was left in the first version: the watcher thread took the
+notification and looked at the number of the device after it, two
+statements with nothing between them and whoever puts a device in, so
+that in a window of a few instructions what the device before had left
+could be taken for a notification about the new one, which would have
+gone out for it. The thread does the two with the lock of the slot
+held now, which whoever puts a device in holds from before the
+eventfds are emptied until the device is in service. The reader also
+found that the last check of the test with the twelve threads was left
+out without a word once the stand-in for PDM had kept its 256
+interrupts, which it had after about 250 rounds; that the port answered a
+write of more than four bytes at once and not a read; and that the
+fixture left ordinary memory behind for each BAR. All of it is in the
+second version (run 451: 75 pass, no report). What came of that
+report was not read by a reader again.
+
+**Where it is.** The six commits are the same change on all three
+lines. They are on branches of their own until the simulation has run
+with them, `scratch/secread-v1` @ `d3c17b14`, `scratch/secread-72`
+@ `815b0edb`, `scratch/secread-71` @ `8e2219ab`, and merged for the
+lines with the KVM backend, `scratch/secread-72kvm` @ `b3b0ae5f` and
+`scratch/secread-71kvm` @ `1c98a956`; the branches of the merge
+requests are moved to exactly these commits then.
+
+**What is left**, noted by the readers and not changed:
+
+- A memory BAR which is smaller than a page is trapped as a page. A
+  guest which puts such a BAR at an address which is not a multiple of
+  the page size does not get it mapped; nothing else comes of it. A
+  graphics card has no such BAR; some controllers on the same cable
+  may.
+- The device relies on the kernel for refusing a host without
+  interrupt remapping and does not look at the setting which makes the
+  kernel go on without it (`allow_unsafe_interrupts`).
+  [INSTALL.md](INSTALL.md) says that it must not be set; the checklist
+  script does not look at it yet.
+- Between a function going out of service and an EMT taking the
+  mappings from the guest, the guest writes to ordinary memory which
+  took the place of the BARs. That is dropped when the EMT gets to it,
+  which is a matter of one hand-over of the two locks as a rule.
+- An EMT which passes an INTx interrupt on holds the lock of the slot
+  while it waits for the PCI lock, and the watcher thread waits that
+  long; the time a guest gets for letting go of a device starts when
+  the attention button was pressed, which needs the PCI lock once.
+  Both waits end with whoever holds the lock.
+- If the interrupt thread does not answer in its five seconds while
+  the interrupts are being switched off, the device and the thread
+  disagree about the mode until the guest picks another one.
+
 ### The issue with upstream, 2026-11-23
 
 The work is made known to upstream since 2026-11-23: issue 999 in the
@@ -5738,6 +5887,15 @@ harness since WP5, saved states since the fourth part of WP6.
    for a machine with real hardware has the change (run 321), and the
    simulation has fetched and used that build (run 322). Nothing is
    left of this.
+9. From 2026-12-05, see "A reading of the whole device for security":
+   two readers read all of the device as it is, one for what comes
+   from the guest and the device and one for threads, locks and
+   lifetimes. Six commits came of it, each with its test, read by a
+   third reader and built with the sanitizers (runs 449 to 451). Left:
+   the simulation with them (runs 452 and following), then the
+   branches of the merge requests are moved to them and a machine with
+   real hardware gets a build of that. What the readers noted and what
+   was not changed is listed there.
 
 ## Decisions
 
@@ -5955,6 +6113,13 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-05 | Four rounds of the phase are in the part `plughost`; the six stay in a part to ask for, `offhost` | Every run with a change to the code has them then, for about 400 seconds. The rounds after the fourth went as the fourth in five runs |
 | 2026-12-05 | The part `plughost` is run on the 7.1 line with the KVM backend (run 444) and once with the whole tree built with the sanitizers (run 445), both without a change to the code | The phase had run on two of the three lines. And what the last two changes to the device are about, a thread which lets go of a device while the VM is destroyed and a device held on to after an error, had been with the sanitizers in the testcase only, whose stand-in for PDM is not PDM; no part about the hot-plug of the host or about an error had run with them in a VM |
 | 2026-12-05 | A run with the sanitizers checks by itself that the VM process and VBoxSVC have the address sanitizer in them (meta `4532b14`), and Windows with the device of two functions is run that way once (run 446) | Such a run told that its programs have the sanitizers by how its tree was built only, which is a conclusion and not something seen in the run. And of what the simulation has, Windows with a device of two functions is nearest to what this is for; it had not run with the sanitizers, and Windows with the drive alone had last on the head of 2026-11-24 |
+| 2026-12-05 | The whole device is read before the hardware test by two readers who wrote none of it, one for what comes from the guest and from the device, one for threads, locks and lifetimes, and every finding is checked against the code before anything is changed | Each change had its reader; what the changes do to each other nobody had read, and the device is what a hostile guest and a hostile device on a cable get to. Two readers with one question each read the whole file each, where one with both questions would have read it thinner |
+| 2026-12-05 | What the readers found is changed in six commits, each with its test, and the tests are run on the device as it was (run 450). The one about the sizes of config space accesses is not among those: the tree of that run has that change | The rule of 2026-11-11 for a fix. Run 450 shows the use of freed memory with the address sanitizer and four other failures, see "A reading of the whole device for security" |
+| 2026-12-05 | The MSI-X table of the guest is allocated once and the handler goes by the layout the VM was built from, where an access which is on its way could have been waited for instead | Waiting takes a lock in every access of the guest to the trapped pages, or all EMTs gathered for putting a device in. Memory which stays makes a late access harmless without either |
+| 2026-12-06 | The watcher thread takes a notification and notes down which device it is about with the lock of the slot held | The first version looked at the number of the device after taking the notification, which the reader of the change found to leave a window of a few instructions. With the lock the two are one step for whoever puts a device in; the thread needs that lock a moment later anyway |
+| 2026-12-06 | The six commits are on branches of their own first, and the branches of the merge requests are moved to them when the simulation has run with them (runs 452 and following) | They change the watcher thread, the putting in of a device and the destructor. The testcase has all of that; the simulation has it with a kernel, and the branches of the merge requests are what a machine with real hardware fetches |
+| 2026-12-06 | What the readers noted and what is not changed stays for after the hardware test: a memory BAR smaller than a page, the setting of the host about interrupt remapping which the device does not look at, and three waits | None is a way into the VM process or into the host; each is bounded, or a matter of how the host is set up. They are listed in the section |
+| 2026-12-06 | Upstream is told of two things read in its code on 2026-12-03: where the EFI firmware puts large regions, and the set-up of the PCI buses for BIOS firmware, the second once it was shown with the code of upstream alone | Who this is for said yes to both on 2026-12-06. Neither is a matter of security. The first shows in the runs; the second was read only so far |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6351,5 +6516,10 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 444 | `pci-passthrough-hotplug-7.1-kvm` @ `2a7823a8` | sim with the part plughost, strict for the Linux guest | passed | 31 minutes, Intel Xeon 6975P-C. The phase `offremove` on the 7.1 line with the KVM backend, which had not had it: 128 checks pass, none fails, 1 is left out as before (the plugging in after an error). The 24 checks of the phase pass: the function is taken out of service while the VM is being destroyed in two rounds and with the VM off and not yet being destroyed in one, the port is told 35 to 39 ms after the VM began to be destroyed, and in the fourth round the destructor closes the device. The three phases after it go as before (16, 24 and 9 checks). The part took 841 seconds. With this run the phase has run on all three lines |
 | 445 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the part plughost, the whole tree built with the sanitizers, exploring | passed | 31 minutes, Intel Xeon 6975P-C. 130 checks pass, none fails, 1 is left out as before, and the sanitizers wrote nothing, no file, on the runner and in the machine standing in for a host. The first VMs with the sanitizers on the head with the change about the end of a VM, and the first time the phases about the hot-plug of the host and about an error of the device ran with them: the host asks for its device in the moment a VM is powered off or destroyed (four rounds, the port told 38 to 41 ms after the VM began to be destroyed in three), the device is unplugged on the host and put back, and it is held on to after an error. The build took 11 minutes 32 seconds and the part 797 seconds |
 | 446 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the parts win and mfwinhost, the whole tree built with the sanitizers, exploring | passed | 41 minutes, Intel Xeon Platinum 8573C. All 180 checks pass, none is left out, and the sanitizers wrote nothing, no file, on the runner with the Linux guest, on the runner with Windows and in the machine standing in for a host. Windows Server 2025 with the device of two functions in the hot-plug capable slot, VBoxSVC and the VM process built with both sanitizers: 90 checks in that part, the device taken out when asked, put in, taken by force, unplugged from the host and plugged in again, and held on to after each of the two errors of the host. The first run with the check that the library of the address sanitizer is mapped into the VM process and into VBoxSVC (meta `4532b14`), which passes in all three places. The build took 15 minutes 10 seconds, the installation of Windows 447 seconds and the part 484 seconds |
+| 447 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | sim with the parts simhost, mfhost, barhost, vgahost, errhost, mferrhost, mfplughost, swplughost and pmrhost39, the whole tree built with the sanitizers, exploring | passed | 119 minutes, Intel Xeon 6975P-C. 526 checks pass, none fails, 2 are left out as before (the plugging in after an error, with the device of two functions and behind the switch). The parts with the Linux guest which had not run with the sanitizers on the head with the change about the end of a VM. The sanitizers wrote nothing, no file, on the runner and in each of the nine machines standing in for a host; the check that the library of the address sanitizer is mapped passes in eight places, all but the two parts which run the scripts for real hardware |
+| 448 | `pci-passthrough-hotplug-7.2-kvm` @ `68ff1d2e` | winsim with the parts win, winhost, hdawinhost and pmrwinhost39, the whole tree built with the sanitizers, exploring | passed | 67 minutes, Intel Xeon 6975P-C. 281 checks pass, none fails, 1 is left out as before (Windows has no driver for the audio controller). Windows with the drive, with the drive and an audio controller, and with the drive with four gigabytes of memory on a host of 39 bits of physical address, VBoxSVC and the VM process built with both sanitizers. They wrote nothing, no file in five places, and the check of the library passes in all five. The flavor is `winsim` so that the run could go next to run 447 |
+| 449 | `scratch/secread` @ `cc1c08ae` | sanitize | passed | 13 minutes, Intel Xeon Platinum 8573C. The six changes which came of the reading of the whole device, see "A reading of the whole device for security", in one commit for a first build: it builds without a warning for the files of the device, and 75 pass (71 tests and four random ones, the random tests in full length), no report. The new test with the guest at the MSI-X table did 2000 rounds of taking the device out and putting it in, with 8.3 million accesses of twelve threads meanwhile |
+| 450 | `scratch/secread-old` @ `fd265ea4` | sanitize, to fail | passed (the testcase fails, as it is to) | 9 minutes, AMD EPYC 9V45. The new tests with the device as it was, but for the check of the size of a config space access. 50 tests fail and 20 pass before the address sanitizer ends the testcase in the test with the guest at the MSI-X table: a use of freed memory, the pending bits read by a thread which plays a virtual CPU after the device was put in again. The test of an error while a device is put in fails in each of its three rounds, the device stays in service; the tests of the command register and of the size of the ROM fail; and the new check of the fixture finds device memory mapped after the VM is gone in every test which ends with a mapped BAR, 111 times |
+| 451 | `scratch/secread` @ `1e0fb859` | sanitize | passed | 13 minutes, AMD EPYC 7763. The second version, after the reading of the change: the watcher thread takes a notification with the critical section of the slot held, the port answers a read of more than four bytes at once, and four things in the testcase. 75 pass, no report; 2000 rounds and 21.9 million accesses in the test with the guest at the MSI-X table. This tree is what the six commits come to |
 
 Run numbers are those GitHub shows for the `build` workflow.
