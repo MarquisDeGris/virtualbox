@@ -9435,6 +9435,71 @@ static void tstHostAddressOrder(void)
 }
 
 
+/**
+ * An access to the config space through the MCFG region gets to the bus and
+ * to the device with the size it has.  Nothing but one, two and four bytes is
+ * read or written: an access of another size comes back at once and changes
+ * nothing, for the device and for the port with the hot-plug capable slot.
+ */
+static void tstCfgAccessSizes(void)
+{
+    RTTestISub("Config space accesses of other sizes than 1, 2 and 4 bytes");
+
+    TSTVFIODEVCFG Model;
+    tstModelInitDefault(&Model);
+    PTSTVFIODEV pDev        = NULL;
+    PPDMDEVINS  pDevInsPort = NULL;
+    PPDMDEVINS  pDevInsDev  = NULL;
+    int rc = tstSlotFixtureSetup(&Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    if (RT_SUCCESS(rc))
+    {
+        tstSlotGuestEnableDevice();
+        RTTESTI_CHECK(tstSlotGuestReachesDevice(pDev));
+
+        static unsigned const s_acbAccess[] = { 5, 8, 16, 255, 256, 512, _1K };
+        static uint32_t const s_aoffRegs[]  = { VBOX_PCI_VENDOR_ID, VBOX_PCI_COMMAND, VBOX_PCI_BASE_ADDRESS_0, TST_MSI_CAP_OFF,
+                                                TST_EXP_CAP_OFF, TSTPORT_SLTCTL, 0xfc };
+        static uint8_t        s_abBuf[_1K];
+        RTGCPHYS const        aGCPhysCfg[2] =
+        {
+            TSTPDM_MCFG_BASE + ((RTGCPHYS)TSTPORT_SEC_BUS << 20),   /* The device in the slot. */
+            TSTPDM_MCFG_BASE + ((RTGCPHYS)TSTPORT_DEVFN << 12)      /* The port. */
+        };
+        uint32_t              aau32Before[2][64];
+        for (unsigned iWho = 0; iWho < RT_ELEMENTS(aGCPhysCfg); iWho++)
+            for (unsigned i = 0; i < RT_ELEMENTS(aau32Before[0]); i++)
+            {
+                aau32Before[iWho][i] = 0;
+                RTTESTI_CHECK_RC(tstPdmPhysRead(aGCPhysCfg[iWho] + i * 4, &aau32Before[iWho][i], sizeof(uint32_t)), VINF_SUCCESS);
+            }
+
+        /* What comes back for such an access is up to the bus.  It has to come back, and to leave things as they are. */
+        for (unsigned iWho = 0; iWho < RT_ELEMENTS(aGCPhysCfg); iWho++)
+            for (unsigned iReg = 0; iReg < RT_ELEMENTS(s_aoffRegs); iReg++)
+                for (unsigned iSize = 0; iSize < RT_ELEMENTS(s_acbAccess); iSize++)
+                {
+                    memset(s_abBuf, 0xa5, sizeof(s_abBuf));
+                    tstPdmPhysRead(aGCPhysCfg[iWho] + s_aoffRegs[iReg], s_abBuf, s_acbAccess[iSize]);
+                    memset(s_abBuf, 0, sizeof(s_abBuf));
+                    tstPdmPhysWrite(aGCPhysCfg[iWho] + s_aoffRegs[iReg], s_abBuf, s_acbAccess[iSize]);
+                }
+
+        for (unsigned iWho = 0; iWho < RT_ELEMENTS(aGCPhysCfg); iWho++)
+            for (unsigned i = 0; i < RT_ELEMENTS(aau32Before[0]); i++)
+            {
+                uint32_t u32 = 0;
+                RTTESTI_CHECK_RC(tstPdmPhysRead(aGCPhysCfg[iWho] + i * 4, &u32, sizeof(u32)), VINF_SUCCESS);
+                if (u32 != aau32Before[iWho][i])
+                    RTTestIFailed("%s: config space offset %#x is %#RX32, was %#RX32\n",
+                                  iWho == 0 ? "device" : "port", i * 4, u32, aau32Before[iWho][i]);
+            }
+        RTTESTI_CHECK(tstSlotGuestReachesDevice(pDev));
+        RTTESTI_CHECK(tstVfioKrnlGetViolationCount() == 0);
+    }
+    tstFixtureTeardown();
+}
+
+
 int main()
 {
     RTTEST hTest;
@@ -9451,6 +9516,7 @@ int main()
     tstMsiSmallLayout();
     tstMsiMasking();
     tstCfgWriteWidths();
+    tstCfgAccessSizes();
     tstCapsDescending();
     tstCapsLoop();
     tstExtCapsLoop();

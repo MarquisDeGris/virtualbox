@@ -3966,12 +3966,20 @@ static void ich9pcibridgeR3SlotReset(PPDMDEVINS pDevIns)
 
 /**
  * @callback_method_impl{FNPCICONFIGREAD,
- *      Port with a hot-plug capable slot: nothing special about reading.}
+ *      Port with a hot-plug capable slot: nothing special about reading, but
+ *      for the size.}
  */
 static DECLCALLBACK(VBOXSTRICTRC) ich9pcibridgeR3SlotConfigRead(PPDMDEVINS pDevIns, PPDMPCIDEV pPciDev,
                                                                 uint32_t uAddress, unsigned cb, uint32_t *pu32Value)
 {
-    RT_NOREF(pDevIns, pPciDev, uAddress, cb, pu32Value);
+    RT_NOREF(pDevIns, pPciDev, uAddress);
+
+    /* There is nothing to read but one, two or four bytes, see ich9pcibridgeR3SlotConfigWrite(). */
+    if (RT_UNLIKELY(cb > sizeof(*pu32Value)))
+    {
+        *pu32Value = UINT32_MAX;
+        return VINF_SUCCESS;
+    }
     return VINF_PDM_PCI_DO_DEFAULT;
 }
 
@@ -3985,7 +3993,11 @@ static DECLCALLBACK(VBOXSTRICTRC) ich9pcibridgeR3SlotConfigWrite(PPDMDEVINS pDev
                                                                  uint32_t uAddress, unsigned cb, uint32_t u32Value)
 {
     Assert(pPciDev == pDevIns->apPciDevs[0]);
-    Assert(cb <= 4);
+
+    /* There is nothing to write but one, two or four bytes.  An access through the
+       MCFG region gets here with the size it has, whatever that is. */
+    if (RT_UNLIKELY(cb > sizeof(u32Value)))
+        return VINF_SUCCESS;
 
     /*
      * The guest gets here with the PCI lock held.  A reset of the VM and
