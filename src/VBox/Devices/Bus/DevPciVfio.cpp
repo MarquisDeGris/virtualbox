@@ -1852,6 +1852,19 @@ static int pciVfioSetupRom(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCIDEV pPciDev,
         && RegionInfo.size == 0)
         return VINF_SUCCESS;
 
+    /*
+     * The ROM is copied into memory of this process, as much of it as the device
+     * says it has.  The size has to be one a layout can have, which is what a
+     * VM starting without the device is built from, see pciVfioFunLayoutFromCfg().
+     */
+    if (   RegionInfo.size
+        && (   !RT_IS_POWER_OF_TWO(RegionInfo.size)
+            || (RegionInfo.size & GUEST_PAGE_OFFSET_MASK)
+            || RegionInfo.size > _256M))
+        return PDMDevHlpVMSetError(pDevIns, VERR_NOT_SUPPORTED, RT_SRC_POS,
+                                   N_("The ROM of the PCI device has a size which can't be passed through (%#RX64 bytes)"),
+                                   (uint64_t)RegionInfo.size);
+
     pFun->offRom = RegionInfo.offset;
     pFun->cbRom  = RegionInfo.size;
 

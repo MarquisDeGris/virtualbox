@@ -9551,6 +9551,38 @@ static void tstCmdRegDeviceRefuses(void)
 }
 
 
+/**
+ * The ROM of a device is copied into memory of the VM process, as much of it
+ * as the device says it has.  A device whose ROM has a size no layout can
+ * have is not passed through.
+ */
+static void tstRomSize(void)
+{
+    RTTestISub("ROM of a size which is not passed through");
+
+    static TSTVFIODEVCFG  s_Model; /* Too big for the stack. */
+    static uint64_t const s_acbRom[] = { _64K, _64K + _4K, _512M };
+    for (unsigned iVariant = 0; iVariant < RT_ELEMENTS(s_acbRom); iVariant++)
+    {
+        tstModelInitDefault(&s_Model);
+        s_Model.aRegions[VFIO_PCI_ROM_REGION_INDEX].cb     = s_acbRom[iVariant];
+        s_Model.aRegions[VFIO_PCI_ROM_REGION_INDEX].fFlags = VFIO_REGION_INFO_FLAG_READ;
+        PTSTVFIODEV pDev = NULL;
+        int rc = tstFixtureSetup(&s_Model, 1, &pDev, NULL);
+        if (iVariant == 0)
+            RTTESTI_CHECK_MSG(RT_SUCCESS(rc), ("ROM of %#RX64 bytes: %Rrc - %s\n", s_acbRom[iVariant], rc, tstPdmGetLastError()));
+        else
+        {
+            RTTESTI_CHECK_MSG(rc == VERR_NOT_SUPPORTED,
+                              ("ROM of %#RX64 bytes: %Rrc - %s\n", s_acbRom[iVariant], rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(strstr(tstPdmGetLastError(), "ROM") != NULL,
+                              ("ROM of %#RX64 bytes, the message: %s\n", s_acbRom[iVariant], tstPdmGetLastError()));
+        }
+        tstFixtureTeardown();
+    }
+}
+
+
 int main()
 {
     RTTEST hTest;
@@ -9590,6 +9622,7 @@ int main()
     tstHostAddressOrder();
     tstCmdRegOrder();
     tstCmdRegDeviceRefuses();
+    tstRomSize();
     tstResetFallback();
     tstTrappedAccessMappingGone();
     tstDuplicateCaps();
