@@ -4605,6 +4605,39 @@ static void pciVfioFunHeldIrqsOff(PCVFIOPCIFUN pFun)
 
 
 /**
+ * Puts ordinary memory into the place of the device memory of a function
+ * which is mapped into this process and through that into the guest.  The
+ * addresses stay valid for everybody who refers to them, and the device is
+ * not kept in use by a mapping any more.
+ *
+ * @returns Whether a mapping of device memory is left because it could not be
+ *          replaced.
+ * @param   pThis       The VFIO PCI device instance.
+ * @param   pFun        The function.
+ */
+static bool pciVfioFunDevMemLetGo(PVFIOPCI pThis, PCVFIOPCIFUN pFun)
+{
+    bool fDevMemLeft = false;
+    for (uint32_t iBar = 0; iBar < RT_ELEMENTS(pFun->aBars); iBar++)
+    {
+        PCVFIOPCIBAR pBar = &pFun->aBars[iBar];
+        if (pBar->pvMmio)
+        {
+            void *pv = mmap((void *)pBar->pvMmio, pBar->cbRegion, PROT_READ | PROT_WRITE,
+                            MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1 /*fd*/, 0 /*offset*/);
+            if (pv == MAP_FAILED)
+            {
+                LogRel(("VFIO#%d.%u: Failed to replace the mapping of BAR%u (%d), the device stays in use by it\n",
+                        pThis->iInstance, pFun->uPciFun, iBar, errno));
+                fDevMemLeft = true;
+            }
+        }
+    }
+    return fDevMemLeft;
+}
+
+
+/**
  * Takes a function out of service and lets go of the device, because the host
  * wants it back or because it reported an error it can't recover from.
  *
@@ -4711,22 +4744,7 @@ static void pciVfioFunSetGone(PVFIOPCI pThis, PVFIOPCIFUN pFun, const char *pszW
 static void pciVfioFunLetGo(PVFIOPCI pThis, PVFIOPCIFUN pFun, bool fHold)
 {
     /* The device memory mapped into this process and through that into the guest. */
-    bool fDevMemLeft = false;
-    for (uint32_t iBar = 0; iBar < RT_ELEMENTS(pFun->aBars); iBar++)
-    {
-        PCVFIOPCIBAR pBar = &pFun->aBars[iBar];
-        if (pBar->pvMmio)
-        {
-            void *pv = mmap((void *)pBar->pvMmio, pBar->cbRegion, PROT_READ | PROT_WRITE,
-                            MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1 /*fd*/, 0 /*offset*/);
-            if (pv == MAP_FAILED)
-            {
-                LogRel(("VFIO#%d.%u: Failed to replace the mapping of BAR%u (%d), the device stays in use by it\n",
-                        pThis->iInstance, pFun->uPciFun, iBar, errno));
-                fDevMemLeft = true;
-            }
-        }
-    }
+    bool fDevMemLeft = pciVfioFunDevMemLetGo(pThis, pFun);
 
     /* For holding on to the device its file gets a second number before it loses the first. */
     bool fHeld = false;
@@ -6155,6 +6173,7 @@ static DECLCALLBACK(void) pciVfioPowerOff(PPDMDEVINS pDevIns)
  */
 static DECLCALLBACK(int) pciVfioDestruct(PPDMDEVINS pDevIns)
 {
+    PDMDEV_CHECK_VERSIONS_RETURN_QUIET(pDevIns);
     PVFIOPCI pThis = PDMDEVINS_2_DATA(pDevIns, PVFIOPCI);
 
     /* A VM whose construction failed is destroyed without having been powered off. */
@@ -6193,6 +6212,14 @@ static DECLCALLBACK(int) pciVfioDestruct(PPDMDEVINS pDevIns)
 
         if (pFun->iFdVfio != -1)
         {
+            /* The device memory which is mapped into this process keeps the device in use
+               as its file does.  Ordinary memory takes its place, as for a function which
+               goes out of service: the addresses stay valid for a VM which is destroyed
+               after its devices, and the host has the device when its file is closed. */
+            if (   !pFun->fGone
+                || pFun->fDevMemLeft)
+                pciVfioFunDevMemLetGo(pThis, pFun);
+
             /* Detach the address space if the function got attached to one. */
             if (pFun->fIoasAttached)
             {
