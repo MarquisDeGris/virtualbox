@@ -589,6 +589,19 @@ jobs:
             tail -4 build-iprt-tests.log
           fi
           run_tc tried  tstRTInlineAsm    $rt/tstRTInlineAsm.cpp "$bin"
+          # As a whole it fails on the runners: its part about CPUID does not
+          # agree with what the virtual processor of a runner tells (runs 470
+          # and 471).  Its part "Math" has the checks for the function, and
+          # that part counts on a tree which has the function.
+          tclog="$GITHUB_WORKSPACE/test-tc-tstRTInlineAsm.log"
+          if [ -e "$tclog" ] && grep -q 'ASMMultU64ByU32DivByU64' "$rt/tstRTInlineAsm.cpp"; then
+            if grep -q '^tstRTInlineAsm: Math  *: PASSED$' "$tclog"; then
+              echo "TESTCASE tstRTInlineAsm, its part Math: passed (counts)"
+            else
+              echo "TESTCASE tstRTInlineAsm, its part Math: FAILED"
+              echo "tstRTInlineAsm (its part Math)" >> testcases-failed
+            fi
+          fi
           rm -rf "$work"
 
       - name: Command line checks
