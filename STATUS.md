@@ -4623,7 +4623,8 @@ commits since 2026-12-11: `pci-passthrough-hotplug-v1` @ `d3c17b14`,
 `-7.2` @ `815b0edb`, `-7.1` @ `8e2219ab`, and merged for the lines
 with the KVM backend, `-7.2-kvm` @ `b3b0ae5f` and `-7.1-kvm` @
 `1c98a956`. What upstream has since October was merged on top of three
-of them the same day, see the section after this one. The runs with
+of them the same day, and the two for 7.1 got the two small changes of
+it which matter there, see the section after this one. The runs with
 the six commits:
 
 | Line | Runs |
@@ -4705,12 +4706,39 @@ the merge were built and run on branches of their own (runs 463 to
 The simulation was not run again on the development line for this:
 what the merge brings there is a library a Linux build does not use.
 
-The 7.1 lines stay as they are. Upstream gave its 7.1 branch none of
-this, and of what the 7.2 branch got, the two small fixes are what the
-rule for that line asks to be tried (see "The 7.1 line and what the 7.2
-line received after it"). They do not apply as they are: the makefile
-of IPRT and one of its testcases differ between the lines. Not done
-yet; it is a change by hand to five files, with a testcase of its own.
+Upstream gave its 7.1 branch none of this. Of what the 7.2 branch got,
+the two small fixes are what the rule for that line asks to be tried
+(see "The 7.1 line and what the 7.2 line received after it"), and they
+were taken over the same day: two commits on
+`pci-passthrough-hotplug-7.1` (`d7990d14`), merged into the branch with
+the KVM backend (`47236edc`), and the same two on `backports-7.1`
+(`e29d3e2f`), which has nine commits with them.
+
+- What did not apply as it is: three lists in the makefile of IPRT,
+  for the ring-0 driver on 32-bit ARM and on SPARC, which on 7.1 do not
+  have the older function with the 32-bit divisor and are left without
+  the new one too; and the lines with the revision of three files,
+  which stay as they are on 7.1.
+- The rest was compared with upstream's two commits line by line and
+  is the same. No reader went over it besides: it is upstream's code as
+  it is.
+- Runs 470 and 471 (`tests`, on branches of their own first): both
+  lines build, the testcase of the device passes with its 75, no
+  warning of the compiler for the files which changed.
+- The testcase of IPRT for inline assembly, `tstRTInlineAsm`, has the
+  checks for the new function, and the workflow builds and runs it
+  since these runs. Its part "Math", where those checks are, passes in
+  both. The testcase as a whole reports one error in both, in its part
+  about CPUID, which does not agree with what the virtual processor of
+  a runner tells: on one runner about the APIC id in a leaf of AMD
+  which that Intel processor answers, on the other about the second
+  topology leaf read twice. That part is upstream's as it is and has
+  nothing of the change; from the next run on the workflow counts the
+  part "Math" and tells of the rest.
+- What no run goes through: the reference time itself. With the KVM
+  backend the VMM is made without that file, as on 7.2, and the branch
+  without the backend, where it is in the VMM, runs no VM in the
+  workflow.
 
 ### The issue with upstream, 2026-11-23
 
@@ -5276,15 +5304,19 @@ which is about code a Linux host runs was then tried on 7.1:
   a blank in a makefile. So the backend for 7.1 lacks no change which
   the one for 7.2 has, and the three changes of this work to the backend
   are on both branches.
-- The same without the passthrough work: branch `backports-7.1`, seven
+- The same without the passthrough work: branch `backports-7.1`, nine
   commits on upstream's 7.1 branch (the 25 changes, r175241, the result
   of `Console::i_saveState`, the NAT library, r175077, the size check in
-  the ACPI device, and the testcase of the guest control service), which
+  the ACPI device, the testcase of the guest control service, and since
+  2026-12-11 a multiplication and division in IPRT with the reference
+  time count of the Hyper-V interface which uses it), which
   is merge request [#3](https://github.com/MarquisDeGris/virtualbox/pull/3)
   in the fork. It builds from nothing with its first five commits (run
   256); the sixth is built as part of the branch with the KVM backend
-  (run 259), the seventh too (run 260). Who is on 7.1 and does not want the
-  passthrough work can take these alone.
+  (run 259), the seventh too (run 260), and the last two as part of
+  `pci-passthrough-hotplug-7.1` and of the branch with the KVM backend
+  (runs 470 and 471, see "What upstream has since October, merged"). Who
+  is on 7.1 and does not want the passthrough work can take these alone.
 - What has gone through what, on the branch with the KVM backend: the
   NAT library and the VirtIO network device with a VM behind NAT (runs
   258 and 259); the import of appliances with a VM exported and imported
@@ -6264,6 +6296,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-11 | What upstream has since 2026-10-20 is merged into the branches for the development line and for 7.2, after this and as a step of its own with its own runs; for 7.1 nothing of it is taken for now | It is a newer zlib on both lines, which a Linux build takes from the distribution and not from the tree, and on the 7.2 line two small fixes, to a multiplication in IPRT and to the reference time of the Hyper-V interface; none touches a file of this work, and the merges have no conflict. The two fixes do not apply to the 7.1 line as they are (the makefile of IPRT and a testcase differ), and the 7.1 branch of upstream did not get them |
 | 2026-12-11 | The checklist script tells of a host which is set to hand out devices without interrupt remapping or without an IOMMU, and counts it as a missing item; the device model is left as it is | The reading noted that the device relies on the kernel refusing and looks at neither setting. The script is what is run on a host before a device is given to a VM, it only reads, and a check there costs no code in the VM process. Whether the device should refuse to work on such a host as well is left for after the hardware test |
 | 2026-12-11 | The build which a machine with real hardware fetches is the one of run 468, from the head with the six commits of the reading and with what upstream has since October | It is what the branches are at. It was published when Windows with a device and the Linux guest with every check counting had run on that commit (runs 463 and 464), by the rule of 2026-12-04 |
+| 2026-12-11 | The two small changes upstream's 7.2 branch got in December 2026 are taken over to the 7.1 lines and to `backports-7.1`; of the testcase of IPRT which has their checks, the part with those checks counts in the workflow and the rest is told | The rule for 7.1 is to try what 7.2 gets and a Linux host runs, and these apply but for three lists of a makefile and the lines with the revisions. The testcase as a whole fails on the runners in a part which is about their virtual processor, differently on two of them, so counting it would fail runs for nothing of this work |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6684,5 +6717,7 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 467 | `scratch/up-72kvm` @ `73fdaf95` | sim with the part simhost, not strict | passed | 46 minutes, AMD EPYC 7763. The first run with the checklist script telling of a host which is set to go on without interrupt remapping or without an IOMMU (meta `f4c24eb`). All 148 checks pass, none is left out, the new one among them: with `allow_unsafe_interrupts` set for a moment in the machine standing in for a host the script says "MISSING" for it and ends with 1 |
 | 468 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | package, built with 3D acceleration | passed | 18 minutes, AMD EPYC 9V74. The package `vbox-73fdaf9596d4-3d-ubuntu2404.tar.zst`, 155 MB, of the head with the six commits of the reading and with what upstream has on the 7.2 line since October; the testcase passes in the run with its 71 tests and four random ones. Published the same hour, as runs 463 and 464 had Windows with a device and the Linux guest on that commit |
 | 469 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the parts runner and barhost, strict | passed | 36 minutes, Intel Xeon 6975P-C. All 67 pass, the numbers of run 435. The first run which fetches the package of run 468: the script gets the file which is listed, its VBoxManage runs, and the first test of the scripts for a machine with real hardware goes through its 15 checks with that build |
+| 470 | `scratch/bp71-reftime` @ `d7990d14` | tests | passed | 15 minutes, Intel Xeon Platinum 8573C. The 7.1 line with the two small changes upstream's 7.2 branch got in December 2026, on a branch of its own first: it builds, the testcase of the device passes with its 75, no warning for the files which changed. The first run in which the workflow builds and runs `tstRTInlineAsm`: its part "Math", with the checks for the new function, passes; the testcase reports one error, in its part about CPUID ("ASMGetApicIdExt8000001E() -> 0x0 vs ASMGetApicId() -> 0x3"), which is about the virtual processor of the runner |
+| 471 | `scratch/bp71-reftime-kvm` @ `47236edc` | tests | passed | 15 minutes, Intel Xeon 6975P-C. The same merged into the 7.1 line with the KVM backend: it builds, 75 pass, no warning. `tstRTInlineAsm`: the part "Math" passes; one error in the part about CPUID here too, another one (leaf 0x1f read twice: "expected 2 got 0") |
 
 Run numbers are those GitHub shows for the `build` workflow.
