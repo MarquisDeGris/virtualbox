@@ -224,6 +224,10 @@ with it which the item is there for:
 - Patches and kernel parameters which split IOMMU groups the hardware
   does not separate (`pcie_acs_override`).
 
+The checklist script tells of the first two as missing items when they
+are set. The device model does not look at them itself: it relies on
+the kernel refusing a device, which is what these settings switch off.
+
 ### What of this list was seen working
 
 The simulation (see [STATUS.md](STATUS.md)) runs with the generic kernel

@@ -67,6 +67,19 @@ if [ -r /proc/interrupts ]; then
         unsure "interrupt remapping: /proc/interrupts shows no remapped interrupt; the kernel log has a line about it (DMAR-IR or AMD-Vi). Without it the kernel does not hand out devices"
     fi
 fi
+# What makes the kernel go on without the two items above.  A host which is
+# set that way hands a device out without the protection, and the device
+# model of VirtualBox does not look at these settings: it relies on the
+# kernel refusing.
+for f in /sys/module/iommufd/parameters/allow_unsafe_interrupts /sys/module/vfio_iommu_type1/parameters/allow_unsafe_interrupts; do
+    if [ -r "$f" ] && [ "$(cat "$f")" = Y ]; then
+        bad "$f is set (allow_unsafe_interrupts): the kernel hands out devices without interrupt remapping then. It has to be off"
+    fi
+done
+f=/sys/module/vfio/parameters/enable_unsafe_noiommu_mode
+if [ -r "$f" ] && [ "$(cat "$f")" = Y ]; then
+    bad "$f is set (enable_unsafe_noiommu_mode): the kernel hands out devices without an IOMMU then. It has to be off"
+fi
 
 echo "---- KVM"
 if [ -c /dev/kvm ]; then

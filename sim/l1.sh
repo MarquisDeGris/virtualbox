@@ -154,6 +154,28 @@ else
     stage "the checklist script finds nothing missing for the drive" FAILED
 fi
 
+# The checklist script on a host which is set to go on without interrupt
+# remapping: it has to tell.  The setting is put back at once, and nothing is
+# passed through meanwhile.  In the part with the drive only.
+if [ "$WHERE" = simhost ]; then
+    unsafe_what="the checklist script tells of a host which is set to hand out devices without interrupt remapping"
+    unsafe_par=/sys/module/iommufd/parameters/allow_unsafe_interrupts
+    if [ -w "$unsafe_par" ] && [ "$(cat "$unsafe_par")" = N ]; then
+        echo Y > "$unsafe_par"
+        unsafe_out=$(sh "$SIM_DIR/../tools/pci-passthrough-check.sh" 2>&1)
+        unsafe_rc=$?
+        echo N > "$unsafe_par"
+        echo "$unsafe_out" | grep -i 'unsafe' | awk '{ print "    | " substr($0, 1, 200) }'
+        if [ "$unsafe_rc" != 0 ] && echo "$unsafe_out" | grep -q '^MISSING .*allow_unsafe_interrupts'; then
+            stage "$unsafe_what" ok
+        else
+            stage "$unsafe_what" FAILED "exit code $unsafe_rc"
+        fi
+    else
+        stage "$unsafe_what" skipped "the kernel of this machine has no such setting which could be set"
+    fi
+fi
+
 if [ ! -c /dev/kvm ]; then
     stage "VirtualBox with the drive passed through" skipped "it takes KVM"
     exit 0
