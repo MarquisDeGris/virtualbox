@@ -1890,6 +1890,107 @@ host_has_all()
     return 0
 }
 
+# The host resets the device while the guest uses it, and nobody is told.
+# That is what a host which sleeps does to a device, as far as the device
+# goes: its kernel saves the configuration registers, the device loses its
+# power and with it what its driver in the guest had set up, and the kernel
+# writes the configuration registers back when the host is awake again.  The
+# driver which has the device for VirtualBox has no part in that, and
+# VirtualBox is not told.  A reset by the word of the host (the file "reset"
+# in sysfs) does the same to the device and its registers, and it is the part
+# of a sleep there is to be had here: the machine standing in for a host has
+# its files over 9p, which does not come back from a sleep, so the sleep
+# itself is for a machine with real hardware.  The VM is not to end over it,
+# and a guest whose driver sets its device up again when it does not answer
+# has its drive again.  After that the way which is told for a host which is
+# to sleep: the device taken out of the slot with the guest asked, reset
+# while it is out, and put in again.
+phase_hostreset()
+{
+    local how bars t0 log="$VMDIR/Logs/VBox.log"
+    PHASE=hostreset
+    reset_vm
+    bind_dev || { stage "the device is bound to vfio-pci" FAILED; return; }
+    run modifyvm "$VM" --pci-attach "$HOSTADDR@0000:01:00.0" && ATTACHED=$HOSTADDR
+    run setextradata "$VM" VBoxInternal2/HostPCIHotPlug 1
+    if boot "a VM with the device in the hot-plug capable slot boots the guest"; then
+        guest_reads 1 "guest: reads from the drive in the slot"
+        how=$(cat "/sys/bus/pci/devices/$HOSTADDR/reset_method" 2> /dev/null)
+        bars=$(host_bars)
+        if [ -z "$how" ]; then
+            stage "host: resets the device while the guest uses it" skipped "the host knows no reset for $HOSTADDR by itself"
+        else
+            serial_mark
+            t0=$(date +%s)
+            echo "+ echo 1 > /sys/bus/pci/devices/$HOSTADDR/reset (the host knows: $how)"
+            if echo 1 > "/sys/bus/pci/devices/$HOSTADDR/reset"; then
+                stage "host: resets the device while the guest uses it" ok "$how"
+            else
+                stage "host: resets the device while the guest uses it" FAILED "the kernel refuses"
+            fi
+            host_bars_check "$bars" "after the host reset the device under the guest"
+            # The driver of the guest waits for an answer to what it asked
+            # for, twice as a rule, and sets the controller up again then.
+            if wait_serial 'GUEST: k: .*nvme.*timeout' 240; then
+                stage "guest: its driver finds that the controller does not answer any more" ok "$(( $(date +%s) - t0 )) s after the reset"
+            else
+                stage "guest: its driver finds that the controller does not answer any more" FAILED "no word of the kernel of the guest about it in $(( $(date +%s) - t0 )) s"
+            fi
+            serial_show 'GUEST: (k: .*nvme|REREAD)' 12
+            if [ "$(vmstate)" = running ]; then
+                stage "the VM runs on with the device reset under it" ok
+            else
+                stage "the VM runs on with the device reset under it" FAILED "it is in state '$(vmstate)'"
+            fi
+            serial_mark
+            if wait_serial "GUEST: REREAD [0-9]+ md5=$EXPECT_MD5" 180; then
+                stage "guest: has its drive again without being told, and reads from it" ok "$(( $(date +%s) - t0 )) s after the reset"
+            else
+                stage "guest: has its drive again without being told, and reads from it" FAILED "last: $(serial_new | grep -a -E 'GUEST: (REREAD|GONE|k: .*nvme)' | tail -n 1 | awk '{ print substr($0, 1, 110) }')"
+                diag
+            fi
+            check_pcistate hotplug,present,inuse
+            check_log_quiet
+        fi
+
+        # The way told for a host which is to sleep: out of the slot first,
+        # with the guest asked, and in again afterwards.
+        serial_mark
+        if VBM_TIMEOUT=120 run controlvm "$VM" unplugpci "$HOSTADDR" --timeout=60000; then
+            stage "unplugpci: the guest is asked and lets go of the device" ok
+        else
+            stage "unplugpci: the guest is asked and lets go of the device" FAILED
+            diag
+        fi
+        if wait_serial 'GUEST: GONE 1' 30; then
+            stage "guest: the drive is gone" ok
+        else
+            stage "guest: the drive is gone" FAILED
+        fi
+        check_pcistate hotplug,absent,unused
+        if [ -n "$how" ]; then
+            echo "+ echo 1 > /sys/bus/pci/devices/$HOSTADDR/reset"
+            if echo 1 > "/sys/bus/pci/devices/$HOSTADDR/reset"; then
+                stage "host: resets the device while it is out of the slot" ok
+            else
+                stage "host: resets the device while it is out of the slot" FAILED "the kernel refuses"
+            fi
+        fi
+        serial_mark
+        if run controlvm "$VM" plugpci "$HOSTADDR"; then
+            stage "plugpci puts the device into the slot again" ok
+        else
+            stage "plugpci puts the device into the slot again" FAILED
+            diag
+        fi
+        guest_reads 2 "guest: takes the device which was reset while it was out and reads from the drive"
+        check_pcistate hotplug,present,inuse
+        grep -a -c 'VFIO#' "$log" 2> /dev/null | awk '{ print "    lines of the device in the log of the VM: " $1 }'
+        guest_goes_on "the VM runs on after that" 60
+    fi
+    end_phase
+}
+
 # The device is unplugged from the host and plugged in again, as a device in
 # an enclosure on a cable is.  Not by a word to the kernel as in the phase
 # hostremove: the port the device is behind is told from outside this machine
@@ -3608,6 +3709,7 @@ if setup; then
             offremove-all) phase_offremove all ;;
             hosterror)   phase_hosterror ;;
             lostaddr)    phase_lostaddr ;;
+            hostreset)   phase_hostreset ;;
             hostplug)    phase_hostplug ;;
             hostplug-again) phase_hostplug hostplug-again ;;
             startempty)  phase_startempty ;;

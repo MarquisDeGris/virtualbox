@@ -84,7 +84,13 @@
 #      device, once with the device asleep and once with it awake: a device
 #      which is left without the addresses of its memory by that is refused
 #      when it is to go into the VM, with words which say what gets them
-#      back, and is taken when that was done.
+#      back, and is taken when that was done.  And in a third phase the host
+#      resets the device while the guest uses it, with nobody told, which is
+#      what a host which sleeps does to a device as far as the device goes
+#      (see phase_hostreset in vbox-phases.sh; the sleep itself is not to be
+#      had in this machine): the VM runs on, the driver of the guest sets
+#      its controller up again, and the device goes out of the slot and in
+#      again as it is told for a host which is to sleep.
 #
 #   2f. The same with the device of two functions of part 2b (SIM_PARTS has
 #      "mferrhost"): the kernel tells the drivers of both functions of the
@@ -238,6 +244,9 @@ finish()
         missing=1
     fi
     if has_part mferrhost && ! grep -q '^mferrhost/lostaddr: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part errhost && ! grep -q '^errhost/hostreset: ' "$STAGES"; then
         missing=1
     fi
     if has_part plughost && ! grep -q '^plughost/hostplug: ' "$STAGES"; then
@@ -1080,7 +1089,7 @@ if has_part errhost; then
     # it is told, nothing else is lost.
     note "Part 2e: an error of the device, as the kernel of the host tells of it"
     if part_simhost_prepare; then
-        run_simhost errhost hosterror,lostaddr 600 5 3300
+        run_simhost errhost hosterror,lostaddr,hostreset 600 5 3900
     fi
 fi
 
