@@ -11,3 +11,4 @@ vbox-cc3dc981fd82-3d-ubuntu2404.tar.zst 8ce796aed56ea36c4a6d1a5616cc13152481fb90
 vbox-b1136fa26e96-3d-ubuntu2404.tar.zst de4fb2ca0fc12c7e7b78b7adefb81f9cb75dca3144030876817f9d649b9f651d pci-passthrough-hotplug-7.2-kvm
 vbox-17f8e83b630c-3d-ubuntu2404.tar.zst 74fb5d1a8fd0532ab7327d4bc0ee74eb71e113316215d37e16003ba2578f4816 pci-passthrough-hotplug-7.2-kvm
 vbox-68ff1d2edd41-3d-ubuntu2404.tar.zst 075fa8aa56a8b711fa1c9752a0f7cdb4ab0edc5ef38a31b8acd9d428eda24b38 pci-passthrough-hotplug-7.2-kvm
+vbox-73fdaf9596d4-3d-ubuntu2404.tar.zst 67ca152f9510ad6007d874c8d1af72eb5890528846333d075a748964a0feb2e5 pci-passthrough-hotplug-7.2-kvm
