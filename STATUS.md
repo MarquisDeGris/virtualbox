@@ -4741,6 +4741,112 @@ the KVM backend (`47236edc`), and the same two on `backports-7.1`
   without the backend, where it is in the VMM, runs no VM in the
   workflow.
 
+### The host going to sleep with a device in a VM (2026-12-11)
+
+The plan and the hardware test name a sleep of the host (PLAN.md, the
+tier T5; HWTEST.md, part L), the latter with one sentence until today,
+about a device behind Thunderbolt, which goes away and comes back. What
+happens with a device which stays, as a card in a slot of the machine
+does, was written down nowhere, and nothing about a sleep was tried.
+This is what was read about it, and what the simulation can show.
+
+**What was read.**
+
+- `VBoxSVC` listens on the system bus for the login manager telling
+  that the host is going to sleep (`PrepareForSleep` of
+  systemd-logind). It pauses every VM which runs then, and lets those
+  VMs run again when the host is told to be awake. It holds nothing
+  which makes the host wait for that. A VM paused this way is not
+  resumed by hand: `controlvm resume` is refused for it with a message
+  about the power management of the host. This is code of upstream
+  (`HostPowerLinux.cpp`, `HostPower.cpp`, `ConsoleImpl.cpp`) which this
+  work does not change.
+- The device of this work has no part in a pause of the VM: it has no
+  callback for one and is not told the reason.
+- The kernel, read in 6.8 and in 7.0: `vfio-pci` has nothing of its own
+  for a sleep of the system (its `vfio_pci_core_pm_ops` are for a
+  device which is put to sleep while the system runs). The PCI core
+  saves the configuration registers of the device and puts it into a
+  low power state (`pci_pm_suspend_noirq`), and when the host wakes up
+  it powers the device up and writes the registers back
+  (`pci_pm_default_resume_early`). The program which has the device
+  open is not told.
+- The IOMMU is set up again before that. The drivers for the IOMMUs of
+  Intel and of AMD do it among the first things of a resume
+  (`syscore_resume`), and the devices get their registers back after
+  it (`dpm_resume_noirq`). So a sleep is no moment in which the kernel
+  lets a device reach memory it was not given.
+- VirtualBox has no sleep for a guest (ACPI S3), by which a guest could
+  be made to put its device to sleep first.
+
+So a guest which runs again after a sleep of the host has a device
+whose configuration registers are as it left them and which has lost
+everything else its driver had set up, and nobody has told it. A
+device behind Thunderbolt may go away and come back instead, which is
+the unplugging and plugging in which the device of this work knows.
+
+**What the simulation shows of it.** The machine which stands in for a
+host cannot sleep: its files come over 9p, whose driver has nothing
+for coming back from a sleep. What a sleep does to the device itself
+is to be had without one: the host resets the device by its own word
+(the file `reset` in sysfs), its kernel saves the configuration
+registers before and writes them back after as around a sleep, and
+nobody is told. The phase `hostreset` does that, the last one of the
+part `errhost` since 2026-12-11, in three rounds with the drive in the
+slot. Run 473, on the branch for 7.2 with the KVM backend and an AMD
+processor: all 25 checks of the phase pass (122 in the run, with the
+part on the runner and the rest of `errhost`; none failed, none left
+out).
+
+- The device reset under the guest. The host resets it (`flr` is what
+  its kernel has for it), the BAR registers are as before on the host,
+  the VM runs on, and its log has no line about a reset or a register
+  write which failed. The guest is in the middle of a read. Its NVMe
+  driver waits 30 seconds for the answer, asks for the command to be
+  taken back, waits 31 more, and sets the controller up again
+  (`timeout, aborting` and `timeout, reset controller` in its kernel
+  log, 0.3 seconds until the controller has its queues). The kernel
+  tells of one read error, which is of reading ahead; the read which
+  was under way comes back with what is on the drive, and so does
+  every read after it. VirtualBox has no part in this beyond passing
+  on what the guest does with its device.
+- The device out before and in after: `unplugpci` with the guest
+  asked, the device reset while it is out, `plugpci`. The guest takes
+  the device and reads from the drive.
+- The same with the VM paused, as a VM is while its host sleeps:
+  `controlvm pause`, `unplugpci --force`, the reset, `plugpci`,
+  `controlvm resume`. Both commands are taken with the VM paused, and
+  the guest finds when it runs again that its device is gone and that
+  one was plugged in (`Link Down`, `Card not present`, `Card
+  present`), and reads from the drive. Taking a device out and
+  putting one in with the VM paused had been tried nowhere before.
+  The guest also finds the attention button pressed, as `--force`
+  asks first and takes when the time is up; the hot-plug driver of
+  Linux drops that when it sees the device gone.
+
+What this does not show: a sleep. The processes of the host standing
+still, the IOMMU and the interrupts of the host coming back, a device
+which loses its power for real and what a firmware does to it before
+the kernel runs again, a device behind Thunderbolt, and any guest
+driver but the one for NVMe of Linux are for a machine with real
+hardware (HWTEST.md, part L).
+
+**What is not done.** The device does nothing about a sleep of the
+host by itself. It could: a device can ask why its VM is paused, and
+one in the slot could be taken away from the guest when the host goes
+to sleep and be put in again when the host is awake, which is the last
+round above done by the device. That gives the guest a device with
+nothing left in it, at the price of the guest losing its device for
+that moment. For a graphics card that may be the only way which
+works; for a drive with a file system in use it is the worse one, as
+its driver gets over the reset by itself and the file system stays.
+What the driver of a graphics card does when its card has lost its
+power under it is not known here, so this waits for part L of the
+hardware test, which asks for both since today. Until then
+[INSTALL.md](INSTALL.md), section 7, tells the two ways there are: the
+device out of the VM before the sleep and in again after it, or the
+host kept awake as long as the VM runs.
+
 ### The issue with upstream, 2026-11-23
 
 The work is made known to upstream since 2026-11-23: issue 999 in the
@@ -5196,7 +5302,8 @@ Hyper-V interface, the last two taken from pull requests of the public
 repository); `VBox-7.1` is where it was. None of it touches a file of
 this work. The KVM backend of Cyberus Technology has no version after
 the one of 2026-10-21. See the decisions of 2026-12-11 for what is done
-with it.
+with it. Later that day one more entry came (1042), a pull request
+about USB transfers without data, which is not taken up here.
 
 ### The 7.1 line and what the 7.2 line received after it (2026-11-20)
 
@@ -6067,6 +6174,15 @@ harness since WP5, saved states since the fourth part of WP6.
    and the branches of the merge requests are at them since 2026-12-11.
    Left: a build of that for a machine with real hardware, and what the
    readers noted and what was not changed, which is listed there.
+10. From 2026-12-11, see "The host going to sleep with a device in a
+   VM": what a sleep of the host does to a device in a VM was read in
+   the sources, and the part of it which is to be had without a sleep
+   runs in the simulation (the phase `hostreset`, run 473).
+   [INSTALL.md](INSTALL.md) has a section about it and
+   [HWTEST.md](HWTEST.md) asks for it in part L. Left for after that
+   part of the hardware test: whether the device is to act on a sleep
+   by itself, by going out of the slot and coming back, and for which
+   kinds of device.
 
 ## Decisions
 
@@ -6298,6 +6414,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-11 | The checklist script tells of a host which is set to hand out devices without interrupt remapping or without an IOMMU, and counts it as a missing item; the device model is left as it is | The reading noted that the device relies on the kernel refusing and looks at neither setting. The script is what is run on a host before a device is given to a VM, it only reads, and a check there costs no code in the VM process. Whether the device should refuse to work on such a host as well is left for after the hardware test |
 | 2026-12-11 | The build which a machine with real hardware fetches is the one of run 468, from the head with the six commits of the reading and with what upstream has since October | It is what the branches are at. It was published when Windows with a device and the Linux guest with every check counting had run on that commit (runs 463 and 464), by the rule of 2026-12-04 |
 | 2026-12-11 | The two small changes upstream's 7.2 branch got in December 2026 are taken over to the 7.1 lines and to `backports-7.1`; of the testcase of IPRT which has their checks, the part with those checks counts in the workflow and the rest is told | The rule for 7.1 is to try what 7.2 gets and a Linux host runs, and these apply but for three lists of a makefile and the lines with the revisions. The testcase as a whole fails on the runners in a part which is about their virtual processor, differently on two of them, so counting it would fail runs for nothing of this work |
+| 2026-12-11 | A sleep of the host with a device in a VM: what it does was read and written down, the simulation has a reset of the device by the host in its place (the phase `hostreset`), INSTALL.md tells the two ways there are for a host which is to sleep, and part L of the hardware test asks for both cases. The device itself is not changed for it now | Nothing was written down about a device which stays on the host through a sleep, and nothing was tried. Whether the device should go out of the slot and come back by itself depends on what the driver of a graphics card does with a card which lost its power under it, which only hardware shows; for a drive it would be the worse way, as its driver gets over the reset by itself (run 473). Nothing in it is about what a device may reach: the kernel has the IOMMU working before a device has its registers again |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6362,10 +6479,13 @@ together; since run 327 an error of the device as the kernel of the
 host reports it, and since run 333 the device leaving the host and
 coming back by the host's own hot-plug, both with a Linux guest and
 with Windows; since run 346 a device behind a switch, with a Linux
-guest. What the hardware test is still the first to show: a
+guest; since run 473 the host resetting the device under a Linux
+guest, which is what a sleep of the host does to a device. What the
+hardware test is still the first to show: a
 real device, a graphics card with its driver in the guest,
 Thunderbolt, a cable which is pulled without the host being asked, an
-IOMMU of AMD, and what a host does which is not a virtual machine.
+IOMMU of AMD, a host which sleeps, and what a host does which is not
+a virtual machine.
 
 ## CI runs
 
@@ -6721,5 +6841,6 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 470 | `scratch/bp71-reftime` @ `d7990d14` | tests | passed | 15 minutes, Intel Xeon Platinum 8573C. The 7.1 line with the two small changes upstream's 7.2 branch got in December 2026, on a branch of its own first: it builds, the testcase of the device passes with its 75, no warning for the files which changed. The first run in which the workflow builds and runs `tstRTInlineAsm`: its part "Math", with the checks for the new function, passes; the testcase reports one error, in its part about CPUID ("ASMGetApicIdExt8000001E() -> 0x0 vs ASMGetApicId() -> 0x3"), which is about the virtual processor of the runner |
 | 471 | `scratch/bp71-reftime-kvm` @ `47236edc` | tests | passed | 15 minutes, Intel Xeon 6975P-C. The same merged into the 7.1 line with the KVM backend: it builds, 75 pass, no warning. `tstRTInlineAsm`: the part "Math" passes; one error in the part about CPUID here too, another one (leaf 0x1f read twice: "expected 2 got 0") |
 | 472 | `pci-passthrough-hotplug-v1` @ `26cb501a` | tests | passed | 12 minutes, Intel Xeon 6975P-C. The first run in which the part "Math" of `tstRTInlineAsm` counts (meta `8246af9`), on the development line, which has the function from upstream: the part passes and is told as one which counts; the testcase as a whole reports its one error about CPUID and is told as tried. The other testcases of the tree as in run 465, the testcase of the device passes with its 75 |
+| 473 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the part errhost, not strict | passed | 31 minutes, AMD EPYC 9V74. The first run with the phase `hostreset` (scripts of meta `edc7985`): the host resets the device while the guest uses it, which is what a sleep of the host does to a device. All 122 checks pass, none is left out: 48 on the runner and 74 in `errhost`, 25 of them the new phase. The NVMe driver of the guest sets its controller up again a good minute after the reset, and the read which was under way comes back right; the device goes out of the slot and in again around a reset, once with the guest asked and once with the VM paused. See "The host going to sleep with a device in a VM" |
 
 Run numbers are those GitHub shows for the `build` workflow.

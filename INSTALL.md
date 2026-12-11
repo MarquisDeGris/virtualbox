@@ -12,6 +12,7 @@ What of this was done by somebody or something, and what was not:
 | 3. Running from the build directory, without kernel modules of VirtualBox | Done by the simulation in every run, as root, see [STATUS.md](STATUS.md) |
 | 4. Preparing a device: binding to `vfio-pci`, permissions | Binding as the simulation does it with an emulated device, as root; never with a real one, never as another user |
 | 6. Taking a device out and putting it in while the VM runs | Done by the simulation with an emulated device, see [STATUS.md](STATUS.md) |
+| 7. A host which is to sleep | Read in the sources of VirtualBox and of the kernel. The simulation has the host reset the device in the place of a sleep; a sleep itself was **never tried** |
 | 4. Thunderbolt and USB4 | From the documentation of the kernel, **never tried** |
 | A build with the graphical user interface, packages, an installer | **Not built** by anything here |
 
@@ -423,3 +424,69 @@ addresses in its BAR registers at any time, which none is known to be, the
 check can be switched off for a function:
 
     VBoxManage setextradata <vm> "VBoxInternal/Devices/pci-vfio/0/Config/Fun0/SkipHostAddressCheck" 1
+
+## 7. When the host is to sleep
+
+Nothing here was tried with a host which sleeps; part L of
+[HWTEST.md](HWTEST.md) asks for it. What follows was read in the sources
+of VirtualBox and of the kernel (6.8 and 7.0), and what the simulation
+can stand in for was tried there (STATUS.md, "The host going to sleep
+with a device in a VM").
+
+- The kernel saves the configuration registers of the device when the
+  host goes to sleep, and writes them back when it wakes up. In between
+  the device loses its power, and with it everything else the driver of
+  the guest had set up in it. Nobody tells VirtualBox or the guest.
+- VirtualBox pauses the VMs when the host tells that it is going to
+  sleep, and lets them run again afterwards. That takes a host with
+  systemd-logind, and the host does not wait for it.
+- So the guest runs on with a device which is not as its driver left
+  it. A driver which sets its device up again when it does not answer
+  gets over that: the NVMe driver of Linux did in the simulation, where
+  the host reset the device under the guest: it waited twice 30 seconds
+  for an answer, set its controller up again, and the guest read from
+  the drive as before, a good minute after the reset. What the driver
+  of a graphics card does about it is not known.
+- A device in an enclosure on a cable may be gone from the host after
+  the sleep and be a new one when it is back. That is the device being
+  unplugged and plugged in, see section 6.
+- What the device may reach of the host does not depend on any of this:
+  the kernel has the IOMMU working again before it gives a device its
+  registers back.
+
+For a host which is to sleep while such a VM runs there are two ways,
+neither of them tried with a sleep:
+
+1. The device out of the VM before, and in again after:
+
+       VBoxManage controlvm <vm> unplugpci 0000:0a:00.0
+
+   then the host sleeps and wakes up, then
+
+       VBoxManage controlvm <vm> plugpci 0000:0a:00.0
+
+   The guest is asked, lets go of the device, and gets it back as a
+   device which was plugged in, with nothing left in it from before.
+   The first command has to come before the host is told to sleep. A
+   script which the host runs on its way to sleep (one in
+   `/usr/lib/systemd/system-sleep/`) comes after VirtualBox has paused
+   the VMs, and a paused guest cannot let go of anything: there only
+   `unplugpci --force` takes the device out, which is to the guest as
+   if the cable was pulled. Both commands are
+   taken with the VM paused, and the guest finds its device gone and one
+   plugged in when it runs again; that was tried in the simulation, with
+   a Linux guest and a reset of the device in the place of the sleep.
+2. The host kept awake as long as the VM runs. With systemd a program
+   holds the sleep up while it runs:
+
+       systemd-inhibit --what=sleep:handle-lid-switch --why="a VM has a device of the host" <command>
+
+   `sleep` alone does not hold up a lid which is closed: the login
+   manager does not ask for it then, unless `LidSwitchIgnoreInhibited=no`
+   is set in `logind.conf`, and `handle-lid-switch` is what keeps it
+   from acting on the lid at all. A privileged user can send the host
+   to sleep nevertheless. This is from the manual of systemd and was
+   not tried here.
+
+A device which is not in the hot-plug capable slot cannot be taken out
+of a VM which runs, so only the second way is for it.

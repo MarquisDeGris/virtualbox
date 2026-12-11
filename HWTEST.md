@@ -514,10 +514,45 @@ Steps 2 and 3 start the VM without the device, which needs part I to work.
 
 ### L. Sleep and resume of the host
 
-1. With the device in the VM, suspend the host to RAM and wake it up.
-   Note down what happens: this is the business of the host kernel first
-   (a device behind Thunderbolt usually goes away and comes back), and the
-   VM should see it as in part H.
+Nothing of this part was seen anywhere: the simulation cannot send the
+machine which stands in for a host to sleep. What it has instead is the
+host resetting the device while the guest uses it, which is what a
+sleep does to the device itself (STATUS.md, "The host going to sleep
+with a device in a VM"). INSTALL.md, section 7, has what was read about
+a sleep. Save what is open on the host before this part: a host which
+does not wake up is one of the things which can come of it.
+
+1. The device out before the sleep. With the device in the slot and the
+   guest using it: `unplugpci` as in part F, then suspend the host to
+   RAM (`systemctl suspend`) and wake it up. Bind the device again if
+   the host has lost it, then `plugpci` as in part G. The device works
+   in the guest again. Where the host has systemd-logind the log of the
+   VM has a line `Pausing VM execution, reason` from before the sleep
+   and a line `Resuming VM execution, reason` from after it, each
+   naming the host; note down if it has not, or if the VM stays paused
+   (`controlvm resume` is refused for a VM which was paused for a sleep
+   of the host and says so).
+2. The device left in. With the device in the VM and the guest using
+   it, suspend the host to RAM and wake it up. **Note down what
+   happens**; there is nothing it has to be.
+   - A device behind Thunderbolt usually goes away and comes back. The
+     VM should see that as in part H: its log has
+     `the host wants the device back`, the guest loses the device, and
+     the device is put in again by hand.
+   - A device which stays, as a card in a slot of the machine does: the
+     host and the VM run on, and the guest has a device which lost what
+     its driver had set up. Whether the driver of the guest gets the
+     device going again by itself, and after how long, is what to note
+     down. For a drive it is in the kernel log of a Linux guest (a line
+     with `nvme` and `timeout, reset controller` is its driver doing
+     so). For a graphics card it is what the screen and the device
+     manager of Windows show: a driver which restarts, a code 43, a
+     stop code.
+   - Should the device not work in the guest afterwards: `unplugpci
+     --force` and then `plugpci` give the guest the device as one which
+     was plugged in. Note down whether that gets it going.
+
+   Keep `dmesg` of the host from the time of the sleep, and `VBox.log`.
 
 ## 4. What to report
 
