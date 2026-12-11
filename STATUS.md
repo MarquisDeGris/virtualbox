@@ -6,8 +6,8 @@ Updated: 2026-12-11
 
 | Item | Value |
 |------|-------|
-| Upstream base | `main` @ `b6bea721` |
-| Branch of the merge request | `pci-passthrough-hotplug-v1` @ `d3c17b14`, 59 commits. The last six are of 2026-12-05 and came of two readers going through the whole device before the hardware test, see "A reading of the whole device for security". The one before them is of 2026-12-04: once a VM is powered off nobody is told or asked about the slot and nothing is asked of an EMT, and the destructor waits for the watcher thread for as long as it takes, see "The end of a VM, and a device which goes at that moment". The one before it is of 2026-11-28 and in the testcase only: its random test of the slot runs a second time, with a device held on to after an error. The two before it are of 2026-11-27: a device the host reported an error of is held on to until the host has reset it, where it was let go of at once, and a device which was pulled is told by a register the host passes on to it. The one before them is of the same day: a device which has lost its addresses on the host, as a reset of its bus can leave it, is refused when it is opened, with words for what gets them back. For the three see "A drive which Windows does not start after an error the host takes for fatal". The two before them are of the same day: a kernel which gives no legacy VGA ranges for a device is told as that, and the testcase has a graphics device with these ranges in the slot, see "A graphics card with its legacy VGA ranges in the slot". The two before them are of 2026-11-26 and in Main, which is code of upstream: the VM process ends and VirtualBox knows that the VM is off when a frontend is told to end with a device of the host in the VM, see "Who waits for whom, in Main and in the root port". The five before them are of 2026-11-25 and came of a second reading of four commits and of the reading of what came of that, see "A second reader for four later commits": the PCI lock where a function goes away for the guest and the lock of the slot where a live state is refused, each with a test, and what the log and some comments say. The one before them is in the testcase only, which waits for the slot to be told that it is empty, see "A check of the testcase which came too early". The one before it has the device not ask a function which is out of service, in since 2026-11-24, see "VMs with the sanitizers". The one before it is INTx, in since 2026-11-22, see "INTx (WP8)". The two before that are for hosts with KVM and not about the device (a timer notification which was missed, level-triggered interrupts after a saved state was loaded), in since 2026-11-19, see runs 227 to 233 |
+| Upstream base | `main` @ `86d19210`, merged on 2026-12-11; `b6bea721` until then. For the 7.2 line `VBox-7.2` @ `3ae61806`, merged the same day (`edfe7955` until then); for the 7.1 line `VBox-7.1` @ `e307f442`, where upstream left it |
+| Branch of the merge request | `pci-passthrough-hotplug-v1` @ `26cb501a`: 59 commits of this work (the last of them `d3c17b14`), and upstream's `main` merged on top on 2026-12-11, see "What upstream has since October, merged". The last six of the 59 are of 2026-12-05 and came of two readers going through the whole device before the hardware test, see "A reading of the whole device for security". The one before them is of 2026-12-04: once a VM is powered off nobody is told or asked about the slot and nothing is asked of an EMT, and the destructor waits for the watcher thread for as long as it takes, see "The end of a VM, and a device which goes at that moment". The one before it is of 2026-11-28 and in the testcase only: its random test of the slot runs a second time, with a device held on to after an error. The two before it are of 2026-11-27: a device the host reported an error of is held on to until the host has reset it, where it was let go of at once, and a device which was pulled is told by a register the host passes on to it. The one before them is of the same day: a device which has lost its addresses on the host, as a reset of its bus can leave it, is refused when it is opened, with words for what gets them back. For the three see "A drive which Windows does not start after an error the host takes for fatal". The two before them are of the same day: a kernel which gives no legacy VGA ranges for a device is told as that, and the testcase has a graphics device with these ranges in the slot, see "A graphics card with its legacy VGA ranges in the slot". The two before them are of 2026-11-26 and in Main, which is code of upstream: the VM process ends and VirtualBox knows that the VM is off when a frontend is told to end with a device of the host in the VM, see "Who waits for whom, in Main and in the root port". The five before them are of 2026-11-25 and came of a second reading of four commits and of the reading of what came of that, see "A second reader for four later commits": the PCI lock where a function goes away for the guest and the lock of the slot where a live state is refused, each with a test, and what the log and some comments say. The one before them is in the testcase only, which waits for the slot to be told that it is empty, see "A check of the testcase which came too early". The one before it has the device not ask a function which is out of service, in since 2026-11-24, see "VMs with the sanitizers". The one before it is INTx, in since 2026-11-22, see "INTx (WP8)". The two before that are for hosts with KVM and not about the device (a timer notification which was missed, level-triggered interrupts after a saved state was loaded), in since 2026-11-19, see runs 227 to 233 |
 | Branch the runs were made on | `scratch/timer-wakeup` @ `f563e7f8`, the commit which is the head of the merge request; before the two commits `scratch/quiet-reset` @ `dd43ddf3` |
 | Branches for the maintenance lines | `pci-passthrough-hotplug-7.2` and `-7.1`: the work on those lines, built and tested, without an execution engine for it. `pci-passthrough-hotplug-7.2-kvm` and `-7.1-kvm`: the same with the KVM backend of Cyberus Technology, on which the simulation runs the device. See "The maintenance branches" |
 | Old code branch | `pci-passthrough-hotplug` @ `c5cc9847`, no longer moved |
@@ -4609,7 +4609,9 @@ with them, and the branches of the merge requests are at exactly these
 commits since 2026-12-11: `pci-passthrough-hotplug-v1` @ `d3c17b14`,
 `-7.2` @ `815b0edb`, `-7.1` @ `8e2219ab`, and merged for the lines
 with the KVM backend, `-7.2-kvm` @ `b3b0ae5f` and `-7.1-kvm` @
-`1c98a956`. The runs with them:
+`1c98a956`. What upstream has since October was merged on top of three
+of them the same day, see the section after this one. The runs with
+the six commits:
 
 | Line | Runs |
 |------|------|
@@ -4647,6 +4649,45 @@ to 140 ms, which was when the process had ended (runs 438 to 444).
 - If the interrupt thread does not answer in its five seconds while
   the interrupts are being switched off, the device and the thread
   disagree about the mode until the guest picks another one.
+
+### What upstream has since October, merged (2026-12-11)
+
+The heads of upstream moved for the first time since this work began to
+follow them: `main` from `b6bea721` to `86d19210`, four commits, and
+`VBox-7.2` from `edfe7955` to `3ae61806`, six commits. `VBox-7.1` is
+where upstream left it.
+
+| Line | What came |
+|------|-----------|
+| `main` | zlib 1.4 in the place of zlib 1.3.2 (the library copied, the build switched to it), and a testcase for it |
+| `VBox-7.2` | the same; an old copy of libpng removed; a multiplication and division of 64 bits in IPRT (`ASMMultU64ByU32DivByU64`) and, using it, the reference time of the Hyper-V interface for guests, both taken by upstream from pull requests of its public repository |
+
+None of it touches a file of this work, and the merges have no
+conflict. The zlib and the libpng of the tree are not what a build on a
+Linux host uses, which takes both from the distribution, so a build
+here changes by the two small things on the 7.2 line only.
+
+What was done, in this order: the fork's copies of the two branches
+were moved to upstream's heads; each was built as it is, for the builds
+on top of it (runs 461 and 462); the heads of the merge requests with
+the merge were built and run on branches of their own (runs 463 to
+466); and the branches were moved then.
+
+| Branch | Head | Runs with it |
+|--------|------|--------------|
+| `pci-passthrough-hotplug-v1` | `26cb501a` | 465: it builds, the testcase passes with its 75 |
+| `pci-passthrough-hotplug-7.2` | `15ead291` | 466: the same |
+| `pci-passthrough-hotplug-7.2-kvm` | `73fdaf95` | 464: the simulation with the Linux guest, every check counting, 276 pass and 1 is left out as before; 463: Windows with a device, 360 pass and 1 is left out as before, which is where the change to the reference time would show |
+
+The simulation was not run again on the development line for this:
+what the merge brings there is a library a Linux build does not use.
+
+The 7.1 lines stay as they are. Upstream gave its 7.1 branch none of
+this, and of what the 7.2 branch got, the two small fixes are what the
+rule for that line asks to be tried (see "The 7.1 line and what the 7.2
+line received after it"). They do not apply as they are: the makefile
+of IPRT and one of its testcases differ between the lines. Not done
+yet; it is a change by hand to five files, with a testcase of its own.
 
 ### The issue with upstream, 2026-11-23
 
@@ -6609,5 +6650,11 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 458 | `main` @ `b6bea721` | sim with the parts fwwin and biosbus, exploring | passed | 17 minutes. Both shown with upstream's code alone, on the runner and without a device of the host. `fwwindow`: the sample device of the tree with a prefetchable BAR of four gigabytes is placed at `0xe000000000` by the EFI firmware, the guest is told of `0x100000000` to `0xfffffffff`, and its kernel says "can't claim; no compatible bridge window" and places the BAR at 4 GB. `biosbus`: with BIOS firmware the kernel finds the bridge without bus numbers and windows ("bridge configuration invalid ([bus 00-00]), reconfiguring") and sets it up itself, with EFI firmware it finds it set up. Told to upstream as issues 1035 and 1036 |
 | 459 | `scratch/secread-72kvm` @ `b3b0ae5f` | sim with the part pmrhost39 added, strict for the Linux guest | passed | 129 minutes, Intel Xeon 6975P-C. The eleven parts with the Linux guest on the 7.2 line with the KVM backend, every check counting: 587 pass, none fails, 3 are left out as before (the plugging in after an error). The host has its device 31 ms after it asked in the round in which the destructor is first, as in run 452 |
 | 460 | `scratch/secread-71kvm` @ `1c98a956` | sim with the parts simhost, plughost and errhost, strict for the Linux guest | passed | 45 minutes, Intel Xeon Platinum 8573C. The six commits of the reading on the 7.1 line with the KVM backend, the last run before the branches of the merge requests were moved: 277 checks pass, none fails, 1 is left out as before (the plugging in after an error). The host has its device 29 ms after it asked in the round in which the destructor is first. With this run the five branches are at the commits these runs were made on |
+| 461 | `main` @ `86d19210` | baseline, exploring | passed | 12 minutes, AMD EPYC 9V45. Upstream's `main` as it is since it moved, four commits after `b6bea721`, all about zlib 1.4: it builds here, in 10 minutes 31 seconds, and its output is kept for the builds on top of it |
+| 462 | `VBox-7.2` @ `3ae61806` | baseline, exploring | passed | 9 minutes, Intel Xeon 6975P-C. The 7.2 branch of upstream as it is since it moved, six commits after `edfe7955`: it builds, in 7 minutes 5 seconds, and its output is kept |
+| 463 | `scratch/up-72kvm` @ `73fdaf95` | winsim with the part pmrwinhost39 added, not strict | passed | 69 minutes, Intel Xeon 6975P-C. The head of the merge request for 7.2 with the KVM backend with upstream's `VBox-7.2` merged, on a branch of its own first: Windows with a device. 360 checks pass, none fails, 1 is left out as before, the numbers of runs 434 and 453; the merge has a change to the reference time of the Hyper-V interface |
+| 464 | `scratch/up-72kvm` @ `73fdaf95` | sim with the parts simhost, plughost and errhost, strict for the Linux guest | passed | 46 minutes, AMD EPYC 9V45. The same head with the Linux guest, every check counting: 276 pass, none fails, 1 is left out as before |
+| 465 | `scratch/up-v1` @ `26cb501a` | tests | passed | 11 minutes, Intel Xeon Platinum 8573C. The head of the merge request with upstream's `main` merged into it, on a branch of its own first: it builds, the testcase passes with its 75, no warning of the compiler for the files of the device |
+| 466 | `scratch/up-72` @ `15ead291` | tests | passed | 9 minutes, AMD EPYC 9V45. The same for the 7.2 line without a KVM backend, with upstream's `VBox-7.2` merged: it builds, 75 pass, no warning for the files of the device |
 
 Run numbers are those GitHub shows for the `build` workflow.
