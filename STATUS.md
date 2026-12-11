@@ -4733,8 +4733,9 @@ the KVM backend (`47236edc`), and the same two on `backports-7.1`
   a runner tells: on one runner about the APIC id in a leaf of AMD
   which that Intel processor answers, on the other about the second
   topology leaf read twice. That part is upstream's as it is and has
-  nothing of the change; from the next run on the workflow counts the
-  part "Math" and tells of the rest.
+  nothing of the change; the workflow counts the part "Math" and tells
+  of the rest since run 472, which was on the development line and
+  passes there too.
 - What no run goes through: the reference time itself. With the KVM
   backend the VMM is made without that file, as on 7.2, and the branch
   without the backend, where it is in the VMM, runs no VM in the
@@ -6719,5 +6720,6 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 469 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the parts runner and barhost, strict | passed | 36 minutes, Intel Xeon 6975P-C. All 67 pass, the numbers of run 435. The first run which fetches the package of run 468: the script gets the file which is listed, its VBoxManage runs, and the first test of the scripts for a machine with real hardware goes through its 15 checks with that build |
 | 470 | `scratch/bp71-reftime` @ `d7990d14` | tests | passed | 15 minutes, Intel Xeon Platinum 8573C. The 7.1 line with the two small changes upstream's 7.2 branch got in December 2026, on a branch of its own first: it builds, the testcase of the device passes with its 75, no warning for the files which changed. The first run in which the workflow builds and runs `tstRTInlineAsm`: its part "Math", with the checks for the new function, passes; the testcase reports one error, in its part about CPUID ("ASMGetApicIdExt8000001E() -> 0x0 vs ASMGetApicId() -> 0x3"), which is about the virtual processor of the runner |
 | 471 | `scratch/bp71-reftime-kvm` @ `47236edc` | tests | passed | 15 minutes, Intel Xeon 6975P-C. The same merged into the 7.1 line with the KVM backend: it builds, 75 pass, no warning. `tstRTInlineAsm`: the part "Math" passes; one error in the part about CPUID here too, another one (leaf 0x1f read twice: "expected 2 got 0") |
+| 472 | `pci-passthrough-hotplug-v1` @ `26cb501a` | tests | passed | 12 minutes, Intel Xeon 6975P-C. The first run in which the part "Math" of `tstRTInlineAsm` counts (meta `8246af9`), on the development line, which has the function from upstream: the part passes and is told as one which counts; the testcase as a whole reports its one error about CPUID and is told as tried. The other testcases of the tree as in run 465, the testcase of the device passes with its 75 |
 
 Run numbers are those GitHub shows for the `build` workflow.
