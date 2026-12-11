@@ -517,8 +517,10 @@ Steps 2 and 3 start the VM without the device, which needs part I to work.
 Nothing of this part was seen anywhere: the simulation cannot send the
 machine which stands in for a host to sleep. What it has instead is the
 host resetting the device while the guest uses it, which is what a
-sleep does to the device itself (STATUS.md, "The host going to sleep
-with a device in a VM"). INSTALL.md, section 7, has what was read about
+sleep does to the device itself, and VirtualBox being told of a sleep
+which does not come, which is what VirtualBox does around one
+(STATUS.md, "The host going to sleep with a device in a VM"; both with
+a Linux guest and a drive). INSTALL.md, section 7, has what was read about
 a sleep. Save what is open on the host before this part: a host which
 does not wake up is one of the things which can come of it.
 
@@ -527,9 +529,10 @@ does not wake up is one of the things which can come of it.
    RAM (`systemctl suspend`) and wake it up. Bind the device again if
    the host has lost it, then `plugpci` as in part G. The device works
    in the guest again. Where the host has systemd-logind the log of the
-   VM has a line `Pausing VM execution, reason` from before the sleep
-   and a line `Resuming VM execution, reason` from after it, each
-   naming the host; note down if it has not, or if the VM stays paused
+   VM has a line `Pausing VM execution, reason 'HostSuspend'` from
+   before the sleep and a line `Resuming VM execution, reason
+   'HostResume'` from after it; note down if it has not, or if the VM
+   stays paused
    (`controlvm resume` is refused for a VM which was paused for a sleep
    of the host and says so).
 2. The device left in. With the device in the VM and the guest using

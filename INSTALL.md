@@ -439,7 +439,10 @@ with a device in a VM").
   the guest had set up in it. Nobody tells VirtualBox or the guest.
 - VirtualBox pauses the VMs when the host tells that it is going to
   sleep, and lets them run again afterwards. That takes a host with
-  systemd-logind, and the host does not wait for it.
+  systemd-logind, and the host does not wait for it. A VM paused this
+  way is not resumed by hand: `controlvm resume` is refused for it
+  until the host tells that it is awake. Both were tried in the
+  simulation, by telling VirtualBox what the login manager tells.
 - So the guest runs on with a device which is not as its driver left
   it. A driver which sets its device up again when it does not answer
   gets over that: the NVMe driver of Linux did in the simulation, where
@@ -472,10 +475,15 @@ neither of them tried with a sleep:
    `/usr/lib/systemd/system-sleep/`) comes after VirtualBox has paused
    the VMs, and a paused guest cannot let go of anything: there only
    `unplugpci --force` takes the device out, which is to the guest as
-   if the cable was pulled. Both commands are
-   taken with the VM paused, and the guest finds its device gone and one
-   plugged in when it runs again; that was tried in the simulation, with
-   a Linux guest and a reset of the device in the place of the sleep.
+   if the cable was pulled. Both commands are taken with the VM paused
+   for the host, and such a script has its turn again after the sleep
+   and before the VMs run on, so it can put the device in with
+   `plugpci` then; the guest finds its device gone and one plugged in
+   when it runs again. That order was tried in the simulation, with a
+   Linux guest and a reset of the device in the place of the sleep. A
+   script of the host runs as root, and VirtualBox knows the VMs of
+   the user who started them only: the script has to call `VBoxManage`
+   as that user.
 2. The host kept awake as long as the VM runs. With systemd a program
    holds the sleep up while it runs:
 

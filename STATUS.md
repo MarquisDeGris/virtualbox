@@ -4824,12 +4824,47 @@ out).
   asks first and takes when the time is up; the hot-plug driver of
   Linux drops that when it sees the device gone.
 
+**What VirtualBox does around a sleep, in the simulation.** That
+`VBoxSVC` pauses the VMs for a sleep was read only, as the machine
+standing in for a host has no system bus and no login manager. Since
+the evening of 2026-12-11 a phase `hostsleep` comes after `hostreset`:
+it starts a system bus of its own, has a new `VBoxSVC` find it, and
+says on it what the login manager says before a sleep and after it
+(the signal `PrepareForSleep`, with true and with false). Run 474, on
+the same branch with an Intel processor: all 23 checks of the phase
+pass (145 in the run, none failed, none left out).
+
+- The device stays in. Told that the host is going to sleep, `VBoxSVC`
+  pauses the VM by itself (`Pausing VM execution, reason 'HostSuspend'`
+  in the log of the VM, `Host suspending: Paused 1 VMs` in its own),
+  and `controlvm resume` is refused meanwhile with `VM is paused due to
+  host power management`. The host resets the device under the paused
+  VM. Told that the host is awake, `VBoxSVC` lets the VM run again, and
+  the guest gets over the reset as in the phase `hostreset`: its NVMe
+  driver sets the controller up again after its two waits, and the
+  read which was under way and the reads after it come back right.
+- The device out and in by a script of the host. With the VM paused by
+  `VBoxSVC`, `unplugpci --force` takes the device away from the guest,
+  the device is reset, and `plugpci` puts it in, before `VBoxSVC` is
+  told that the host is awake. The guest finds its device gone and one
+  plugged in when it runs again, and reads from the drive. This is the
+  order in which a script has its turn which systemd runs around a
+  sleep (one in `/usr/lib/systemd/system-sleep/`). Read in systemd 255:
+  the login manager tells of the sleep first, and tells of the waking
+  up when the job of the sleep has ended (`logind-dbus.c`), which is
+  after the program which runs those scripts before the sleep and
+  after it (`suspend.target` comes after `systemd-suspend.service`).
+
+The sleep in this is two words on a bus, less than half a second apart
+in the first round and two seconds in the second. The host is awake
+all the time.
+
 What this does not show: a sleep. The processes of the host standing
-still, the IOMMU and the interrupts of the host coming back, a device
-which loses its power for real and what a firmware does to it before
-the kernel runs again, a device behind Thunderbolt, and any guest
-driver but the one for NVMe of Linux are for a machine with real
-hardware (HWTEST.md, part L).
+still, its clock jumping ahead, the IOMMU and the interrupts of the
+host coming back, a device which loses its power for real and what a
+firmware does to it before the kernel runs again, a device behind
+Thunderbolt, and any guest driver but the one for NVMe of Linux are
+for a machine with real hardware (HWTEST.md, part L).
 
 **What is not done.** The device does nothing about a sleep of the
 host by itself. It could: a device can ask why its VM is paused, and
@@ -5303,7 +5338,9 @@ repository); `VBox-7.1` is where it was. None of it touches a file of
 this work. The KVM backend of Cyberus Technology has no version after
 the one of 2026-10-21. See the decisions of 2026-12-11 for what is done
 with it. Later that day one more entry came (1042), a pull request
-about USB transfers without data, which is not taken up here.
+about USB transfers without data, which is not taken up here, and in
+the evening one about the Guest Additions not building for one kernel
+(1043), which is not for this work either.
 
 ### The 7.1 line and what the 7.2 line received after it (2026-11-20)
 
@@ -6177,7 +6214,8 @@ harness since WP5, saved states since the fourth part of WP6.
 10. From 2026-12-11, see "The host going to sleep with a device in a
    VM": what a sleep of the host does to a device in a VM was read in
    the sources, and the part of it which is to be had without a sleep
-   runs in the simulation (the phase `hostreset`, run 473).
+   runs in the simulation (the phases `hostreset` and `hostsleep`, runs
+   473 and 474).
    [INSTALL.md](INSTALL.md) has a section about it and
    [HWTEST.md](HWTEST.md) asks for it in part L. Left for after that
    part of the hardware test: whether the device is to act on a sleep
@@ -6480,7 +6518,9 @@ host reports it, and since run 333 the device leaving the host and
 coming back by the host's own hot-plug, both with a Linux guest and
 with Windows; since run 346 a device behind a switch, with a Linux
 guest; since run 473 the host resetting the device under a Linux
-guest, which is what a sleep of the host does to a device. What the
+guest, which is what a sleep of the host does to a device, and since
+run 474 VirtualBox pausing the VM with the device for a sleep it is
+told of. What the
 hardware test is still the first to show: a
 real device, a graphics card with its driver in the guest,
 Thunderbolt, a cable which is pulled without the host being asked, an
@@ -6842,5 +6882,6 @@ a virtual machine.
 | 471 | `scratch/bp71-reftime-kvm` @ `47236edc` | tests | passed | 15 minutes, Intel Xeon 6975P-C. The same merged into the 7.1 line with the KVM backend: it builds, 75 pass, no warning. `tstRTInlineAsm`: the part "Math" passes; one error in the part about CPUID here too, another one (leaf 0x1f read twice: "expected 2 got 0") |
 | 472 | `pci-passthrough-hotplug-v1` @ `26cb501a` | tests | passed | 12 minutes, Intel Xeon 6975P-C. The first run in which the part "Math" of `tstRTInlineAsm` counts (meta `8246af9`), on the development line, which has the function from upstream: the part passes and is told as one which counts; the testcase as a whole reports its one error about CPUID and is told as tried. The other testcases of the tree as in run 465, the testcase of the device passes with its 75 |
 | 473 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the part errhost, not strict | passed | 31 minutes, AMD EPYC 9V74. The first run with the phase `hostreset` (scripts of meta `edc7985`): the host resets the device while the guest uses it, which is what a sleep of the host does to a device. All 122 checks pass, none is left out: 48 on the runner and 74 in `errhost`, 25 of them the new phase. The NVMe driver of the guest sets its controller up again a good minute after the reset, and the read which was under way comes back right; the device goes out of the slot and in again around a reset, once with the guest asked and once with the VM paused. See "The host going to sleep with a device in a VM" |
+| 474 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the part errhost, not strict | passed | 31 minutes, Intel Xeon 6975P-C. The first run with the phase `hostsleep` (scripts of meta `ed3629e`): `VBoxSVC` is told on a system bus which is started for it what the login manager tells before a sleep of the host and after it. All 145 checks pass, none is left out: 48 on the runner and 97 in `errhost`, 23 of them the new phase. `VBoxSVC` pauses the VM by itself and lets it run again, a resume by hand is refused in between, the guest gets over a reset of the device under the paused VM, and the device is taken out of the VM which is paused for the host and put in before it runs again. See "The host going to sleep with a device in a VM" |
 
 Run numbers are those GitHub shows for the `build` workflow.
