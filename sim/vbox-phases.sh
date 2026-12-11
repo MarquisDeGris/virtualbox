@@ -1904,7 +1904,8 @@ host_has_all()
 # and a guest whose driver sets its device up again when it does not answer
 # has its drive again.  After that the way which is told for a host which is
 # to sleep: the device taken out of the slot with the guest asked, reset
-# while it is out, and put in again.
+# while it is out, and put in again.  And last the same with the VM paused,
+# as a VM is while its host sleeps: taken away from the guest, reset, put in.
 phase_hostreset()
 {
     local how bars t0 log="$VMDIR/Logs/VBox.log"
@@ -1987,6 +1988,55 @@ phase_hostreset()
         check_pcistate hotplug,present,inuse
         grep -a -c 'VFIO#' "$log" 2> /dev/null | awk '{ print "    lines of the device in the log of the VM: " $1 }'
         guest_goes_on "the VM runs on after that" 60
+
+        # The same with the VM paused, which is how a VM is while its host
+        # sleeps: VBoxSVC pauses the VMs when the host tells that it is going
+        # to sleep, and lets them run again afterwards.  A guest which is
+        # paused cannot let go of a device, so the device is taken away from
+        # it; it is reset while it is out and put in again, and the guest
+        # finds both when it runs again: the device it had is gone, and one
+        # was plugged in.  Its loop looks once a second and may not see the
+        # slot empty, so the word of its hot-plug driver is what tells.
+        serial_mark
+        run controlvm "$VM" pause
+        if [ "$(vmstate)" != paused ]; then
+            stage "the VM is paused" FAILED "it is in state '$(vmstate)'"
+        else
+            if VBM_TIMEOUT=60 run controlvm "$VM" unplugpci "$HOSTADDR" --timeout=1000 --force; then
+                stage "unplugpci --force takes the device out of a VM which is paused" ok
+            else
+                stage "unplugpci --force takes the device out of a VM which is paused" FAILED
+                diag
+            fi
+            check_pcistate hotplug,absent,unused
+            if [ -n "$how" ]; then
+                echo "+ echo 1 > /sys/bus/pci/devices/$HOSTADDR/reset"
+                echo 1 > "/sys/bus/pci/devices/$HOSTADDR/reset" || echo "    the kernel refuses"
+            fi
+            if VBM_TIMEOUT=60 run controlvm "$VM" plugpci "$HOSTADDR"; then
+                stage "plugpci puts the device into a VM which is paused" ok
+            else
+                stage "plugpci puts the device into a VM which is paused" FAILED
+                diag
+            fi
+            run controlvm "$VM" resume
+            if wait_serial 'GUEST: k: .*pciehp.*(Card present|Link Up)' 90; then
+                stage "guest: its hot-plug driver finds a device plugged in when the VM runs again" ok
+            else
+                stage "guest: its hot-plug driver finds a device plugged in when the VM runs again" FAILED
+            fi
+            serial_show 'GUEST: (k: .*pciehp|GONE|PRESENT|READ)' 12
+            serial_mark
+            if wait_serial "GUEST: (READ|REREAD) [0-9]+ md5=$EXPECT_MD5" 180; then
+                stage "guest: reads from the drive which was put in while the VM was paused" ok
+            else
+                stage "guest: reads from the drive which was put in while the VM was paused" FAILED "last: $(serial_new | grep -a -E 'GUEST: (READ|REREAD|NODRIVE|GONE|PRESENT)' | tail -n 1 | awk '{ print substr($0, 1, 110) }')"
+                diag
+            fi
+            check_pcistate hotplug,present,inuse
+            check_log_quiet
+            guest_goes_on "the VM runs on after that" 60
+        fi
     fi
     end_phase
 }
