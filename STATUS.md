@@ -1734,8 +1734,8 @@ real hardware does: the script gets the file which is listed, with its
 checksum, its `VBoxManage` runs, and the first test goes through its 15
 checks with that build. All 64 checks of the run pass. **Run 433**
 (2026-12-04, `package` with 3D acceleration, the same branch @
-`68ff1d2e`, 12 minutes, AMD EPYC 9V45) made the build which is fetched
-since, `vbox-68ff1d2edd41-3d-ubuntu2404.tar.zst`, 155 MB. It has,
+`68ff1d2e`, 12 minutes, AMD EPYC 9V45) made the build which was fetched
+until 2026-12-11, `vbox-68ff1d2edd41-3d-ubuntu2404.tar.zst`, 155 MB. It has,
 besides, the change about a device which leaves in the moment a VM is
 powered off or destroyed, see "The end of a VM, and a device which goes
 at that moment", and the testcase passes in the run with its 66 tests.
@@ -1748,7 +1748,20 @@ the same commit, 37 minutes, Intel Xeon 6975P-C) fetched it as a
 machine with real hardware does: the script gets the file which is
 listed, with its checksum, its `VBoxManage` runs, and the first test
 goes through its 15 checks with that build. All 67 checks of the run
-pass.
+pass. **Run 468** (2026-12-11, `package` with 3D acceleration, the
+same branch @ `73fdaf95`, 18 minutes, AMD EPYC 9V74) made the build
+which is fetched since, `vbox-73fdaf9596d4-3d-ubuntu2404.tar.zst`,
+155 MB. It has, besides, the six commits which came of the reading of
+the whole device, see "A reading of the whole device for security",
+and what upstream has on its 7.2 branch since October; the testcase
+passes in the run with its 71 tests. It was published when Windows
+with a device and the Linux guest with every check counting had run
+on that commit (runs 463 and 464). **Run 469** (the same day, `sim`
+with the parts runner and barhost, strict, the same commit, 36
+minutes, Intel Xeon 6975P-C) fetched it as a machine with real
+hardware does: the script gets the file which is listed, with its
+checksum, its `VBoxManage` runs, and the first test goes through its
+15 checks with that build. All 67 checks of the run pass.
 
 The inventory has, since 2026-12-03 (version 2 of `hw/inventory.sh`),
 the port in front of each card and what the kernel does about that
@@ -4635,8 +4648,11 @@ to 140 ms, which was when the process had ended (runs 438 to 444).
 - The device relies on the kernel for refusing a host without
   interrupt remapping and does not look at the setting which makes the
   kernel go on without it (`allow_unsafe_interrupts`).
-  [INSTALL.md](INSTALL.md) says that it must not be set; the checklist
-  script does not look at it yet.
+  [INSTALL.md](INSTALL.md) says that it must not be set, and since
+  2026-12-11 the checklist script tells when it is, as it does for the
+  mode of VFIO without an IOMMU: each counts as a missing item. The
+  simulation sets it for a moment and checks that the script tells
+  (run 467). The device itself still does not look.
 - Between a function going out of service and an EMT taking the
   mappings from the guest, the guest writes to ordinary memory which
   took the place of the BARs. That is dropped when the EMT gets to it,
@@ -6239,6 +6255,8 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-06 | Upstream is told of both: issues 1035 and 1036 | Both show with `main` as it is (run 458), and who this is for said yes |
 | 2026-12-11 | The branches of the five merge requests are moved to the six commits of the reading | Every run asked for before that has passed: the testcase with the sanitizers on the tree (run 451), the simulation with every check counting on all three lines (runs 452, 459 and 460), Windows with a device (run 453), and the tests on the lines without a KVM backend (runs 454 and 455) |
 | 2026-12-11 | What upstream has since 2026-10-20 is merged into the branches for the development line and for 7.2, after this and as a step of its own with its own runs; for 7.1 nothing of it is taken for now | It is a newer zlib on both lines, which a Linux build takes from the distribution and not from the tree, and on the 7.2 line two small fixes, to a multiplication in IPRT and to the reference time of the Hyper-V interface; none touches a file of this work, and the merges have no conflict. The two fixes do not apply to the 7.1 line as they are (the makefile of IPRT and a testcase differ), and the 7.1 branch of upstream did not get them |
+| 2026-12-11 | The checklist script tells of a host which is set to hand out devices without interrupt remapping or without an IOMMU, and counts it as a missing item; the device model is left as it is | The reading noted that the device relies on the kernel refusing and looks at neither setting. The script is what is run on a host before a device is given to a VM, it only reads, and a check there costs no code in the VM process. Whether the device should refuse to work on such a host as well is left for after the hardware test |
+| 2026-12-11 | The build which a machine with real hardware fetches is the one of run 468, from the head with the six commits of the reading and with what upstream has since October | It is what the branches are at. It was published when Windows with a device and the Linux guest with every check counting had run on that commit (runs 463 and 464), by the rule of 2026-12-04 |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6656,5 +6674,8 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 464 | `scratch/up-72kvm` @ `73fdaf95` | sim with the parts simhost, plughost and errhost, strict for the Linux guest | passed | 46 minutes, AMD EPYC 9V45. The same head with the Linux guest, every check counting: 276 pass, none fails, 1 is left out as before |
 | 465 | `scratch/up-v1` @ `26cb501a` | tests | passed | 11 minutes, Intel Xeon Platinum 8573C. The head of the merge request with upstream's `main` merged into it, on a branch of its own first: it builds, the testcase passes with its 75, no warning of the compiler for the files of the device |
 | 466 | `scratch/up-72` @ `15ead291` | tests | passed | 9 minutes, AMD EPYC 9V45. The same for the 7.2 line without a KVM backend, with upstream's `VBox-7.2` merged: it builds, 75 pass, no warning for the files of the device |
+| 467 | `scratch/up-72kvm` @ `73fdaf95` | sim with the part simhost, not strict | passed | 46 minutes, AMD EPYC 7763. The first run with the checklist script telling of a host which is set to go on without interrupt remapping or without an IOMMU (meta `f4c24eb`). All 148 checks pass, none is left out, the new one among them: with `allow_unsafe_interrupts` set for a moment in the machine standing in for a host the script says "MISSING" for it and ends with 1 |
+| 468 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | package, built with 3D acceleration | passed | 18 minutes, AMD EPYC 9V74. The package `vbox-73fdaf9596d4-3d-ubuntu2404.tar.zst`, 155 MB, of the head with the six commits of the reading and with what upstream has on the 7.2 line since October; the testcase passes in the run with its 71 tests and four random ones. Published the same hour, as runs 463 and 464 had Windows with a device and the Linux guest on that commit |
+| 469 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the parts runner and barhost, strict | passed | 36 minutes, Intel Xeon 6975P-C. All 67 pass, the numbers of run 435. The first run which fetches the package of run 468: the script gets the file which is listed, its VBoxManage runs, and the first test of the scripts for a machine with real hardware goes through its 15 checks with that build |
 
 Run numbers are those GitHub shows for the `build` workflow.
