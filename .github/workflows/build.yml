@@ -575,6 +575,20 @@ jobs:
           run_tc counts tstAudioMixBuffer $dv/Audio/testcase/tstAudioMixBuffer.cpp "$bin"
           run_tc counts tstUsbMouse       $dv/Input/testcase/tstUsbMouse.cpp "$bin"
           run_tc tried  tstIntNetR0       $dv/Network/testcase/tstIntNetR0.cpp "$bin"
+          # IPRT: the testcase of the inline assembly, which has the checks for
+          # the multiplication and division the branches for 7.1 took from 7.2
+          # in December 2026.  That one testcase is asked for by the file it is
+          # put at; if kmk does not take that, all of them are built.  It is
+          # here for the first time, so it is tried.
+          rt=src/VBox/Runtime/testcase
+          if [ -e "$rt/tstRTInlineAsm.cpp" ]; then
+            ( time kmk -C "$rt" -j"$(nproc)" KBUILD_TYPE=release VBOX_WITH_TESTCASES=1 "$bin/tstRTInlineAsm" ) > build-iprt-tests.log 2>&1 \
+              || { echo "tstRTInlineAsm alone was not built, building all testcases of IPRT"; tail -n 6 build-iprt-tests.log
+                   ( time kmk -C "$rt" -k -j"$(nproc)" KBUILD_TYPE=release VBOX_WITH_TESTCASES=1 ) > build-iprt-tests.log 2>&1 \
+                     || { echo "NOT EVERYTHING WAS BUILT (IPRT)"; grep -n -E "$errpat" build-iprt-tests.log | head -40; }; }
+            tail -4 build-iprt-tests.log
+          fi
+          run_tc tried  tstRTInlineAsm    $rt/tstRTInlineAsm.cpp "$bin"
           rm -rf "$work"
 
       - name: Command line checks
@@ -871,6 +885,7 @@ jobs:
             build-tests.log
             build-hostsvc-tests.log
             build-storage-tests.log
+            build-iprt-tests.log
             test-tstDevPciVfio.log
             test-tc-*.log
             configure.log
