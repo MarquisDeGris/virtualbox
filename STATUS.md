@@ -15,7 +15,7 @@ Updated: 2026-12-06
 | Merge request | [#1](https://github.com/MarquisDeGris/virtualbox/pull/1), inside this fork, marked ready for the hardware test: WP0 to WP7 |
 | Merge requests for the released lines | [#2](https://github.com/MarquisDeGris/virtualbox/pull/2): `pci-passthrough-hotplug-7.2-kvm` against `VBox-7.2`. [#3](https://github.com/MarquisDeGris/virtualbox/pull/3): `backports-7.1` against `VBox-7.1`, nothing of the passthrough work, what the 7.2 line received and 7.1 did not. [#4](https://github.com/MarquisDeGris/virtualbox/pull/4): `pci-passthrough-hotplug-7.1-kvm` against `VBox-7.1` |
 | Merge requests for requests of the upstream tracker | [#5](https://github.com/MarquisDeGris/virtualbox/pull/5): `feat/modifyvm-graphics-order` against `main`. [#6](https://github.com/MarquisDeGris/virtualbox/pull/6): `feat/doc-3d-object-memory` against `main`. [#8](https://github.com/MarquisDeGris/virtualbox/pull/8): `feat/nvram-firmware-setup` against `main`. [#9](https://github.com/MarquisDeGris/virtualbox/pull/9): `fix/doc-modifymedium-compact` against `main`, for a report and not a request. [#10](https://github.com/MarquisDeGris/virtualbox/pull/10): `feat/gim-kvm-clock-option` against `main`. [#11](https://github.com/MarquisDeGris/virtualbox/pull/11): `feat/autorun-x-terminal-emulator` against `main`. [#12](https://github.com/MarquisDeGris/virtualbox/pull/12): `feat/doc-log-time-stamps` against `main`. Nothing of the passthrough work in any of them. See "Requests from the tracker of upstream" |
-| Issues in the tracker of upstream | [999](https://github.com/VirtualBox/virtualbox/issues/999): the work, since 2026-11-23. [1008](https://github.com/VirtualBox/virtualbox/issues/1008): two things read in the interrupt code of `main`, not tried. [1009](https://github.com/VirtualBox/virtualbox/issues/1009): two defects of Main, shown with `main` as it is, with the two commits which put them right. Both since 2026-11-26. [1012](https://github.com/VirtualBox/virtualbox/issues/1012): the timers of the KVM backend of `main`, which make a Linux guest without `kvm-clock` slow, shown with `main` as it is, since 2026-11-27. [1013](https://github.com/VirtualBox/virtualbox/issues/1013): what a VM with `ExposeVga` says on a host whose kernel gives no legacy VGA ranges away, shown with `main` as it is, since 2026-11-27 |
+| Issues in the tracker of upstream | [999](https://github.com/VirtualBox/virtualbox/issues/999): the work, since 2026-11-23. [1008](https://github.com/VirtualBox/virtualbox/issues/1008): two things read in the interrupt code of `main`, not tried. [1009](https://github.com/VirtualBox/virtualbox/issues/1009): two defects of Main, shown with `main` as it is, with the two commits which put them right. Both since 2026-11-26. [1012](https://github.com/VirtualBox/virtualbox/issues/1012): the timers of the KVM backend of `main`, which make a Linux guest without `kvm-clock` slow, shown with `main` as it is, since 2026-11-27. [1013](https://github.com/VirtualBox/virtualbox/issues/1013): what a VM with `ExposeVga` says on a host whose kernel gives no legacy VGA ranges away, shown with `main` as it is, since 2026-11-27. [1035](https://github.com/VirtualBox/virtualbox/issues/1035): where the EFI firmware puts BARs of 64 bits, against the window the ACPI tables give the root bus, and [1036](https://github.com/VirtualBox/virtualbox/issues/1036): the set-up of the PCI buses for BIOS firmware, which does not reach the bridges; both shown with `main` as it is, since 2026-12-06 |
 | Throwaway branches | `scratch/*` (tests against the unmodified device, used as evidence) |
 
 ## Current step
@@ -4074,7 +4074,9 @@ branch stays where it is as a record. Nothing of it is on a branch of
 a merge request.
 
 **Three things read in the code of upstream**, none a matter of
-security, none reported; the third was seen in a run, the other two were not:
+security. The third was seen in a run when this was written, the other
+two were not. The first and the third were told to upstream on
+2026-12-06, see below the list:
 
 - The set-up of the PCI buses for BIOS firmware
   (`ich9pciFakePCIBIOS` and what it calls) takes the bridge it is
@@ -4104,6 +4106,50 @@ security, none reported; the third was seen in a run, the other two were not:
   places the region at 4 GB itself. That is where the four gigabytes
   are in every row of the table above: the place the Linux guest
   gave them.
+
+**Shown with the tree of upstream and told to upstream (2026-12-06,
+runs 456 to 458, issues 1035 and 1036).** Who this is for said yes to
+telling upstream of the first and the third of these; the first had
+been read only, so it was to be shown first, and both with the code of
+upstream alone, as the reports before.
+
+That took three runs on `main` @ `b6bea721`, as the device model of
+upstream takes neither of the two devices with four gigabytes of
+memory the simulation has: the VM does not start with the drive, whose
+capabilities are in an order upstream's parser refuses (run 456), nor
+with the device of the part `barhost` (run 457). And a ninth network
+adapter by itself is not behind a bridge: Main puts it on bus 0 (run
+457). So both are shown without a device of the host, in two phases
+on the runner which are asked for by name (`fwwin`, `biosbus`):
+
+- `fwwindow`: the sample device of the tree which is there for large
+  BARs (`DevPlayground.cpp`, built with the testcases) with a
+  prefetchable BAR of four gigabytes on the root bus, EFI firmware.
+  The ACPI device says "Enabling 64-bit prefetch root bus resource
+  0x0000000100000000..0x0000000fffffffff", the firmware has the BAR at
+  `0xe000000000`, the top eighth of the 40 bits it goes by on the
+  runner, and the kernel of the guest says "can't claim; no compatible
+  bridge window" and puts it at 4 GB (run 458). Issue
+  [1035](https://github.com/VirtualBox/virtualbox/issues/1035).
+- `biosbus`: the first network adapter behind a root port, by the
+  extra data of the VM, booted with EFI firmware and with BIOS
+  firmware. For the second the guest boots from a CD with ISOLINUX
+  which `run.sh` makes; the disk of the guest is for EFI firmware
+  only. With EFI firmware the kernel finds "PCI bridge to [bus 01]"
+  with its windows and the adapter inside them. With BIOS firmware it
+  finds "PCI bridge to [bus 00]" with empty windows, says "bridge
+  configuration invalid ([bus 00-00]), reconfiguring", finds the BARs
+  of the adapter where the set-up put them and no window around them
+  ("can't claim; no compatible bridge window"), and places bridge and
+  adapter anew (run 458). So what was read holds: three functions
+  (`ich9pciBiosInitBridgeTopology`, `ich9pciBiosInitBridge`,
+  `ich9pciBiosInitBridgePrefetchable`) take the first PCI device of
+  the instance they were called with for the bridge, and are called
+  with the instance of the root bus for every bus. Issue
+  [1036](https://github.com/VirtualBox/virtualbox/issues/1036).
+
+The second thing of the list, the ROM in the pass for prefetchable
+memory, is on the same path and was not shown or told.
 
 **What is left.**
 
@@ -6120,6 +6166,8 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-06 | The six commits are on branches of their own first, and the branches of the merge requests are moved to them when the simulation has run with them (runs 452 and following) | They change the watcher thread, the putting in of a device and the destructor. The testcase has all of that; the simulation has it with a kernel, and the branches of the merge requests are what a machine with real hardware fetches |
 | 2026-12-06 | What the readers noted and what is not changed stays for after the hardware test: a memory BAR smaller than a page, the setting of the host about interrupt remapping which the device does not look at, and three waits | None is a way into the VM process or into the host; each is bounded, or a matter of how the host is set up. They are listed in the section |
 | 2026-12-06 | Upstream is told of two things read in its code on 2026-12-03: where the EFI firmware puts large regions, and the set-up of the PCI buses for BIOS firmware, the second once it was shown with the code of upstream alone | Who this is for said yes to both on 2026-12-06. Neither is a matter of security. The first shows in the runs; the second was read only so far |
+| 2026-12-06 | The two things are shown without a device of the host: the sample device of the tree with a BAR of four gigabytes for the first, a network adapter behind a root port for the second, in two phases on the runner which are asked for by name | The device model of upstream takes neither of the devices with four gigabytes the simulation has (runs 456 and 457), and what is to be shown is in the firmware and in the bus, not in the passthrough device. For BIOS firmware the guest boots from a CD with ISOLINUX, as its disk is for EFI firmware only |
+| 2026-12-06 | Upstream is told of both: issues 1035 and 1036 | Both show with `main` as it is (run 458), and who this is for said yes |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6521,5 +6569,13 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 449 | `scratch/secread` @ `cc1c08ae` | sanitize | passed | 13 minutes, Intel Xeon Platinum 8573C. The six changes which came of the reading of the whole device, see "A reading of the whole device for security", in one commit for a first build: it builds without a warning for the files of the device, and 75 pass (71 tests and four random ones, the random tests in full length), no report. The new test with the guest at the MSI-X table did 2000 rounds of taking the device out and putting it in, with 8.3 million accesses of twelve threads meanwhile |
 | 450 | `scratch/secread-old` @ `fd265ea4` | sanitize, to fail | passed (the testcase fails, as it is to) | 9 minutes, AMD EPYC 9V45. The new tests with the device as it was, but for the check of the size of a config space access. 50 tests fail and 20 pass before the address sanitizer ends the testcase in the test with the guest at the MSI-X table: a use of freed memory, the pending bits read by a thread which plays a virtual CPU after the device was put in again. The test of an error while a device is put in fails in each of its three rounds, the device stays in service; the tests of the command register and of the size of the ROM fail; and the new check of the fixture finds device memory mapped after the VM is gone in every test which ends with a mapped BAR, 111 times |
 | 451 | `scratch/secread` @ `1e0fb859` | sanitize | passed | 13 minutes, AMD EPYC 7763. The second version, after the reading of the change: the watcher thread takes a notification with the critical section of the slot held, the port answers a read of more than four bytes at once, and four things in the testcase. 75 pass, no report; 2000 rounds and 21.9 million accesses in the test with the guest at the MSI-X table. This tree is what the six commits come to |
+| 452 | `scratch/secread-v1` @ `d3c17b14` | sim, strict for the Linux guest | passed | 137 minutes, Intel Xeon 6975P-C. The six commits of the reading of the whole device on the development line, on a branch of their own before the branch of the merge request is moved: the ten parts with the Linux guest, every check counting. 527 pass, none fails, 5 are left out with their reasons as before (run 417, one commit earlier, had 500; the four rounds at the end of a VM came since). In the round in which the destructor closes the device before the host is heard, the host has its device 30 ms after it asked, where it had it after 112 to 140 ms in runs 438 to 444: the destructor lets go of the mapped device memory now |
+| 453 | `scratch/secread-72kvm` @ `b3b0ae5f` | winsim with the part pmrwinhost39 added, not strict | passed | 70 minutes, Intel Xeon 6975P-C. The same six commits on the 7.2 line with the KVM backend: Windows with a device. 360 checks pass, none fails, 1 is left out as before (Windows has no driver for the audio controller), the same numbers as run 434. No log has "Requests pending" or a wait for the watcher thread |
+| 454 | `scratch/secread-72` @ `815b0edb` | tests | passed | 9 minutes, AMD EPYC 9V45. The six commits on the 7.2 line without a KVM backend: it builds, the testcase passes with its 75 (71 tests and four random ones), no warning of the compiler for the files of the device |
+| 455 | `scratch/secread-71` @ `8e2219ab` | tests | passed | 9 minutes, Intel Xeon 6975P-C. The same on the 7.1 line: it builds, 75 pass, no warning for the files of the device |
+| 456 | `main` @ `b6bea721` | sim with the part fwwinhost, exploring | passed | 16 minutes. Upstream's code without any change, for showing where the EFI firmware puts a large region. It does not get there: the VM does not start with the drive of the simulation passed through, "Next capability pointer points backwards or inside the current capability (next offset 0x60)" |
+| 457 | `main` @ `b6bea721` | sim with the parts fwwinhost and biosbus, exploring | passed | 16 minutes. The same with the device of the part barhost, which the device model of upstream does not take either (it fails to construct, without a message), and the first run of the phase `biosbus`: the guest boots with BIOS firmware from the CD with ISOLINUX, and a ninth network adapter by itself is at `00:03.0`, so there is no bridge to look at |
+| 458 | `main` @ `b6bea721` | sim with the parts fwwin and biosbus, exploring | passed | 17 minutes. Both shown with upstream's code alone, on the runner and without a device of the host. `fwwindow`: the sample device of the tree with a prefetchable BAR of four gigabytes is placed at `0xe000000000` by the EFI firmware, the guest is told of `0x100000000` to `0xfffffffff`, and its kernel says "can't claim; no compatible bridge window" and places the BAR at 4 GB. `biosbus`: with BIOS firmware the kernel finds the bridge without bus numbers and windows ("bridge configuration invalid ([bus 00-00]), reconfiguring") and sets it up itself, with EFI firmware it finds it set up. Told to upstream as issues 1035 and 1036 |
+| 459 | `scratch/secread-72kvm` @ `b3b0ae5f` | sim with the part pmrhost39 added, strict for the Linux guest | passed | 129 minutes, Intel Xeon 6975P-C. The eleven parts with the Linux guest on the 7.2 line with the KVM backend, every check counting: 587 pass, none fails, 3 are left out as before (the plugging in after an error). The host has its device 31 ms after it asked in the round in which the destructor is first, as in run 452 |
 
 Run numbers are those GitHub shows for the `build` workflow.
