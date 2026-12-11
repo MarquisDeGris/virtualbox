@@ -90,7 +90,12 @@
 #      (see phase_hostreset in vbox-phases.sh; the sleep itself is not to be
 #      had in this machine): the VM runs on, the driver of the guest sets
 #      its controller up again, and the device goes out of the slot and in
-#      again as it is told for a host which is to sleep.
+#      again as it is told for a host which is to sleep.  And in a fourth
+#      phase VirtualBox is told what a host tells before it sleeps and
+#      after, on a system bus which is started for that (see phase_hostsleep
+#      in vbox-phases.sh): VBoxSVC pauses the VM by itself and lets it run
+#      again, with the device reset in between, and once more with the
+#      device taken out of the paused VM and put in before it runs again.
 #
 #   2f. The same with the device of two functions of part 2b (SIM_PARTS has
 #      "mferrhost"): the kernel tells the drivers of both functions of the
@@ -247,6 +252,9 @@ finish()
         missing=1
     fi
     if has_part errhost && ! grep -q '^errhost/hostreset: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part errhost && ! grep -q '^errhost/hostsleep: ' "$STAGES"; then
         missing=1
     fi
     if has_part plughost && ! grep -q '^plughost/hostplug: ' "$STAGES"; then
@@ -1089,7 +1097,7 @@ if has_part errhost; then
     # it is told, nothing else is lost.
     note "Part 2e: an error of the device, as the kernel of the host tells of it"
     if part_simhost_prepare; then
-        run_simhost errhost hosterror,lostaddr,hostreset 600 5 3900
+        run_simhost errhost hosterror,lostaddr,hostreset,hostsleep 600 5 4500
     fi
 fi
 

@@ -35,6 +35,15 @@ export USER=root LOGNAME=root HOME="$SIM_WORK/home"
 export VBOX_USER_HOME="$SIM_WORK/vbox"
 mkdir -p "$SIM_WORK" "$SIM_OUT" "$HOME" "$VBOX_USER_HOME"
 
+# A system bus of this script's own, for the phase hostsleep (see bus_start).
+# VBoxSVC looks for the system bus when it starts, and it is told here where
+# one is going to be.  Only where the machine has none: on the runner
+# VirtualBox is left with the bus of the runner.  Where the socket is not
+# there, VBoxSVC goes without a bus, as it did before this was here.
+SIM_BUS=$SIM_WORK/bus.socket
+BUS_PID=
+[ -S /run/dbus/system_bus_socket ] || export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$SIM_BUS"
+
 SIMLIB=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 VM=sim
@@ -2041,6 +2050,255 @@ phase_hostreset()
     end_phase
 }
 
+# What the phase hostsleep needs besides a VM: a system bus, and a VBoxSVC
+# which is on it.  VBoxSVC listens on the system bus for the word of the host
+# that it is going to sleep and that it is awake again (the signal
+# PrepareForSleep of logind), pauses the VMs which run when the first comes
+# and lets those run again when the second comes.  The machine standing in
+# for a host has no system bus and nothing which sleeps.  So a bus is started
+# here, which takes everything from everybody, and the phase says on it what
+# logind says on a host.
+bus_tool()
+{
+    env -u LD_LIBRARY_PATH -u ASAN_OPTIONS -u UBSAN_OPTIONS timeout -k 5 20 "$@"
+}
+
+bus_start()
+{
+    local i=0 conf="$SIM_WORK/bus.conf"
+    if [ -z "${DBUS_SYSTEM_BUS_ADDRESS:-}" ]; then
+        echo "    this machine has a system bus of its own, which is left alone"
+        return 1
+    fi
+    if ! command -v dbus-daemon > /dev/null 2>&1 || ! command -v dbus-send > /dev/null 2>&1; then
+        echo "    dbus-daemon or dbus-send is not here"
+        return 1
+    fi
+    [ -n "$BUS_PID" ] && kill -0 "$BUS_PID" 2> /dev/null && [ -S "$SIM_BUS" ] && return 0
+    rm -f "$SIM_BUS"
+    cat > "$conf" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <listen>unix:path=$SIM_BUS</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow user="*"/>
+    <allow own="*"/>
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+  </policy>
+</busconfig>
+EOF
+    env -u LD_LIBRARY_PATH -u ASAN_OPTIONS -u UBSAN_OPTIONS \
+        dbus-daemon --config-file="$conf" --nofork --nopidfile < /dev/null > "$SIM_OUT/bus.log" 2>&1 &
+    BUS_PID=$!
+    while [ ! -S "$SIM_BUS" ] && [ "$i" -lt 20 ] && kill -0 "$BUS_PID" 2> /dev/null; do
+        sleep 1
+        i=$((i + 1))
+    done
+    if [ -S "$SIM_BUS" ]; then
+        echo "    a system bus of this script's own is up after $i s, at $SIM_BUS"
+        return 0
+    fi
+    echo "    the bus did not come up in $i s; what its program says:"
+    awk '{ print "    | " substr($0, 1, 300) }' "$SIM_OUT/bus.log" 2> /dev/null | head -n 20
+    kill "$BUS_PID" 2> /dev/null
+    BUS_PID=
+    return 1
+}
+
+# How many there are on the bus, the one who asks counted.
+bus_count()
+{
+    bus_tool dbus-send --system --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \
+        org.freedesktop.DBus.ListNames 2> /dev/null | grep -a -c 'string ":'
+}
+
+# Says on the bus what logind says before the host sleeps (true) and after
+# it (false).
+bus_say() # <true|false>
+{
+    echo "+ dbus-send --system --type=signal /org/freedesktop/login1 org.freedesktop.login1.Manager.PrepareForSleep boolean:$1"
+    bus_tool dbus-send --system --type=signal /org/freedesktop/login1 \
+        org.freedesktop.login1.Manager.PrepareForSleep "boolean:$1" 2>&1 | awk '{ print "    " substr($0, 1, 300) }'
+    return "${PIPESTATUS[0]}"
+}
+
+# What VBoxSVC wrote about the bus and about a sleep of the host.
+svc_says()
+{
+    grep -a -E 'HostPowerService|Host suspending|Host resumed' "$VBOX_USER_HOME/VBoxSVC.log" 2> /dev/null \
+        | tail -n "${1:-6}" | awk '{ print "    | " substr($0, 1, 300) }'
+}
+
+# Ends VBoxSVC, for the next command to start a new one.  No VM may run.
+svc_end()
+{
+    local i=0
+    pkill -x VBoxSVC 2> /dev/null
+    while pgrep -x VBoxSVC > /dev/null 2>&1 && [ "$i" -lt 20 ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    pkill -KILL -x VBoxSVC 2> /dev/null && sleep 2
+    return 0
+}
+
+# The host tells that it is going to sleep, and that it is awake again, with
+# a device in a VM.  The phase hostreset is about what a sleep does to the
+# device; this one is about what VirtualBox does around it, with the same
+# stand-in for the sleep itself.  VBoxSVC is told on the system bus what
+# logind tells before a sleep and has to pause the VM by itself.  A resume by
+# hand has to be refused then, as VirtualBox does for a VM it paused for the
+# host.  The device is reset while the VM is paused.  VBoxSVC is told that
+# the host is awake and has to let the VM run again, and a guest whose driver
+# sets its device up again when it does not answer has its drive again.  Then
+# once more with what a script of the host can do around a sleep: the host
+# runs such a script when the VMs are paused already and before they run
+# again, so the script cannot ask the guest; it takes the device away from
+# it, and puts it in afterwards.  What is not here: the host is not asleep at
+# any time, its clock does not jump, and nothing loses its power.
+phase_hostsleep()
+{
+    local how bars t0 n log="$VMDIR/Logs/VBox.log"
+    PHASE=hostsleep
+    reset_vm
+    # VBoxSVC looks for the bus once, when it starts: a new one is needed.
+    svc_end
+    if ! bus_start; then
+        stage "a system bus on which the host can be made to tell of a sleep" skipped
+        return
+    fi
+    bind_dev || { stage "the device is bound to vfio-pci" FAILED; return; }
+    run modifyvm "$VM" --pci-attach "$HOSTADDR@0000:01:00.0" && ATTACHED=$HOSTADDR
+    run setextradata "$VM" VBoxInternal2/HostPCIHotPlug 1
+    if boot "a VM with the device in the hot-plug capable slot boots the guest"; then
+        guest_reads 1 "guest: reads from the drive in the slot"
+        n=$(bus_count)
+        if [ "${n:-0}" -ge 2 ]; then
+            stage "VBoxSVC is on the system bus, where a host tells of its sleep" ok
+        else
+            stage "VBoxSVC is on the system bus, where a host tells of its sleep" FAILED "on the bus: ${n:-0}, the one who asks counted"
+            svc_says
+            awk '{ print "    | " substr($0, 1, 300) }' "$SIM_OUT/bus.log" 2> /dev/null | tail -n 10
+        fi
+        how=$(cat "/sys/bus/pci/devices/$HOSTADDR/reset_method" 2> /dev/null)
+        bars=$(host_bars)
+
+        # The device stays in the VM over the sleep.
+        serial_mark
+        bus_say true
+        if wait_state paused 60; then
+            stage "the host tells that it is going to sleep: VBoxSVC pauses the VM" ok
+        else
+            stage "the host tells that it is going to sleep: VBoxSVC pauses the VM" FAILED "the VM is in state '$(vmstate)'"
+            svc_says
+        fi
+        grep -a 'Pausing VM execution' "$log" 2> /dev/null | tail -n 1 | awk '{ print "    | " substr($0, 1, 200) }'
+        if run controlvm "$VM" resume; then
+            stage "a resume by hand is refused while the VM is paused for the host" FAILED "it was taken"
+        elif [ "$(vmstate)" = paused ]; then
+            stage "a resume by hand is refused while the VM is paused for the host" ok
+        else
+            stage "a resume by hand is refused while the VM is paused for the host" FAILED "the VM is in state '$(vmstate)'"
+        fi
+        if [ -n "$how" ]; then
+            echo "+ echo 1 > /sys/bus/pci/devices/$HOSTADDR/reset (the host knows: $how)"
+            if echo 1 > "/sys/bus/pci/devices/$HOSTADDR/reset"; then
+                stage "host: resets the device while the VM is paused for the sleep" ok "$how"
+            else
+                stage "host: resets the device while the VM is paused for the sleep" FAILED "the kernel refuses"
+            fi
+            host_bars_check "$bars" "after the host reset the device under the paused VM"
+        fi
+        serial_mark
+        t0=$(date +%s)
+        bus_say false
+        if wait_state running 60; then
+            stage "the host tells that it is awake: VBoxSVC lets the VM run again" ok
+        else
+            stage "the host tells that it is awake: VBoxSVC lets the VM run again" FAILED "the VM is in state '$(vmstate)'"
+        fi
+        grep -a 'Resuming VM execution' "$log" 2> /dev/null | tail -n 1 | awk '{ print "    | " substr($0, 1, 200) }'
+        svc_says 4
+        if [ -n "$how" ]; then
+            # The driver of the guest waits for an answer to what it asked
+            # for, twice as a rule, and sets the controller up again then.
+            if wait_serial 'GUEST: k: .*nvme.*timeout' 240; then
+                stage "guest: its driver finds that the controller does not answer any more" ok "$(( $(date +%s) - t0 )) s after the VM ran again"
+            else
+                stage "guest: its driver finds that the controller does not answer any more" FAILED "no word of the kernel of the guest about it in $(( $(date +%s) - t0 )) s"
+            fi
+            serial_show 'GUEST: (k: .*nvme|REREAD)' 12
+            serial_mark
+        fi
+        if wait_serial "GUEST: REREAD [0-9]+ md5=$EXPECT_MD5" 180; then
+            stage "guest: has its drive again after the sleep without being told, and reads from it" ok "$(( $(date +%s) - t0 )) s after the VM ran again"
+        else
+            stage "guest: has its drive again after the sleep without being told, and reads from it" FAILED "last: $(serial_new | grep -a -E 'GUEST: (REREAD|GONE|k: .*nvme)' | tail -n 1 | awk '{ print substr($0, 1, 110) }')"
+            diag
+        fi
+        check_pcistate hotplug,present,inuse
+        check_log_quiet
+        guest_goes_on "the VM runs on after that" 60
+
+        # What a script of the host can do around the sleep.  The VM is
+        # paused by VBoxSVC before the script is run, and runs again after
+        # it: the device is taken away from the guest, reset while it is
+        # out, and put in again, all with the VM paused for the host.
+        serial_mark
+        bus_say true
+        if ! wait_state paused 60; then
+            stage "the host tells a second time that it is going to sleep: VBoxSVC pauses the VM" FAILED "the VM is in state '$(vmstate)'"
+            svc_says
+        else
+            stage "the host tells a second time that it is going to sleep: VBoxSVC pauses the VM" ok
+            if VBM_TIMEOUT=60 run controlvm "$VM" unplugpci "$HOSTADDR" --timeout=1000 --force; then
+                stage "unplugpci --force takes the device out of a VM which is paused for the host" ok
+            else
+                stage "unplugpci --force takes the device out of a VM which is paused for the host" FAILED
+                diag
+            fi
+            check_pcistate hotplug,absent,unused
+            if [ -n "$how" ]; then
+                echo "+ echo 1 > /sys/bus/pci/devices/$HOSTADDR/reset"
+                echo 1 > "/sys/bus/pci/devices/$HOSTADDR/reset" || echo "    the kernel refuses"
+            fi
+            if VBM_TIMEOUT=60 run controlvm "$VM" plugpci "$HOSTADDR"; then
+                stage "plugpci puts the device into a VM which is paused for the host" ok
+            else
+                stage "plugpci puts the device into a VM which is paused for the host" FAILED
+                diag
+            fi
+            bus_say false
+            if wait_state running 60; then
+                stage "the host tells that it is awake: VBoxSVC lets the VM run again with the device put in" ok
+            else
+                stage "the host tells that it is awake: VBoxSVC lets the VM run again with the device put in" FAILED "the VM is in state '$(vmstate)'"
+                svc_says
+            fi
+            if wait_serial 'GUEST: k: .*pciehp.*(Card present|Link Up)' 90; then
+                stage "guest: its hot-plug driver finds a device plugged in when the VM runs again" ok
+            else
+                stage "guest: its hot-plug driver finds a device plugged in when the VM runs again" FAILED
+            fi
+            serial_show 'GUEST: (k: .*pciehp|GONE|PRESENT|READ)' 12
+            serial_mark
+            if wait_serial "GUEST: (READ|REREAD) [0-9]+ md5=$EXPECT_MD5" 180; then
+                stage "guest: reads from the drive which was put in while the VM was paused for the host" ok
+            else
+                stage "guest: reads from the drive which was put in while the VM was paused for the host" FAILED "last: $(serial_new | grep -a -E 'GUEST: (READ|REREAD|NODRIVE|GONE|PRESENT)' | tail -n 1 | awk '{ print substr($0, 1, 110) }')"
+                diag
+            fi
+            check_pcistate hotplug,present,inuse
+            check_log_quiet
+            guest_goes_on "the VM runs on after that" 60
+        fi
+    fi
+    end_phase
+}
+
 # The device is unplugged from the host and plugged in again, as a device in
 # an enclosure on a cable is.  Not by a word to the kernel as in the phase
 # hostremove: the port the device is behind is told from outside this machine
@@ -3760,6 +4018,7 @@ if setup; then
             hosterror)   phase_hosterror ;;
             lostaddr)    phase_lostaddr ;;
             hostreset)   phase_hostreset ;;
+            hostsleep)   phase_hostsleep ;;
             hostplug)    phase_hostplug ;;
             hostplug-again) phase_hostplug hostplug-again ;;
             startempty)  phase_startempty ;;
@@ -3784,4 +4043,5 @@ fi
 cp -f "$VBOX_USER_HOME/VBoxSVC.log" "$SIM_OUT/VBoxSVC.log" 2> /dev/null
 # VBoxSVC ends on its own when nothing uses it any more; do not wait for that.
 pkill -x VBoxSVC 2> /dev/null
+[ -n "$BUS_PID" ] && kill "$BUS_PID" 2> /dev/null
 exit 0
