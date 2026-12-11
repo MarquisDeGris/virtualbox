@@ -4681,7 +4681,12 @@ where upstream left it.
 None of it touches a file of this work, and the merges have no
 conflict. The zlib and the libpng of the tree are not what a build on a
 Linux host uses, which takes both from the distribution, so a build
-here changes by the two small things on the 7.2 line only.
+here changes by the two small things on the 7.2 line only. And of
+those, a build with the KVM backend has nothing in what a VM runs:
+the file with the change to the reference time is not built with the
+backend, which has a file of its own for the Hyper-V interface and
+lets the kernel keep that clock, and the function of IPRT is used by
+that change alone, besides its testcase.
 
 What was done, in this order: the fork's copies of the two branches
 were moved to upstream's heads; each was built as it is, for the builds
@@ -4693,7 +4698,7 @@ the merge were built and run on branches of their own (runs 463 to
 |--------|------|--------------|
 | `pci-passthrough-hotplug-v1` | `26cb501a` | 465: it builds, the testcase passes with its 75 |
 | `pci-passthrough-hotplug-7.2` | `15ead291` | 466: the same |
-| `pci-passthrough-hotplug-7.2-kvm` | `73fdaf95` | 464: the simulation with the Linux guest, every check counting, 276 pass and 1 is left out as before; 463: Windows with a device, 360 pass and 1 is left out as before, which is where the change to the reference time would show |
+| `pci-passthrough-hotplug-7.2-kvm` | `73fdaf95` | 464: the simulation with the Linux guest, every check counting, 276 pass and 1 is left out as before; 463: Windows with a device, 360 pass and 1 is left out as before |
 
 The simulation was not run again on the development line for this:
 what the merge brings there is a library a Linux build does not use.
@@ -6670,7 +6675,7 @@ IOMMU of AMD, and what a host does which is not a virtual machine.
 | 460 | `scratch/secread-71kvm` @ `1c98a956` | sim with the parts simhost, plughost and errhost, strict for the Linux guest | passed | 45 minutes, Intel Xeon Platinum 8573C. The six commits of the reading on the 7.1 line with the KVM backend, the last run before the branches of the merge requests were moved: 277 checks pass, none fails, 1 is left out as before (the plugging in after an error). The host has its device 29 ms after it asked in the round in which the destructor is first. With this run the five branches are at the commits these runs were made on |
 | 461 | `main` @ `86d19210` | baseline, exploring | passed | 12 minutes, AMD EPYC 9V45. Upstream's `main` as it is since it moved, four commits after `b6bea721`, all about zlib 1.4: it builds here, in 10 minutes 31 seconds, and its output is kept for the builds on top of it |
 | 462 | `VBox-7.2` @ `3ae61806` | baseline, exploring | passed | 9 minutes, Intel Xeon 6975P-C. The 7.2 branch of upstream as it is since it moved, six commits after `edfe7955`: it builds, in 7 minutes 5 seconds, and its output is kept |
-| 463 | `scratch/up-72kvm` @ `73fdaf95` | winsim with the part pmrwinhost39 added, not strict | passed | 69 minutes, Intel Xeon 6975P-C. The head of the merge request for 7.2 with the KVM backend with upstream's `VBox-7.2` merged, on a branch of its own first: Windows with a device. 360 checks pass, none fails, 1 is left out as before, the numbers of runs 434 and 453; the merge has a change to the reference time of the Hyper-V interface |
+| 463 | `scratch/up-72kvm` @ `73fdaf95` | winsim with the part pmrwinhost39 added, not strict | passed | 69 minutes, Intel Xeon 6975P-C. The head of the merge request for 7.2 with the KVM backend with upstream's `VBox-7.2` merged, on a branch of its own first: Windows with a device. 360 checks pass, none fails, 1 is left out as before, the numbers of runs 434 and 453. The change to the reference time of the Hyper-V interface which the merge has is in a file which a build with the KVM backend does not have |
 | 464 | `scratch/up-72kvm` @ `73fdaf95` | sim with the parts simhost, plughost and errhost, strict for the Linux guest | passed | 46 minutes, AMD EPYC 9V45. The same head with the Linux guest, every check counting: 276 pass, none fails, 1 is left out as before |
 | 465 | `scratch/up-v1` @ `26cb501a` | tests | passed | 11 minutes, Intel Xeon Platinum 8573C. The head of the merge request with upstream's `main` merged into it, on a branch of its own first: it builds, the testcase passes with its 75, no warning of the compiler for the files of the device |
 | 466 | `scratch/up-72` @ `15ead291` | tests | passed | 9 minutes, AMD EPYC 9V45. The same for the 7.2 line without a KVM backend, with upstream's `VBox-7.2` merged: it builds, 75 pass, no warning for the files of the device |
