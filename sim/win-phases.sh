@@ -1551,6 +1551,214 @@ phase_hotplug()
     shot
 }
 
+# The script in the guest is asked to read from its drive once more: a DVD
+# with the word for it is put in and taken out again (report.ps1).  It tells
+# the state Windows has the controller in and when Windows last took it, then
+# what it read.  The time of that arrival is left in ARRIVED.
+ARRIVED=
+win_reread() # <what> [<seconds>]
+{
+    local rc=0 n=0 line
+    ARRIVED=
+    if [ ! -s "${WIN_CMD_REREAD_ISO:-}" ]; then
+        stage "$1" skipped "there is no DVD which asks for it"
+        return 1
+    fi
+    serial_mark
+    dvd "$WIN_CMD_REREAD_ISO"
+    if ! wait_serial '^WIN: REREAD-DONE ' "${2:-600}"; then
+        stage "$1" FAILED "its script did not get done with it; last: $(serial_new | grep -a -E '^WIN: (RESTATE|REREAD|NODRIVE|DRIVE|PRESENT|GONE)' | tail -n 1 | awk '{ print substr($0, 1, 140) }')"
+        diag
+        dvd emptydrive
+        return 1
+    fi
+    serial_show '^WIN: (RESTATE|REREAD|NODRIVE|DRIVE|PRESENT|GONE)' 10
+    line=$(serial_new | grep -a -E '^WIN: RESTATE [0-9]+ at=1\.0\.0 ' | tail -n 1)
+    ARRIVED=$(echo "$line" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^arrived=/) print substr($i, 9) }')
+    if serial_has "^WIN: REREAD [0-9]+ md5=$EXPECT_MD5\$"; then
+        stage "$1" ok "Windows has the controller since ${ARRIVED:-an unknown time}"
+    else
+        stage "$1" FAILED "last: $(serial_new | grep -a -E '^WIN: (RESTATE|REREAD|NODRIVE)' | tail -n 2 | tr '\n' ' ' | awk '{ print substr($0, 1, 260) }')"
+        rc=1
+    fi
+    # The DVD goes out, and the script has to have seen the drive empty
+    # before it takes the word a second time: two of its rounds.
+    dvd emptydrive
+    serial_mark
+    while [ "$n" -lt 120 ] && [ "$(serial_new | grep -a -c "$ALIVE_RE")" -lt 2 ]; do
+        sleep 1
+        n=$((n + 1))
+    done
+    return "$rc"
+}
+# What the guest told of devices coming and going since a line of its serial
+# port.
+win_moves() # <line>
+{
+    tail -n +"$1" "$SERIAL" 2> /dev/null | tr -d '\r' | grep -a -E '^WIN: (PRESENT|GONE) ' | tail -n 8 \
+        | awk '{ print "    | " substr($0, 1, 200) }'
+}
+# The host tells that it is going to sleep, and that it is awake again, with
+# the drive in a VM with Windows: what the phase hostsleep of vbox-phases.sh
+# has with the Linux guest.  VBoxSVC is told on a system bus of this script's
+# own what logind tells and has to pause the VM and let it run again.  First
+# the device stays in the VM and is reset while the VM is paused, which is
+# what a sleep of the host does to it at least; Windows is not told of
+# anything, and its script reads from the drive afterwards.  Then what a
+# script of the host can do around a sleep: with the VM paused for the host
+# the device is taken out, reset and put in again, so Windows finds a slot
+# whose device went and came while it stood still.  The host is not asleep at
+# any time, its clock does not jump, and nothing loses its power.
+phase_sleep()
+{
+    local how bars t0 n a0 a1 a2 from log
+    PHASE=win-sleep
+    stalls_reset
+    if [ "${BUS_UP:-no}" != yes ]; then
+        stage "a system bus on which the host can be made to tell of a sleep" skipped
+        return
+    fi
+    bind_dev || { stage "the device is bound to vfio-pci" FAILED; return; }
+    start_and_report "Windows starts with the drive in the hot-plug capable slot" "$START_WAIT" || return
+    shot
+    report_checks "" hotplug,present,inuse
+    win_has_drive "guest: has the drive in the slot, with its driver" || { shot; return; }
+    win_reads "guest: reads from the drive in the slot"
+    log="$VMDIR/Logs/VBox.log"
+    n=$(bus_count)
+    if [ "${n:-0}" -ge 2 ]; then
+        stage "VBoxSVC is on the system bus, where a host tells of its sleep" ok
+    else
+        stage "VBoxSVC is on the system bus, where a host tells of its sleep" FAILED "on the bus: ${n:-0}, the one who asks counted"
+        svc_says
+    fi
+    win_reread "guest: reads from the drive once more when it is asked to"
+    a0=$ARRIVED
+    how=$(cat "/sys/bus/pci/devices/$HOSTADDR/reset_method" 2> /dev/null)
+    bars=$(host_bars)
+    # The device stays in the VM over the sleep.
+    serial_mark
+    from=$SERIAL_FROM
+    bus_say true
+    if wait_state paused 60; then
+        stage "the host tells that it is going to sleep: VBoxSVC pauses the VM" ok
+    else
+        stage "the host tells that it is going to sleep: VBoxSVC pauses the VM" FAILED "the VM is in state '$(vmstate)'"
+        svc_says
+        return
+    fi
+    if [ -n "$how" ]; then
+        echo "+ echo 1 > /sys/bus/pci/devices/$HOSTADDR/reset (the host knows: $how)"
+        if echo 1 > "/sys/bus/pci/devices/$HOSTADDR/reset"; then
+            stage "host: resets the device while the VM is paused for the sleep" ok "$how"
+        else
+            stage "host: resets the device while the VM is paused for the sleep" FAILED "the kernel refuses"
+        fi
+        host_bars_check "$bars" "after the host reset the device under the paused VM"
+    fi
+    t0=$(date +%s)
+    bus_say false
+    if wait_state running 60; then
+        stage "the host tells that it is awake: VBoxSVC lets the VM run again" ok
+    else
+        stage "the host tells that it is awake: VBoxSVC lets the VM run again" FAILED "the VM is in state '$(vmstate)'"
+        svc_says
+        return
+    fi
+    grep -a -E 'Pausing VM execution|Resuming VM execution' "$log" 2> /dev/null | tail -n 2 | awk '{ print "    | " substr($0, 1, 200) }'
+    svc_says 4
+    if ! guest_goes_on "the VM runs on after that" 300; then
+        frozen_note
+        WIN_UP=no
+        return
+    fi
+    # Windows was not told of anything.  Its driver finds out with the next
+    # thing it asks of the controller, which is this reading.
+    win_reread "guest: reads from the drive after the sleep, with the device reset under it" 900
+    echo "    $(( $(date +%s) - t0 )) s after the VM ran again"
+    a1=$ARRIVED
+    if [ -n "$a1" ] && [ "$a0" = "$a1" ]; then
+        echo "    Windows has the controller from the same arrival as before"
+    else
+        echo "    the arrival of the controller in Windows: ${a0:-not told} before, ${a1:-not told} after"
+    fi
+    win_moves "$from"
+    check_pcistate hotplug,present,inuse
+    check_log_quiet
+    guest_goes_on "the VM runs on after the reading" 300 || { frozen_note; WIN_UP=no; return; }
+    # What a script of the host can do around the sleep.  The VM is paused
+    # by VBoxSVC before such a script is run, and runs again after it: the
+    # device is taken away from the guest, reset while it is out, and put in
+    # again, all with the VM paused for the host.
+    serial_mark
+    from=$SERIAL_FROM
+    bus_say true
+    if wait_state paused 60; then
+        stage "the host tells a second time that it is going to sleep: VBoxSVC pauses the VM" ok
+    else
+        stage "the host tells a second time that it is going to sleep: VBoxSVC pauses the VM" FAILED "the VM is in state '$(vmstate)'"
+        svc_says
+        return
+    fi
+    if VBM_TIMEOUT=60 run controlvm "$VM" unplugpci "$HOSTADDR" --timeout=1000 --force; then
+        stage "unplugpci --force takes the device out of a VM which is paused for the host" ok
+    else
+        stage "unplugpci --force takes the device out of a VM which is paused for the host" FAILED
+        diag
+    fi
+    check_pcistate hotplug,absent,unused
+    if [ -n "$how" ]; then
+        echo "+ echo 1 > /sys/bus/pci/devices/$HOSTADDR/reset"
+        echo 1 > "/sys/bus/pci/devices/$HOSTADDR/reset" || echo "    the kernel refuses"
+    fi
+    if VBM_TIMEOUT=60 run controlvm "$VM" plugpci "$HOSTADDR"; then
+        stage "plugpci puts the device into a VM which is paused for the host" ok
+    else
+        stage "plugpci puts the device into a VM which is paused for the host" FAILED
+        diag
+    fi
+    echo "    ---- the slot as the VM has it, still paused:"
+    VBM_TIMEOUT=30 vbm debugvm "$VM" info pci verbose 2> /dev/null | perl "$SIMLIB/slotregs.pl" 1 | head -n 1 \
+        | awk '{ print "    | " substr($0, 1, 500) }'
+    t0=$(date +%s)
+    bus_say false
+    if wait_state running 60; then
+        stage "the host tells that it is awake: VBoxSVC lets the VM run again with the device put in" ok
+    else
+        stage "the host tells that it is awake: VBoxSVC lets the VM run again with the device put in" FAILED "the VM is in state '$(vmstate)'"
+        svc_says
+        return
+    fi
+    if ! guest_goes_on "the VM runs on with a device which went and came while it stood still" 300; then
+        frozen_note
+        WIN_UP=no
+        return
+    fi
+    # Windows finds what the slot has to tell from the time it stood still.
+    # Its script tells of a device which comes if it looks while the device
+    # is away or not started yet; with that or without, it is asked to read.
+    if wait_serial "$DRIVE_RE" 120; then
+        echo "    the script of the guest saw the device come, $(( $(date +%s) - t0 )) s after the VM ran again"
+    else
+        echo "    the script of the guest has told of no device coming, $(( $(date +%s) - t0 )) s after the VM ran again"
+    fi
+    win_moves "$from"
+    win_reread "guest: reads from the drive which was put in while the VM was paused for the host" 900
+    a2=$ARRIVED
+    if [ -n "$a2" ] && [ "$a2" != "${a1:-}" ]; then
+        stage "guest: has taken the device as one which came anew" ok "arrival $a2, before that ${a1:-not told}"
+    else
+        stage "guest: has taken the device as one which came anew" FAILED "arrival ${a2:-not told}, before that ${a1:-not told}"
+    fi
+    win_moves "$from"
+    echo "    ---- the slot as the VM has it now:"
+    VBM_TIMEOUT=30 vbm debugvm "$VM" info pci verbose 2> /dev/null | perl "$SIMLIB/slotregs.pl" 1 | head -n 1 \
+        | awk '{ print "    | " substr($0, 1, 500) }'
+    check_pcistate hotplug,present,inuse
+    check_log_quiet
+    guest_goes_on "the VM runs on after that" 300 || { frozen_note; WIN_UP=no; }
+    shot
+}
 # What Windows tells of the memory it has given the device and the port, and
 # where that memory is by the device model of the VM.  The largest range of
 # a device with gigabytes of memory may be missing from what Windows tells
@@ -1674,6 +1882,13 @@ mode_nested()
     SHUTDOWN_WAIT=600
     echo "==== VirtualBox on $WHERE, Windows as the guest: $("$VBOX_BIN/VBoxManage" --version 2>&1 | tail -n 1)"
     ls -l /dev/kvm /dev/iommu "$WIN_DISK_DEV" "$WIN_CMD_ISO" 2>&1 | sed 's/^/    /'
+    # For the phase win-sleep VBoxSVC has to find a system bus when it
+    # starts, which it does with the first command below: the bus comes
+    # first (see bus_start in vbox-phases.sh).
+    BUS_UP=no
+    case " ${WIN_PHASES:-win-hotplug} " in
+        *" win-sleep "*) svc_end; bus_start && BUS_UP=yes ;;
+    esac
     run setproperty machinefolder "$SIM_WORK/vms"
     # The disk of Windows is a disk of this machine, used as it is.
     if ! run createmedium disk --filename "$SIM_WORK/win-raw.vmdk" --format=VMDK --variant=RawDisk --property=RawDrive="$WIN_DISK_DEV"; then
@@ -1700,6 +1915,10 @@ mode_nested()
         *" win-bigbar "*)
             echo "==== phase win-bigbar on $WHERE"
             phase_bigbar
+            ;;
+        *" win-sleep "*)
+            echo "==== phase win-sleep on $WHERE"
+            phase_sleep
             ;;
         *)
             echo "==== phase win-hotplug on $WHERE"
@@ -1733,4 +1952,5 @@ esac
 
 cp -f "$VBOX_USER_HOME/VBoxSVC.log" "$SIM_OUT/VBoxSVC-win.log" 2> /dev/null
 pkill -x VBoxSVC 2> /dev/null
+[ -n "$BUS_PID" ] && kill "$BUS_PID" 2> /dev/null
 exit 0

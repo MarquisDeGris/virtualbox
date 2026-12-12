@@ -264,7 +264,7 @@ function Md5-OfStart([string]$Path, [int]$Bytes) {
 # disks, and the disk of a controller is the one whose parent it is.  The
 # lines about a function other than the first have a 2 after their first
 # word (READ2, DRIVE2, NODRIVE2).
-function Read-Drive([int]$Round, [string]$Where, [string]$Controller) {
+function Read-Drive([int]$Round, [string]$Where, [string]$Controller, [string]$Word = 'READ') {
     $tag = ''
     if ($Where -notmatch '\.0$') { $tag = '2' }
     $disk = $null
@@ -293,7 +293,35 @@ function Read-Drive([int]$Round, [string]$Where, [string]$Controller) {
         Say ("DRIVE-NOTE {0} the disk does not name the controller as its parent: controller={1} parents={2}" -f $Round, $Controller, $seenParents)
     }
     Say ("DRIVE{0} {1} {2} model={3} size={4}" -f $tag, $Round, $disk.DeviceID, $disk.Model, $disk.Size)
-    Say ("READ{0} {1} md5={2}" -f $tag, $Round, (Md5-OfStart $disk.DeviceID 8388608))
+    Say ("{0}{1} {2} md5={3}" -f $Word, $tag, $Round, (Md5-OfStart $disk.DeviceID 8388608))
+}
+# When Windows last took a device, as a number which is larger for a later
+# time.
+function Arrival([string]$InstanceId) {
+    try {
+        $v = (Get-PnpDeviceProperty -InstanceId $InstanceId -KeyName 'DEVPKEY_Device_LastArrivalDate' -ErrorAction Stop).Data
+        if ($v -is [DateTime]) { return $v.ToString('yyyyMMddHHmmss') }
+        return 'none'
+    } catch {
+        return 'unknown'
+    }
+}
+# Reads once more from the drive of every NVMe controller behind a bridge,
+# in whatever state the controller is, and tells that state and when Windows
+# last took the controller (REREAD, with RESTATE before it and REREAD-DONE
+# after all of them).  The outside asks for it after something was done to
+# the device of which Windows was not told.
+function Reread-Drives([int]$Round) {
+    $now = Behind-Bridges
+    $n = 0
+    foreach ($k in @($now.Keys)) {
+        if ($now[$k] -notmatch 'service=stornvme') { continue }
+        $id = ($now[$k] -split ' status=')[0]
+        Say ("RESTATE {0} at={1} id={2} arrived={3}" -f $Round, $k, $now[$k], (Arrival $id))
+        Read-Drive $Round $k $id 'REREAD'
+        $n++
+    }
+    Say ("REREAD-DONE {0} controllers={1}" -f $Round, $n)
 }
 
 # What the outside asks for: a DVD with the directory simcmd in the drive.
@@ -305,6 +333,7 @@ function Host-Command {
                 if (Test-Path -LiteralPath (Join-Path $dr.RootDirectory.FullName 'simcmd\intx')) { return 'intx' }
                 if (Test-Path -LiteralPath (Join-Path $dr.RootDirectory.FullName 'simcmd\audio')) { return 'audio' }
                 if (Test-Path -LiteralPath (Join-Path $dr.RootDirectory.FullName 'simcmd\additions')) { return 'additions' }
+                if (Test-Path -LiteralPath (Join-Path $dr.RootDirectory.FullName 'simcmd\reread')) { return 'reread' }
             }
         }
     } catch { }
@@ -508,6 +537,7 @@ function Play-Sound([int]$Round) {
 $intxDone = $false
 $additionsDone = $false
 $audioBusy = $false
+$rereadBusy = $false
 $seen = Behind-Bridges
 foreach ($k in $seen.Keys) {
     Say ("PRESENT 0 at={0} id={1}" -f $k, $seen[$k])
@@ -531,6 +561,16 @@ for ($i = 1; $i -le $rounds; $i++) {
         continue
     }
     $audioBusy = $false
+    if ($cmd -eq 'reread') {
+        # Once for each time the DVD is put in.  What came or went meanwhile
+        # is told further down, as at any other time.
+        if (-not $rereadBusy) {
+            $rereadBusy = $true
+            Reread-Drives $i
+        }
+    } else {
+        $rereadBusy = $false
+    }
     if ($cmd -eq 'intx' -and -not $intxDone) {
         $intxDone = $true
         Use-LineInterrupt $i

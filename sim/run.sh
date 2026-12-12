@@ -148,6 +148,15 @@
 #      gigabytes of the device do not fit into what the port has when the
 #      device comes, and the guest has to give the port more.
 #
+#   4f. Windows and a host which tells of its sleep (SIM_PARTS has
+#      "sleepwinhost", a part to ask for by name): the machine of part 4 and
+#      one phase, see phase_sleep in win-phases.sh.  It is what the phase
+#      hostsleep of part 2e has with the Linux guest: VBoxSVC is told on a
+#      system bus of the script's own what logind tells before and after a
+#      sleep, the device is reset while the VM is paused for it, and it is
+#      taken out and put in while the VM is paused.  The host is awake all
+#      the time.
+#
 #   2l. The host asks for its device in the moment a VM is powered off or
 #      destroyed (SIM_PARTS has "offhost", a part to ask for by name): the
 #      machine of part 2 and one phase, see phase_offremove in
@@ -306,6 +315,10 @@ finish()
         fi
         if    has_part pmrwinhost && ! grep -q '^pmrwinhost/win-bigbar: Windows starts with the drive.*: ok' "$STAGES" \
            && ! grep -q -E '^runner/setup: Windows with a drive which has four gigabytes of memory: skipped \((no AMD processor|Windows does not get through a start at this depth on this)' "$STAGES"; then
+            missing=1
+        fi
+        if    has_part sleepwinhost && ! grep -q '^sleepwinhost/win-sleep: Windows starts with the drive.*: ok' "$STAGES" \
+           && ! grep -q -E '^runner/setup: Windows with the drive in the slot and a host which tells of its sleep: skipped \((no AMD processor|Windows does not get through a start at this depth on this)' "$STAGES"; then
             missing=1
         fi
     fi
@@ -1222,6 +1235,13 @@ make_unattend_image()
     echo additions > "$WORK/cmdg/simcmd/additions"
     head -c 1100000 /dev/zero > "$WORK/cmdg/simcmd/padding"
     genisoimage -quiet -J -r -V SIMGA -o "$WORK/cmd-additions.iso" "$WORK/cmdg" || return 1
+    # And one which has it read once more from the drive it has, see
+    # win_reread and phase_sleep there.
+    rm -rf "$WORK/cmdr" "$WORK/cmd-reread.iso"
+    mkdir -p "$WORK/cmdr/simcmd"
+    echo reread > "$WORK/cmdr/simcmd/reread"
+    head -c 1500000 /dev/zero > "$WORK/cmdr/simcmd/padding"
+    genisoimage -quiet -J -r -V SIMREREAD -o "$WORK/cmd-reread.iso" "$WORK/cmdr" || return 1
 }
 
 # The Guest Additions as Oracle publishes them, for a run with a build which
@@ -1361,6 +1381,11 @@ fi
 if has_part pmrwinhost39; then
     note "Part 4e: the same on a processor with 39 bits of physical address"
     part_winhost pmrwinhost39 pmr "Windows with a drive which has four gigabytes of memory, on a processor with 39 bits of physical address" win-bigbar
+fi
+if has_part sleepwinhost; then
+    # Not among the parts a run has by default: it is asked for by name.
+    note "Part 4f: Windows with the drive in the slot, and a host which tells of its sleep"
+    part_winhost sleepwinhost 1 "Windows with the drive in the slot and a host which tells of its sleep" win-sleep
 fi
 
 sudo chmod -R a+rX "$OUT" 2> /dev/null
