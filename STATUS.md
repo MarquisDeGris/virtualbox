@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-11
+Updated: 2026-12-12
 
 ## Where things are
 
@@ -4866,6 +4866,23 @@ firmware does to it before the kernel runs again, a device behind
 Thunderbolt, and any guest driver but the one for NVMe of Linux are
 for a machine with real hardware (HWTEST.md, part L).
 
+**With Windows as the guest: written, not run.** What this work is for
+is a Windows guest, and both rounds above have a Linux one. Since
+2026-12-12 the simulation has them with Windows as well, in a part
+which is asked for by name (`sleepwinhost`, the phase `win-sleep` of
+`sim/win-phases.sh`, meta `0650aa7`). The script in the guest read from
+its drive only when a device came; it takes a word for reading once
+more now, and tells when Windows last took the controller, by which a
+controller the driver set up again is told from one Windows took anew.
+What the part is to find out: whether the NVMe driver of Windows gets
+over a reset of its controller it was not told of, and what Windows
+makes of a slot whose device went and came while the VM stood still,
+where the slot has more than one event to tell of at once. No run has
+had the part yet: GitHub refuses to start runs since that day, see the
+note under "CI runs". Until a run has shown it, what
+[INSTALL.md](INSTALL.md) tells of a script of the host around a sleep
+is shown for a Linux guest only.
+
 **What is not done.** The device does nothing about a sleep of the
 host by itself. It could: a device can ask why its VM is paused, and
 one in the slot could be taken away from the guest when the host goes
@@ -6220,7 +6237,9 @@ harness since WP5, saved states since the fourth part of WP6.
    [HWTEST.md](HWTEST.md) asks for it in part L. Left for after that
    part of the hardware test: whether the device is to act on a sleep
    by itself, by going out of the slot and coming back, and for which
-   kinds of device.
+   kinds of device. Left for the simulation: both rounds of the phase
+   `hostsleep` with Windows as the guest (the part `sleepwinhost`,
+   written on 2026-12-12, no run yet).
 
 ## Decisions
 
@@ -6453,6 +6472,8 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-11 | The build which a machine with real hardware fetches is the one of run 468, from the head with the six commits of the reading and with what upstream has since October | It is what the branches are at. It was published when Windows with a device and the Linux guest with every check counting had run on that commit (runs 463 and 464), by the rule of 2026-12-04 |
 | 2026-12-11 | The two small changes upstream's 7.2 branch got in December 2026 are taken over to the 7.1 lines and to `backports-7.1`; of the testcase of IPRT which has their checks, the part with those checks counts in the workflow and the rest is told | The rule for 7.1 is to try what 7.2 gets and a Linux host runs, and these apply but for three lists of a makefile and the lines with the revisions. The testcase as a whole fails on the runners in a part which is about their virtual processor, differently on two of them, so counting it would fail runs for nothing of this work |
 | 2026-12-11 | A sleep of the host with a device in a VM: what it does was read and written down, the simulation has a reset of the device by the host in its place (the phase `hostreset`), INSTALL.md tells the two ways there are for a host which is to sleep, and part L of the hardware test asks for both cases. The device itself is not changed for it now | Nothing was written down about a device which stays on the host through a sleep, and nothing was tried. Whether the device should go out of the slot and come back by itself depends on what the driver of a graphics card does with a card which lost its power under it, which only hardware shows; for a drive it would be the worse way, as its driver gets over the reset by itself (run 473). Nothing in it is about what a device may reach: the kernel has the IOMMU working before a device has its registers again |
+| 2026-12-12 | The two rounds about a sleep of the host get Windows as the guest, in a part which is asked for by name (`sleepwinhost`), and the script in the guest takes a word for reading from its drive once more | What this is for is a Windows guest, and INSTALL.md tells of a script of the host which takes the device out and puts it in around a sleep, which only a Linux guest has been through. By name, as a start of Windows where the device is takes long and the parts a run has by default have four of them |
+| 2026-12-12 | While GitHub refuses to start runs, the branches of the merge requests stay where they are, what is written is marked as not run, a start is tried a few times a day, and runs are not looked for anywhere else | The switch is the fork owner's, as on 2026-11-15, and the rule of that day stands. The last four runs before it all passed, so what set it off this time is not known here |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6883,5 +6904,14 @@ a virtual machine.
 | 472 | `pci-passthrough-hotplug-v1` @ `26cb501a` | tests | passed | 12 minutes, Intel Xeon 6975P-C. The first run in which the part "Math" of `tstRTInlineAsm` counts (meta `8246af9`), on the development line, which has the function from upstream: the part passes and is told as one which counts; the testcase as a whole reports its one error about CPUID and is told as tried. The other testcases of the tree as in run 465, the testcase of the device passes with its 75 |
 | 473 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the part errhost, not strict | passed | 31 minutes, AMD EPYC 9V74. The first run with the phase `hostreset` (scripts of meta `edc7985`): the host resets the device while the guest uses it, which is what a sleep of the host does to a device. All 122 checks pass, none is left out: 48 on the runner and 74 in `errhost`, 25 of them the new phase. The NVMe driver of the guest sets its controller up again a good minute after the reset, and the read which was under way comes back right; the device goes out of the slot and in again around a reset, once with the guest asked and once with the VM paused. See "The host going to sleep with a device in a VM" |
 | 474 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the part errhost, not strict | passed | 31 minutes, Intel Xeon 6975P-C. The first run with the phase `hostsleep` (scripts of meta `ed3629e`): `VBoxSVC` is told on a system bus which is started for it what the login manager tells before a sleep of the host and after it. All 145 checks pass, none is left out: 48 on the runner and 97 in `errhost`, 23 of them the new phase. `VBoxSVC` pauses the VM by itself and lets it run again, a resume by hand is refused in between, the guest gets over a reset of the device under the paused VM, and the device is taken out of the VM which is paused for the host and put in before it runs again. See "The host going to sleep with a device in a VM" |
+
+
+Since 2026-12-12 GitHub refuses to start a run of the workflow, with
+the words `Actions has been disabled for this repository.`, as it did
+from 2026-11-13 to 2026-11-15; seen first at 04:59 UTC, and run 474 is
+the last before it. Nothing else shows of it: the workflow is told as
+active, and the fork is there for everybody. It takes the owner of the
+fork to switch the workflows on again. Until then nothing is built and
+nothing is run, and what is written meanwhile says that it has not run.
 
 Run numbers are those GitHub shows for the `build` workflow.
