@@ -204,6 +204,8 @@ STRICT=${SIM_STRICT:-no}
 PARTS=,${SIM_PARTS:-runner,simhost},
 # The number of lines in $STAGES when the parts with Windows begin.
 LINUX_STAGES=1000000
+# Whether the install of Windows is left out, see win_for_nothing.
+WIN_LEFT_OUT=no
 export MTOOLS_SKIP_CHECK=1
 
 rm -rf "$WORK" "$OUT"
@@ -293,7 +295,7 @@ finish()
     if [ "$STRICT" = linux ]; then
         # What came before the parts with Windows decides.
         counted=$(head -n "$LINUX_STAGES" "$STAGES" | grep -c ': FAILED')
-    else
+    elif [ "$WIN_LEFT_OUT" != yes ]; then
         if has_part win && ! grep -q '^runner/win-install: Windows is installed.*: ok' "$STAGES"; then
             missing=1
         fi
@@ -1269,7 +1271,23 @@ get_guest_additions()
 
 LINUX_STAGES=$(wc -l < "$STAGES")
 
-if has_part win; then
+# A run which has Windows for nothing but the parts where the device is, on a
+# processor where those parts are left out (see part_winhost): the install
+# of Windows would take its 40 minutes and tell nothing.  Such a run says so
+# and leaves the install out as well.
+win_for_nothing()
+{
+    local rest
+    grep -q -E 'EPYC (7763|9V74|9V45)' /proc/cpuinfo || return 1
+    [ "${WIN_NESTED_ALWAYS:-no}" != yes ] || return 1
+    rest=$(echo "$PARTS" | tr ',' '\n' | grep -v -x -E '(win|[a-z]*winhost[0-9]*)?')
+    [ -z "$rest" ] && has_part win && echo "$PARTS" | grep -q 'winhost'
+}
+if win_for_nothing; then
+    WIN_LEFT_OUT=yes
+    stage "Windows is installed" skipped "all this run has besides are parts with Windows where the device is, which are left out on this processor: $(grep -m 1 -o -E 'EPYC [0-9A-Z]+' /proc/cpuinfo)"
+fi
+if has_part win && [ "$WIN_LEFT_OUT" = no ]; then
     note "Part 3: Windows as the guest, on the runner"
     df -h "$WORK" | sed -n 2p
     if ! get_windows_image; then

@@ -6908,7 +6908,7 @@ a virtual machine.
 
 Since 2026-12-12 GitHub refuses to start a run of the workflow, with
 the words `Actions has been disabled for this repository.`, as it did
-from 2026-11-13 to 2026-11-15; seen first at 04:59 UTC, and run 474 is
+from 2026-11-13 to 2026-11-15; seen first at about 05:00 UTC, and run 474 is
 the last before it. Nothing else shows of it: the workflow is told as
 active, and the fork is there for everybody. It takes the owner of the
 fork to switch the workflows on again. Until then nothing is built and
