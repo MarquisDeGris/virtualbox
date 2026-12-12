@@ -4877,7 +4877,13 @@ controller the driver set up again is told from one Windows took anew.
 What the part is to find out: whether the NVMe driver of Windows gets
 over a reset of its controller it was not told of, and what Windows
 makes of a slot whose device went and came while the VM stood still,
-where the slot has more than one event to tell of at once. No run has
+where the slot has more than one event to tell of at once. Where the
+script got done with reading and what it read is not what the drive
+has, it is asked a second time, which tells a first request which fails
+from a drive which stays lost; and after each round the part prints the
+slot and the device as the device model has them, read from the
+outside, by which a device the guest has set up anew is told from one
+it took for the one it had (meta `26d3875`). No run has
 had the part yet: GitHub refuses to start runs since that day, see the
 note under "CI runs". Until a run has shown it, what
 [INSTALL.md](INSTALL.md) tells of a script of the host around a sleep
@@ -5357,7 +5363,11 @@ the one of 2026-10-21. See the decisions of 2026-12-11 for what is done
 with it. Later that day one more entry came (1042), a pull request
 about USB transfers without data, which is not taken up here, and in
 the evening one about the Guest Additions not building for one kernel
-(1043), which is not for this work either.
+(1043), which is not for this work either. On 2026-12-12 three more
+came, none of them for this work: a Windows guest which stops on a
+Windows host with the engine of that host (1044), and two of one
+reporter about NAT with Windows 11 on a Mac with an ARM processor (1045
+and 1046).
 
 ### The 7.1 line and what the 7.2 line received after it (2026-11-20)
 
@@ -6910,8 +6920,10 @@ Since 2026-12-12 GitHub refuses to start a run of the workflow, with
 the words `Actions has been disabled for this repository.`, as it did
 from 2026-11-13 to 2026-11-15; seen first at about 05:00 UTC, and run 474 is
 the last before it. Nothing else shows of it: the workflow is told as
-active, and the fork is there for everybody. It takes the owner of the
-fork to switch the workflows on again. Until then nothing is built and
+active, and the fork is there for everybody. A start tried at about
+09:55 UTC the same day was refused with the same words. It takes the
+owner of the fork to switch the workflows on again. Until then nothing
+is built and
 nothing is run, and what is written meanwhile says that it has not run.
 
 Run numbers are those GitHub shows for the `build` workflow.
