@@ -1554,7 +1554,9 @@ phase_hotplug()
 # The script in the guest is asked to read from its drive once more: a DVD
 # with the word for it is put in and taken out again (report.ps1).  It tells
 # the state Windows has the controller in and when Windows last took it, then
-# what it read.  The time of that arrival is left in ARRIVED.
+# what it read.  The time of that arrival is left in ARRIVED.  Returns 0 if
+# what was read is what the drive has, 1 if it is not, and 2 if the script did
+# not get done with the reading or was not asked.
 ARRIVED=
 win_reread() # <what> [<seconds>]
 {
@@ -1562,7 +1564,7 @@ win_reread() # <what> [<seconds>]
     ARRIVED=
     if [ ! -s "${WIN_CMD_REREAD_ISO:-}" ]; then
         stage "$1" skipped "there is no DVD which asks for it"
-        return 1
+        return 2
     fi
     serial_mark
     dvd "$WIN_CMD_REREAD_ISO"
@@ -1570,7 +1572,7 @@ win_reread() # <what> [<seconds>]
         stage "$1" FAILED "its script did not get done with it; last: $(serial_new | grep -a -E '^WIN: (RESTATE|REREAD|NODRIVE|DRIVE|PRESENT|GONE)' | tail -n 1 | awk '{ print substr($0, 1, 140) }')"
         diag
         dvd emptydrive
-        return 1
+        return 2
     fi
     serial_show '^WIN: (RESTATE|REREAD|NODRIVE|DRIVE|PRESENT|GONE)' 10
     line=$(serial_new | grep -a -E '^WIN: RESTATE [0-9]+ at=1\.0\.0 ' | tail -n 1)
@@ -1598,6 +1600,19 @@ win_moves() # <line>
     tail -n +"$1" "$SERIAL" 2> /dev/null | tr -d '\r' | grep -a -E '^WIN: (PRESENT|GONE) ' | tail -n 8 \
         | awk '{ print "    | " substr($0, 1, 200) }'
 }
+# The slot and what is in it as the device model of the VM has them, read from
+# the outside: the registers of the slot (slotregs.pl), and the command
+# register and the regions of memory of the device (pciwin.pl).  A device
+# which was put in anew has no addresses and decodes nothing until the guest
+# has set it up.
+slot_note() # <when>
+{
+    local out
+    echo "    ---- the slot and the device as the VM has them, $1:"
+    out=$(VBM_TIMEOUT=30 vbm debugvm "$VM" info pci verbose 2> /dev/null)
+    echo "$out" | perl "$SIMLIB/slotregs.pl" 1 | head -n 1 | awk '{ print "    | " substr($0, 1, 500) }'
+    echo "$out" | perl "$SIMLIB/pciwin.pl" 1 | head -n 1 | awk '{ print "    | " substr($0, 1, 500) }'
+}
 # The host tells that it is going to sleep, and that it is awake again, with
 # the drive in a VM with Windows: what the phase hostsleep of vbox-phases.sh
 # has with the Linux guest.  VBoxSVC is told on a system bus of this script's
@@ -1611,7 +1626,7 @@ win_moves() # <line>
 # any time, its clock does not jump, and nothing loses its power.
 phase_sleep()
 {
-    local how bars t0 n a0 a1 a2 from log
+    local how bars t0 n a0 a1 a2 from log rc
     PHASE=win-sleep
     stalls_reset
     if [ "${BUS_UP:-no}" != yes ]; then
@@ -1675,7 +1690,11 @@ phase_sleep()
     # Windows was not told of anything.  Its driver finds out with the next
     # thing it asks of the controller, which is this reading.
     win_reread "guest: reads from the drive after the sleep, with the device reset under it" 900
+    rc=$?
     echo "    $(( $(date +%s) - t0 )) s after the VM ran again"
+    # Where its script got done and what it read is not what the drive has:
+    # whether that is so for the first thing asked of the controller only.
+    [ "$rc" = 1 ] && win_reread "guest: reads from the drive at a second try after the sleep" 900
     a1=$ARRIVED
     if [ -n "$a1" ] && [ "$a0" = "$a1" ]; then
         echo "    Windows has the controller from the same arrival as before"
@@ -1683,6 +1702,7 @@ phase_sleep()
         echo "    the arrival of the controller in Windows: ${a0:-not told} before, ${a1:-not told} after"
     fi
     win_moves "$from"
+    slot_note "after the sleep with the device reset"
     check_pcistate hotplug,present,inuse
     check_log_quiet
     guest_goes_on "the VM runs on after the reading" 300 || { frozen_note; WIN_UP=no; return; }
@@ -1717,9 +1737,7 @@ phase_sleep()
         stage "plugpci puts the device into a VM which is paused for the host" FAILED
         diag
     fi
-    echo "    ---- the slot as the VM has it, still paused:"
-    VBM_TIMEOUT=30 vbm debugvm "$VM" info pci verbose 2> /dev/null | perl "$SIMLIB/slotregs.pl" 1 | head -n 1 \
-        | awk '{ print "    | " substr($0, 1, 500) }'
+    slot_note "still paused, the device taken out and put in"
     t0=$(date +%s)
     bus_say false
     if wait_state running 60; then
@@ -1744,6 +1762,8 @@ phase_sleep()
     fi
     win_moves "$from"
     win_reread "guest: reads from the drive which was put in while the VM was paused for the host" 900
+    rc=$?
+    [ "$rc" = 1 ] && win_reread "guest: reads from that drive at a second try" 900
     a2=$ARRIVED
     if [ -n "$a2" ] && [ "$a2" != "${a1:-}" ]; then
         stage "guest: has taken the device as one which came anew" ok "arrival $a2, before that ${a1:-not told}"
@@ -1751,9 +1771,7 @@ phase_sleep()
         stage "guest: has taken the device as one which came anew" FAILED "arrival ${a2:-not told}, before that ${a1:-not told}"
     fi
     win_moves "$from"
-    echo "    ---- the slot as the VM has it now:"
-    VBM_TIMEOUT=30 vbm debugvm "$VM" info pci verbose 2> /dev/null | perl "$SIMLIB/slotregs.pl" 1 | head -n 1 \
-        | awk '{ print "    | " substr($0, 1, 500) }'
+    slot_note "after Windows had the time to take it"
     check_pcistate hotplug,present,inuse
     check_log_quiet
     guest_goes_on "the VM runs on after that" 300 || { frozen_note; WIN_UP=no; }
