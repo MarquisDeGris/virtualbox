@@ -6969,10 +6969,10 @@ Since 2026-12-12 GitHub refuses to start a run of the workflow, with
 the words `Actions has been disabled for this repository.`, as it did
 from 2026-11-13 to 2026-11-15; seen first at about 05:00 UTC, and run 474 is
 the last before it. Nothing else shows of it: the workflow is told as
-active, and the fork is there for everybody. A start tried at about
-09:55 UTC the same day was refused with the same words. It takes the
-owner of the fork to switch the workflows on again. Until then nothing
-is built and
-nothing is run, and what is written meanwhile says that it has not run.
+active, and the fork is there for everybody. Every start tried since
+was refused with the same words, the last on 2026-12-13 at 14:54 UTC.
+It takes the owner of the fork to switch the workflows on again. Until
+then nothing is built and nothing is run, and what is written meanwhile
+says that it has not run.
 
 Run numbers are those GitHub shows for the `build` workflow.
