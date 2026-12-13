@@ -1,12 +1,12 @@
 # Status
 
-Updated: 2026-12-12
+Updated: 2026-12-13
 
 ## Where things are
 
 | Item | Value |
 |------|-------|
-| Upstream base | `main` @ `86d19210`, merged on 2026-12-11; `b6bea721` until then. For the 7.2 line `VBox-7.2` @ `3ae61806`, merged the same day (`edfe7955` until then); for the 7.1 line `VBox-7.1` @ `e307f442`, where upstream left it |
+| Upstream base | `main` @ `86d19210`, merged on 2026-12-11; `b6bea721` until then. For the 7.2 line `VBox-7.2` @ `3ae61806`, merged the same day (`edfe7955` until then); for the 7.1 line `VBox-7.1` @ `e307f442`, where upstream left it. Upstream is six commits further on `main` (`c57fed7e`) and five on `VBox-7.2` (`aae027c4`) since 2026-12-12, which are not merged, see "What upstream has since 2026-12-12, not merged" |
 | Branch of the merge request | `pci-passthrough-hotplug-v1` @ `26cb501a`: 59 commits of this work (the last of them `d3c17b14`), and upstream's `main` merged on top on 2026-12-11, see "What upstream has since October, merged". The last six of the 59 are of 2026-12-05 and came of two readers going through the whole device before the hardware test, see "A reading of the whole device for security". The one before them is of 2026-12-04: once a VM is powered off nobody is told or asked about the slot and nothing is asked of an EMT, and the destructor waits for the watcher thread for as long as it takes, see "The end of a VM, and a device which goes at that moment". The one before it is of 2026-11-28 and in the testcase only: its random test of the slot runs a second time, with a device held on to after an error. The two before it are of 2026-11-27: a device the host reported an error of is held on to until the host has reset it, where it was let go of at once, and a device which was pulled is told by a register the host passes on to it. The one before them is of the same day: a device which has lost its addresses on the host, as a reset of its bus can leave it, is refused when it is opened, with words for what gets them back. For the three see "A drive which Windows does not start after an error the host takes for fatal". The two before them are of the same day: a kernel which gives no legacy VGA ranges for a device is told as that, and the testcase has a graphics device with these ranges in the slot, see "A graphics card with its legacy VGA ranges in the slot". The two before them are of 2026-11-26 and in Main, which is code of upstream: the VM process ends and VirtualBox knows that the VM is off when a frontend is told to end with a device of the host in the VM, see "Who waits for whom, in Main and in the root port". The five before them are of 2026-11-25 and came of a second reading of four commits and of the reading of what came of that, see "A second reader for four later commits": the PCI lock where a function goes away for the guest and the lock of the slot where a live state is refused, each with a test, and what the log and some comments say. The one before them is in the testcase only, which waits for the slot to be told that it is empty, see "A check of the testcase which came too early". The one before it has the device not ask a function which is out of service, in since 2026-11-24, see "VMs with the sanitizers". The one before it is INTx, in since 2026-11-22, see "INTx (WP8)". The two before that are for hosts with KVM and not about the device (a timer notification which was missed, level-triggered interrupts after a saved state was loaded), in since 2026-11-19, see runs 227 to 233 |
 | Branch the runs were made on | `scratch/timer-wakeup` @ `f563e7f8`, the commit which is the head of the merge request; before the two commits `scratch/quiet-reset` @ `dd43ddf3` |
 | Branches for the maintenance lines | `pci-passthrough-hotplug-7.2` and `-7.1`: the work on those lines, built and tested, without an execution engine for it. `pci-passthrough-hotplug-7.2-kvm` and `-7.1-kvm`: the same with the KVM backend of Cyberus Technology, on which the simulation runs the device. See "The maintenance branches" |
@@ -4741,6 +4741,42 @@ the KVM backend (`47236edc`), and the same two on `backports-7.1`
   without the backend, where it is in the VMM, runs no VM in the
   workflow.
 
+### What upstream has since 2026-12-12, not merged (2026-12-13)
+
+The heads of upstream moved again on 2026-12-12: `main` from `86d19210`
+to `c57fed7e`, six commits, and `VBox-7.2` from `3ae61806` to
+`aae027c4`, five commits. `VBox-7.1` is where upstream left it.
+
+| Line | What came |
+|------|-----------|
+| `main` | OpenSSL 3.5.10 in the place of OpenSSL 3.5.8 (the library copied and upgraded, the build switched to it, the old copy deleted), a testcase of IPRT for two uses of it (`tstRTCrCipher`), and the old copy of zlib deleted |
+| `VBox-7.2` | the same |
+
+Outside the directories of the two libraries the commits change three
+makefiles (`Config.kmk`, `src/libs/Makefile.kmk` and the one of the
+testcases of IPRT) and add the testcase. None of it touches a file of
+this work. The branches for 7.2 have changes of their own in
+`Config.kmk`, and the one with the KVM backend in the makefile of the
+testcases; the three merges, into `pci-passthrough-hotplug-v1`, `-7.2`
+and `-7.2-kvm`, were computed with `git merge-tree` and have no
+conflict.
+
+The OpenSSL of the tree is not what a build on a Linux host uses:
+`configure` takes the one of the distribution unless it is told
+`--build-libssl`, and the workflow does not tell it that. So a build
+here changes by the new testcase only, and what a newer OpenSSL is
+worth to a host comes with the packages of its distribution.
+
+Nothing of it is merged. A merge of upstream is a step of its own with
+its own runs (decision of 2026-12-11), and GitHub starts no runs since
+2026-12-12, see the note under "CI runs". When it does again, the order
+is the one of 2026-12-11: the fork's copies of the two branches are
+moved to upstream's heads and built as they are, the heads of the merge
+requests with the merge are built and run on branches of their own, and
+the branches are moved then. The lines for 7.1 take nothing of it:
+upstream gave its 7.1 branch none of it, and it is a library a Linux
+build does not use.
+
 ### The host going to sleep with a device in a VM (2026-12-11)
 
 The plan and the hardware test name a sleep of the host (PLAN.md, the
@@ -6250,6 +6286,12 @@ harness since WP5, saved states since the fourth part of WP6.
    kinds of device. Left for the simulation: both rounds of the phase
    `hostsleep` with Windows as the guest (the part `sleepwinhost`,
    written on 2026-12-12, no run yet).
+11. From 2026-12-13, see "What upstream has since 2026-12-12, not
+   merged": upstream is at `c57fed7e` on `main` and at `aae027c4` on
+   `VBox-7.2`. To do when GitHub starts runs again, after the run of
+   the part `sleepwinhost`: the merges, with a build of each of
+   upstream's two heads, the tests on the development line and on 7.2,
+   and the simulation on the 7.2 line with the KVM backend.
 
 ## Decisions
 
@@ -6484,6 +6526,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-11 | A sleep of the host with a device in a VM: what it does was read and written down, the simulation has a reset of the device by the host in its place (the phase `hostreset`), INSTALL.md tells the two ways there are for a host which is to sleep, and part L of the hardware test asks for both cases. The device itself is not changed for it now | Nothing was written down about a device which stays on the host through a sleep, and nothing was tried. Whether the device should go out of the slot and come back by itself depends on what the driver of a graphics card does with a card which lost its power under it, which only hardware shows; for a drive it would be the worse way, as its driver gets over the reset by itself (run 473). Nothing in it is about what a device may reach: the kernel has the IOMMU working before a device has its registers again |
 | 2026-12-12 | The two rounds about a sleep of the host get Windows as the guest, in a part which is asked for by name (`sleepwinhost`), and the script in the guest takes a word for reading from its drive once more | What this is for is a Windows guest, and INSTALL.md tells of a script of the host which takes the device out and puts it in around a sleep, which only a Linux guest has been through. By name, as a start of Windows where the device is takes long and the parts a run has by default have four of them |
 | 2026-12-12 | While GitHub refuses to start runs, the branches of the merge requests stay where they are, what is written is marked as not run, a start is tried a few times a day, and runs are not looked for anywhere else | The switch is the fork owner's, as on 2026-11-15, and the rule of that day stands. The last four runs before it all passed, so what set it off this time is not known here |
+| 2026-12-13 | What upstream has since 2026-12-12, a newer OpenSSL on both lines, is merged when runs can be made again and not before; the fork's copies of upstream's branches stay where they are until then | A merge of upstream is a step with its own runs, and there are none to be had. It is a library a Linux build takes from the distribution, so nothing a VM runs waits for it. The merges were computed and have no conflict |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
