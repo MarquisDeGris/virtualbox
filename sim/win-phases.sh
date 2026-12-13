@@ -1580,7 +1580,11 @@ win_reread() # <what> [<seconds>]
     if serial_has "^WIN: REREAD [0-9]+ md5=$EXPECT_MD5\$"; then
         stage "$1" ok "Windows has the controller since ${ARRIVED:-an unknown time}"
     else
-        stage "$1" FAILED "last: $(serial_new | grep -a -E '^WIN: (RESTATE|REREAD|NODRIVE)' | tail -n 2 | tr '\n' ' ' | awk '{ print substr($0, 1, 260) }')"
+        if [ -n "$line" ]; then
+            stage "$1" FAILED "last: $(serial_new | grep -a -E '^WIN: (REREAD [0-9]|NODRIVE)' | tail -n 1 | awk '{ print substr($0, 1, 140) }'); the controller: $(echo "$line" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^(at|status|problem|service|arrived)=/) printf "%s ", $i }')"
+        else
+            stage "$1" FAILED "Windows tells of no NVMe controller in the slot"
+        fi
         rc=1
     fi
     # The DVD goes out, and the script has to have seen the drive empty
