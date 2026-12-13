@@ -4919,7 +4919,13 @@ has, it is asked a second time, which tells a first request which fails
 from a drive which stays lost; and after each round the part prints the
 slot and the device as the device model has them, read from the
 outside, by which a device the guest has set up anew is told from one
-it took for the one it had (meta `26d3875`). No run has
+it took for the one it had (meta `26d3875`). On 2026-12-13 the new
+functions of the script in the guest were tried by themselves on a
+machine with Windows 11 and Windows PowerShell 5.1, with the reading
+from the drive left out: Windows tells a time of arrival for every PCI
+device there, the line with the state of the controller comes as the
+part looks for it, and a device which is not there is told as unknown.
+That is the script only; nothing of VirtualBox is in it. No run has
 had the part yet: GitHub refuses to start runs since that day, see the
 note under "CI runs". Until a run has shown it, what
 [INSTALL.md](INSTALL.md) tells of a script of the host around a sleep
