@@ -4940,6 +4940,9 @@ static void tstPortSlotGoneAndBack(void)
     {
         RTTESTI_CHECK_RC(devpciR3HotPlugSlotRegisterClient(pDevInsPort, pDevInsPort, tstPortLinkChanged, true /*fPresent*/),
                          VINF_SUCCESS);
+        /* Before the VM construction is complete nobody is told anything about the slot.  A press
+           of the button then is none which was dropped for a device not shown. */
+        RTTESTI_CHECK(devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
         RTTESTI_CHECK_RC(tstPdmInitComplete(), VINF_SUCCESS);
         tstPdmPowerOn();
         tstPortGuestSetBusNumbers();
@@ -5167,6 +5170,17 @@ static void tstPortSlotGoneAndBack(void)
         tstPortCheck(__LINE__, fThere, true, ++cCalls, ++cMsis);
         RTTESTI_CHECK(tstPdmTimersFire() == 1);
         tstPortCheck(__LINE__, fThere, true, cCalls, cMsis);
+
+        /* Who presses the button is told of a press which was dropped for a device not shown, and
+           of nothing else: a press with the slot empty is one for the guest, and after the VM is
+           powered off, when nobody is told anything, there is no point in pressing again, also
+           not with a device in the slot which the guest was not told of. */
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        RTTESTI_CHECK(devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        RTTESTI_CHECK(!devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
+        tstPdmPowerOff();
+        RTTESTI_CHECK(devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
     }
     tstFixtureTeardown();
 }
