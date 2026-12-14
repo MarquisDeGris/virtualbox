@@ -4969,8 +4969,9 @@ static void tstPortSlotGoneAndBack(void)
         RTTESTI_CHECK(!devpciR3HotPlugSlotIsLinkUp(pDevInsPort));
         devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
         tstPortCheck(__LINE__, fGone, false, cCalls, cMsis);
-        /* A press of the attention button is about a device the guest knows of: it is dropped. */
-        devpciR3HotPlugSlotPressAttentionButton(pDevInsPort);
+        /* A press of the attention button is about a device the guest knows of: it is dropped,
+           and who pressed is told so. */
+        RTTESTI_CHECK(!devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
         tstPortCheck(__LINE__, fGone, false, cCalls, cMsis);
         tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_LLCHG, 2);
         tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRSD, false, cCalls, cMsis);
@@ -4978,7 +4979,7 @@ static void tstPortSlotGoneAndBack(void)
         tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_PRSD, 2);
         tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
         RTTESTI_CHECK(!devpciR3HotPlugSlotIsLinkUp(pDevInsPort));
-        devpciR3HotPlugSlotPressAttentionButton(pDevInsPort);
+        RTTESTI_CHECK(!devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
         tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
         RTTESTI_CHECK(tstPdmTimersFire() == 1);
         tstPortCheck(__LINE__, fThere, true, ++cCalls, ++cMsis);
@@ -4991,7 +4992,7 @@ static void tstPortSlotGoneAndBack(void)
            device out by force does it.  The press goes with the device, so that the guest does
            not take it for one about the device which comes.  With the press gone nothing is left
            of what the guest was interrupted for, so the device going interrupts it again. */
-        devpciR3HotPlugSlotPressAttentionButton(pDevInsPort);
+        RTTESTI_CHECK(devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
         tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES | VBOX_PCI_EXP_SLTSTA_ATNB, true, cCalls, ++cMsis);
         devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
         tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
