@@ -12,7 +12,7 @@ What of this was done by somebody or something, and what was not:
 | 3. Running from the build directory, without kernel modules of VirtualBox | Done by the simulation in every run, as root, see [STATUS.md](STATUS.md) |
 | 4. Preparing a device: binding to `vfio-pci`, permissions | Binding as the simulation does it with an emulated device, as root; never with a real one, never as another user |
 | 6. Taking a device out and putting it in while the VM runs | Done by the simulation with an emulated device, see [STATUS.md](STATUS.md) |
-| 7. A host which is to sleep | Read in the sources of VirtualBox and of the kernel. The simulation has the host reset the device in the place of a sleep; a sleep itself was **never tried** |
+| 7. A host which is to sleep | Read in the sources of VirtualBox and of the kernel. The simulation has the host reset the device in the place of a sleep, with a Linux guest and with a Windows guest; a sleep itself was **never tried**. A script of the host which takes the device out and puts it in around a sleep does **not** work with a Windows guest |
 | 4. Thunderbolt and USB4 | From the documentation of the kernel, **never tried** |
 | A build with the graphical user interface, packages, an installer | **Not built** by anything here |
 
@@ -448,8 +448,12 @@ with a device in a VM").
   gets over that: the NVMe driver of Linux did in the simulation, where
   the host reset the device under the guest: it waited twice 30 seconds
   for an answer, set its controller up again, and the guest read from
-  the drive as before, a good minute after the reset. What the driver
-  of a graphics card does about it is not known.
+  the drive as before, a good minute after the reset. The NVMe driver
+  of Windows (Server 2025) did so as well, with the device reset under
+  the VM which was paused for the host: the first read after it failed,
+  with an I/O error which the program in the guest got, and the next
+  read was right. What the driver of a graphics card does about it is
+  not known.
 - A device in an enclosure on a cable may be gone from the host after
   the sleep and be a new one when it is back. That is the device being
   unplugged and plugged in, see section 6.
@@ -480,7 +484,16 @@ neither of them tried with a sleep:
    and before the VMs run on, so it can put the device in with
    `plugpci` then; the guest finds its device gone and one plugged in
    when it runs again. That order was tried in the simulation, with a
-   Linux guest and a reset of the device in the place of the sleep. A
+   reset of the device in the place of the sleep. With a Linux guest it
+   works. **With a Windows guest it does not**: Windows (Server 2025)
+   did not have the device afterwards. It finds the slot telling of a
+   pressed button, of a device gone and of a device there all at once
+   when it runs again, and switches the slot off with the device in it.
+   For a Windows guest give the first command before the host is told
+   to sleep, by hand or by what sends the host to sleep, or take the
+   second way. Whether `unplugpci` and `plugpci` once more, with the VM
+   running, give the device back to a Windows which has let go of it
+   this way was not tried. A
    script of the host runs as root, and VirtualBox knows the VMs of
    the user who started them only: the script has to call `VBoxManage`
    as that user.

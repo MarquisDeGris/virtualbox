@@ -520,9 +520,13 @@ host resetting the device while the guest uses it, which is what a
 sleep does to the device itself, and VirtualBox being told of a sleep
 which does not come, which is what VirtualBox does around one
 (STATUS.md, "The host going to sleep with a device in a VM"; both with
-a Linux guest and a drive). INSTALL.md, section 7, has what was read about
-a sleep. Save what is open on the host before this part: a host which
-does not wake up is one of the things which can come of it.
+a drive, with a Linux guest and with a Windows one). INSTALL.md,
+section 7, has what was read about a sleep, and that a script of the
+host which takes the device out and puts it in around the sleep does
+not work with a Windows guest: the steps here do it by hand, before
+the sleep and after it. Save what is open on the host before this
+part: a host which does not wake up is one of the things which can
+come of it.
 
 1. The device out before the sleep. With the device in the slot and the
    guest using it: `unplugpci` as in part F, then suspend the host to
@@ -553,7 +557,11 @@ does not wake up is one of the things which can come of it.
      stop code.
    - Should the device not work in the guest afterwards: `unplugpci
      --force` and then `plugpci` give the guest the device as one which
-     was plugged in. Note down whether that gets it going.
+     was plugged in. With a Windows guest wait half a minute between
+     the two: in the simulation Windows let go of a device which was
+     put in right after one was taken by force, with the VM standing
+     still in between (run 476), and how short the time may be with the
+     VM running is not known. Note down whether that gets it going.
 
    Keep `dmesg` of the host from the time of the sleep, and `VBox.log`.
 

@@ -4902,34 +4902,54 @@ firmware does to it before the kernel runs again, a device behind
 Thunderbolt, and any guest driver but the one for NVMe of Linux are
 for a machine with real hardware (HWTEST.md, part L).
 
-**With Windows as the guest: written, not run.** What this work is for
-is a Windows guest, and both rounds above have a Linux one. Since
-2026-12-12 the simulation has them with Windows as well, in a part
-which is asked for by name (`sleepwinhost`, the phase `win-sleep` of
-`sim/win-phases.sh`, meta `0650aa7`). The script in the guest read from
-its drive only when a device came; it takes a word for reading once
-more now, and tells when Windows last took the controller, by which a
+**With Windows as the guest (run 476, 2026-12-14).** What this work is
+for is a Windows guest, and both rounds above have a Linux one. The
+simulation has them with Windows as well, in a part which is asked for
+by name (`sleepwinhost`, the phase `win-sleep` of `sim/win-phases.sh`).
+The script in the guest takes a word for reading from its drive once
+more and tells when Windows last took the controller, by which a
 controller the driver set up again is told from one Windows took anew.
-What the part is to find out: whether the NVMe driver of Windows gets
-over a reset of its controller it was not told of, and what Windows
-makes of a slot whose device went and came while the VM stood still,
-where the slot has more than one event to tell of at once. Where the
-script got done with reading and what it read is not what the drive
-has, it is asked a second time, which tells a first request which fails
-from a drive which stays lost; and after each round the part prints the
-slot and the device as the device model has them, read from the
-outside, by which a device the guest has set up anew is told from one
-it took for the one it had (meta `26d3875`). On 2026-12-13 the new
-functions of the script in the guest were tried by themselves on a
-machine with Windows 11 and Windows PowerShell 5.1, with the reading
-from the drive left out: Windows tells a time of arrival for every PCI
-device there, the line with the state of the controller comes as the
-part looks for it, and a device which is not there is told as unknown.
-That is the script only; nothing of VirtualBox is in it. No run has
-had the part yet: GitHub refuses to start runs since that day, see the
-note under "CI runs". Until a run has shown it, what
-[INSTALL.md](INSTALL.md) tells of a script of the host around a sleep
-is shown for a Linux guest only.
+Where a reading goes wrong it is asked a second time, and after each
+round the part prints the slot and the device as the device model has
+them, read from the outside. Run 476, on the branch for 7.2 with the
+KVM backend and an Intel processor: 122 checks pass and 5 fail, all
+five in the second round; none is left out.
+
+- The device stays in, and the host resets it under the VM which
+  `VBoxSVC` paused for the sleep. Windows runs on. The first read after
+  it fails: the program in the guest gets `The request could not be
+  performed because of an I/O device error` from Windows. The read
+  which is asked for after that comes back with what is on the drive.
+  Windows has the controller since the same moment as before, so its
+  NVMe driver has set the controller up again by itself, as the driver
+  of Linux does. Other than with Linux, where the read which met the
+  reset came back right after the two waits, a program in Windows is
+  told of an error once. Windows does not crash, and the log of the VM
+  has no line about a reset or a register write which failed.
+- The device out and in by a script of the host, with the VM paused by
+  `VBoxSVC`. Both commands are taken, as with the Linux guest, and the
+  VM runs again. Windows does not have the device then: it tells of no
+  NVMe controller in the slot, when asked and when asked a second time,
+  and `showvminfo` tells the slot as `hotplug,present,unused`. Read from
+  the outside while the VM was still paused, the slot had three things
+  to tell at once, with a device in it and its link up: the attention
+  button pressed (`--force` asks first, and takes when the time is up),
+  the presence of a device changed, the link changed. Sixteen seconds
+  after the VM ran again the link is down: Windows has switched the
+  slot off with the device in it, and has taken the three things as
+  told. The hot-plug driver of Linux makes of the same a device gone
+  and a device plugged in and drops the button; Windows lets go of what
+  is there. It runs on and shuts down when it is told to.
+
+So the way with a script of the host around a sleep leaves a Linux
+guest with its device and a Windows guest without it, and
+[INSTALL.md](INSTALL.md), section 7, says so since this run. Not tried:
+whether `unplugpci` and `plugpci` once more, with the VM running, give
+the device back to Windows then. In the other parts with Windows a
+device which is put into the slot of a running VM is taken, also after
+one was taken away by force, with more time between the two than
+here. What is looked at next is the port telling a guest of the two
+things one after the other, see item 12 of "Next".
 
 **What is not done.** The device does nothing about a sleep of the
 host by itself. It could: a device can ask why its VM is paused, and
@@ -6289,15 +6309,30 @@ harness since WP5, saved states since the fourth part of WP6.
    [HWTEST.md](HWTEST.md) asks for it in part L. Left for after that
    part of the hardware test: whether the device is to act on a sleep
    by itself, by going out of the slot and coming back, and for which
-   kinds of device. Left for the simulation: both rounds of the phase
-   `hostsleep` with Windows as the guest (the part `sleepwinhost`,
-   written on 2026-12-12, no run yet).
+   kinds of device. Both rounds of the phase `hostsleep` have run with
+   Windows as the guest since (the part `sleepwinhost`, run 476 of
+   2026-12-14), and the second does not leave Windows with its device,
+   see item 12.
 11. From 2026-12-13, see "What upstream has since 2026-12-12, not
    merged": upstream is at `c57fed7e` on `main` and at `aae027c4` on
-   `VBox-7.2`. To do when GitHub starts runs again, after the run of
-   the part `sleepwinhost`: the merges, with a build of each of
-   upstream's two heads, the tests on the development line and on 7.2,
-   and the simulation on the 7.2 line with the KVM backend.
+   `VBox-7.2`. To do when the budget for runs has room for it, which is
+   from 2026-12-18 on (see the decision of 2026-12-14): the merges, the
+   tests on the development line and on 7.2, and the simulation on the
+   7.2 line with the KVM backend. Upstream's two heads are not built by
+   themselves this time: what came is a library a Linux build takes
+   from the distribution, and a testcase.
+12. From 2026-12-14, see "With Windows as the guest" under "The host
+   going to sleep with a device in a VM": a device which is taken out
+   by force and put in while the VM is paused leaves Windows without
+   it. The slot tells of a pressed button, a device gone and a device
+   there all at once then, which no slot of a real machine does unless
+   somebody is that quick. To write, with a test of its own and a
+   reader before it goes to the branches: a removal by force takes back
+   a press of the button which the guest has not taken note of, and a
+   device which is put in while the guest has not taken note of the
+   last one going is shown to the guest when it has. Then the part
+   `sleepwinhost` once more, and the phase `hostsleep` with the Linux
+   guest, which goes through the same code.
 
 ## Decisions
 
@@ -6534,6 +6569,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-12 | While GitHub refuses to start runs, the branches of the merge requests stay where they are, what is written is marked as not run, a start is tried a few times a day, and runs are not looked for anywhere else | The switch is the fork owner's, as on 2026-11-15, and the rule of that day stands. The last four runs before it all passed, so what set it off this time is not known here |
 | 2026-12-13 | What upstream has since 2026-12-12, a newer OpenSSL on both lines, is merged when runs can be made again and not before; the fork's copies of upstream's branches stay where they are until then | A merge of upstream is a step with its own runs, and there are none to be had. It is a library a Linux build takes from the distribution, so nothing a VM runs waits for it. The merges were computed and have no conflict |
 | 2026-12-14 | A budget for runs of the workflow: at most ten hours of a runner in seven days and at most three runs on a day. The script which starts a run adds up the list of runs first and does not start one which does not fit. A script of the simulation is gone through with stand-ins before a run tries it, and upstream's head is not built by itself where upstream changed nothing a Linux build compiles | GitHub names the scale of the use as its reason for the stop, see "CI runs": 160 hours in a month, 81 of them in one week. Ten hours in seven days is about a quarter of that month. Which amount GitHub stops at is told nowhere, so the number is a guess to the low side. What waits fits into it: one run with Windows of about two hours, and the merge of upstream with three or four runs once the runs of 2026-12-11 are older than seven days |
+| 2026-12-14 | With a Windows guest the way with a script of the host around a sleep is told as one which does not work, in INSTALL.md and in part L of the hardware test. The port is to tell a guest of a device gone and of a device put in one after the other, and to take back a press of the button which nobody answered when the device is taken by force | Run 476: Windows ends without the device where it finds the button pressed, a device gone and a device there all at once. A slot of a real machine does not tell that unless somebody is very quick, so it is the port of this work which is to do better. It is code of the device model: a test of its own, a reader, and runs within the budget before it goes to the branches of the merge requests |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6964,6 +7000,8 @@ a virtual machine.
 | 472 | `pci-passthrough-hotplug-v1` @ `26cb501a` | tests | passed | 12 minutes, Intel Xeon 6975P-C. The first run in which the part "Math" of `tstRTInlineAsm` counts (meta `8246af9`), on the development line, which has the function from upstream: the part passes and is told as one which counts; the testcase as a whole reports its one error about CPUID and is told as tried. The other testcases of the tree as in run 465, the testcase of the device passes with its 75 |
 | 473 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the part errhost, not strict | passed | 31 minutes, AMD EPYC 9V74. The first run with the phase `hostreset` (scripts of meta `edc7985`): the host resets the device while the guest uses it, which is what a sleep of the host does to a device. All 122 checks pass, none is left out: 48 on the runner and 74 in `errhost`, 25 of them the new phase. The NVMe driver of the guest sets its controller up again a good minute after the reset, and the read which was under way comes back right; the device goes out of the slot and in again around a reset, once with the guest asked and once with the VM paused. See "The host going to sleep with a device in a VM" |
 | 474 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the part errhost, not strict | passed | 31 minutes, Intel Xeon 6975P-C. The first run with the phase `hostsleep` (scripts of meta `ed3629e`): `VBoxSVC` is told on a system bus which is started for it what the login manager tells before a sleep of the host and after it. All 145 checks pass, none is left out: 48 on the runner and 97 in `errhost`, 23 of them the new phase. `VBoxSVC` pauses the VM by itself and lets it run again, a resume by hand is refused in between, the guest gets over a reset of the device under the paused VM, and the device is taken out of the VM which is paused for the host and put in before it runs again. See "The host going to sleep with a device in a VM" |
+| 475 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the parts win and sleepwinhost, not strict | passed | 20 minutes, AMD EPYC 7763. The first run after the stop by GitHub, and it tells nothing of Windows: its runner has a processor on which the parts with Windows where the device is are left out. What it shows is that a run which has nothing else to do with an installed Windows does not install one there (meta `6ee3e2f`, here for the first time): "Windows is installed: skipped", which is forty minutes less. The 48 checks on the runner pass, 2 are told as skipped. A run which is about such a part is cancelled in its first minute from here on when its runner has an AMD processor |
+| 476 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the parts win and sleepwinhost, not strict | passed (5 checks of the simulation fail) | 38 minutes, Intel Xeon 6975P-C. The first run of the part `sleepwinhost` (scripts of meta `fd90e6b`): Windows with the drive in the slot and a host which tells of its sleep. 122 checks pass, 5 fail, none is left out. With the device reset under the VM which is paused for the host, Windows runs on: one read fails with an I/O error, the next is right, and the controller is the one Windows had. With the device taken out by force and put in while the VM is paused, Windows ends without the device and with the slot switched off, which is the five checks. Windows is installed in five and a half minutes on this runner. See "The host going to sleep with a device in a VM" |
 
 
 Since 2026-12-12 GitHub refuses to start a run of the workflow, with
@@ -6972,9 +7010,10 @@ from 2026-11-13 to 2026-11-15; seen first at about 05:00 UTC, and run 474 is
 the last before it. Nothing else shows of it: the workflow is told as
 active, and the fork is there for everybody. Every start tried since
 was refused with the same words, the last on 2026-12-14 at 07:06 UTC.
-It takes the owner of the fork to switch the workflows on again. Until
-then nothing is built and nothing is run, and what is written meanwhile
-says that it has not run.
+It takes the owner of the fork to switch the workflows on again, who
+did on 2026-12-14: run 475 was started at 07:14 UTC. Nothing was built
+and nothing was run in between, and what was written then said that it
+had not run.
 
 The reason, as the page of the workflows tells it to the owner of the
 fork (read there on 2026-12-14): "Workflows are not currently being run
