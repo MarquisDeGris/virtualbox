@@ -4951,6 +4951,78 @@ one was taken away by force, with more time between the two than
 here. What is looked at next is the port telling a guest of the two
 things one after the other, see item 12 of "Next".
 
+**The port tells of one thing after the other (2026-12-14).** The root
+port with the slot is changed for that, on a branch of its own
+(`scratch/slot-holdback-72kvm` @ `79efc00c`, three commits on the branch
+for 7.2 with the KVM backend). The branches of the merge requests do
+not have it yet.
+
+- A device which is put into the slot is kept from a guest which was
+  told that the last one went, or that the link changed, and has not
+  taken note of it. A guest has taken note when it has cleared in the
+  slot status what it asked to be interrupted for. A guest which gets
+  no interrupts for the slot is not waited for: it finds what is there
+  when it looks. Until the guest has taken note the slot is empty for
+  it and the link is down, and the device model tells the device as
+  being there and not in use.
+- When the guest has taken note, it has two seconds of the VM's time
+  in which it does not write to the port, and then the device is shown
+  to it like any which is put in, with an interrupt. The two seconds
+  are for what a guest does to a slot whose device went: the hot-plug
+  driver of Linux switches the slot off, waits a second and looks at
+  the slot again, and Windows switched the slot off some seconds after
+  it ran again (run 476). A device which appears in the middle of that
+  is part of the old story to the guest. Each write to the port starts
+  the time anew, a hundred times at most, so that a guest which keeps
+  writing to the port gets the device all the same.
+- A press of the attention button which the guest has not dealt with
+  goes with the device it was about. A guest which was interrupted for
+  the button and for nothing else gets a message of its own for the
+  device going. A press while a device is not shown yet is dropped.
+- A reset of the VM shows what is in the slot. Nothing of this is in a
+  saved state: after a state is loaded the registers which were loaded
+  tell whether the guest has taken note.
+
+What stays as it was: a guest which has taken note before the device is
+put in is told of the device at once, also when that is a moment after
+it took note. The two seconds are not given then. With the VM running
+that was seen to work with Windows and with Linux before, with more
+than a moment between the two (the part `win`, the phase `hotplug`).
+
+The testcase has all of it for the port alone, in
+`tstPortSlotGoneAndBack`: after each step the slot status, the link,
+what the device in the slot was told and the number of interrupts. The
+fake PDM of the testcase got timers whose time is up when a test says
+so. Both random tests know that a device can be in the slot without
+being shown, and when; the one for the slot waits for the port itself
+to be empty where it took the slot status for it. The tests of the slot
+which put a device in before the guest took note expect it later, and
+the check they share takes a device for kept back only where the guest
+has something left to take note of. A reader who did not write the
+change went through it before it was built, and through what was
+changed after that. Of that reading: one expectation of the new test
+was wrong (a reset of the VM takes the interrupts of the port from the
+guest before it gets to the slot, which starts the time), a press of
+the button for a device which is not shown stayed in the slot status,
+and nothing bounded the time for a guest which keeps writing. All
+three are in.
+
+Run 477 (`tests` on that branch): the device and the testcase build
+without a warning in the files which were changed, and the testcase
+passes, 76 tests of 76, among them the new one and the three random
+tests (400000 operations on the port, 40000 on the slot twice).
+
+Not run: the simulation with this port. Whether Windows and Linux take
+the device after it was taken out and put in under a paused VM is not
+known yet. That is the next run the budget allows, with the part
+`sleepwinhost` and the phase `hostsleep`. Until it has passed,
+[INSTALL.md](INSTALL.md), section 7, stays as it is. One small thing is
+left from the reading: a press of the button which the port drops still
+starts the ten seconds in which the passthrough device does not press
+again. It needs a device taken out and another put in between the
+device looking at the link and pressing, and it was so before the
+change, when such a press met a slot which was empty for the guest.
+
 **What is not done.** The device does nothing about a sleep of the
 host by itself. It could: a device can ask why its VM is paused, and
 one in the slot could be taken away from the guest when the host goes
@@ -6326,13 +6398,21 @@ harness since WP5, saved states since the fourth part of WP6.
    by force and put in while the VM is paused leaves Windows without
    it. The slot tells of a pressed button, a device gone and a device
    there all at once then, which no slot of a real machine does unless
-   somebody is that quick. To write, with a test of its own and a
-   reader before it goes to the branches: a removal by force takes back
-   a press of the button which the guest has not taken note of, and a
-   device which is put in while the guest has not taken note of the
-   last one going is shown to the guest when it has. Then the part
-   `sleepwinhost` once more, and the phase `hostsleep` with the Linux
-   guest, which goes through the same code.
+   somebody is that quick. Written on 2026-12-14, with a test of its
+   own and a reader, see "The port tells of one thing after the other"
+   in that section: a removal by force takes back a press of the
+   button which the guest has not taken note of, and a device which is
+   put in while the guest has not taken note of the last one going is
+   shown to the guest two seconds after it has. The testcase passes
+   with it (run 477, branch `scratch/slot-holdback-72kvm`). Open, in
+   this order and as the budget for runs allows: the part
+   `sleepwinhost` once more and the phase `hostsleep` with the Linux
+   guest, which goes through the same code; the same change on the
+   other lines; the branches of the merge requests; INSTALL.md,
+   section 7, and part L of HWTEST.md, which tell of this way as one
+   which does not work with Windows. Small and left for later: a press
+   of the button which the port drops still starts the ten seconds in
+   which the passthrough device does not press again.
 
 ## Decisions
 
@@ -6570,6 +6650,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-13 | What upstream has since 2026-12-12, a newer OpenSSL on both lines, is merged when runs can be made again and not before; the fork's copies of upstream's branches stay where they are until then | A merge of upstream is a step with its own runs, and there are none to be had. It is a library a Linux build takes from the distribution, so nothing a VM runs waits for it. The merges were computed and have no conflict |
 | 2026-12-14 | A budget for runs of the workflow: at most ten hours of a runner in seven days and at most three runs on a day. The script which starts a run adds up the list of runs first and does not start one which does not fit. A script of the simulation is gone through with stand-ins before a run tries it, and upstream's head is not built by itself where upstream changed nothing a Linux build compiles | GitHub names the scale of the use as its reason for the stop, see "CI runs": 160 hours in a month, 81 of them in one week. Ten hours in seven days is about a quarter of that month. Which amount GitHub stops at is told nowhere, so the number is a guess to the low side. What waits fits into it: one run with Windows of about two hours, and the merge of upstream with three or four runs once the runs of 2026-12-11 are older than seven days |
 | 2026-12-14 | With a Windows guest the way with a script of the host around a sleep is told as one which does not work, in INSTALL.md and in part L of the hardware test. The port is to tell a guest of a device gone and of a device put in one after the other, and to take back a press of the button which nobody answered when the device is taken by force | Run 476: Windows ends without the device where it finds the button pressed, a device gone and a device there all at once. A slot of a real machine does not tell that unless somebody is very quick, so it is the port of this work which is to do better. It is code of the device model: a test of its own, a reader, and runs within the budget before it goes to the branches of the merge requests |
+| 2026-12-14 | The root port keeps a device which is put into the slot from a guest which has not taken note of the last one going, and shows it two seconds of the VM's time after the guest's last write to the port from then on; the time starts anew a hundred times at most. A press of the button which nobody answered goes with the device it was about, and a press for a device which is not shown is dropped. None of it is in the saved state | A guest which finds a device gone, a device there and a pressed button at once lets go of the device (Windows, run 476) or may take it for the one it had. Two seconds because a guest does things to a slot whose device went, and a device which appears in the middle of them is part of the old story to it: the hot-plug driver of Linux switches the slot off, waits a second and looks again. A time by the clock of the VM and not a list of what a guest has to have done, because that is the guest's own business and differs. The bound so that no guest waits without end. A guest which has taken note before the device comes gets it at once, as before: how long there is between the two is up to who puts the device in |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -7002,6 +7083,7 @@ a virtual machine.
 | 474 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the part errhost, not strict | passed | 31 minutes, Intel Xeon 6975P-C. The first run with the phase `hostsleep` (scripts of meta `ed3629e`): `VBoxSVC` is told on a system bus which is started for it what the login manager tells before a sleep of the host and after it. All 145 checks pass, none is left out: 48 on the runner and 97 in `errhost`, 23 of them the new phase. `VBoxSVC` pauses the VM by itself and lets it run again, a resume by hand is refused in between, the guest gets over a reset of the device under the paused VM, and the device is taken out of the VM which is paused for the host and put in before it runs again. See "The host going to sleep with a device in a VM" |
 | 475 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the parts win and sleepwinhost, not strict | passed | 20 minutes, AMD EPYC 7763. The first run after the stop by GitHub, and it tells nothing of Windows: its runner has a processor on which the parts with Windows where the device is are left out. What it shows is that a run which has nothing else to do with an installed Windows does not install one there (meta `6ee3e2f`, here for the first time): "Windows is installed: skipped", which is forty minutes less. The 48 checks on the runner pass, 2 are told as skipped. A run which is about such a part is cancelled in its first minute from here on when its runner has an AMD processor |
 | 476 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the parts win and sleepwinhost, not strict | passed (5 checks of the simulation fail) | 38 minutes, Intel Xeon 6975P-C. The first run of the part `sleepwinhost` (scripts of meta `fd90e6b`): Windows with the drive in the slot and a host which tells of its sleep. 122 checks pass, 5 fail, none is left out. With the device reset under the VM which is paused for the host, Windows runs on: one read fails with an I/O error, the next is right, and the controller is the one Windows had. With the device taken out by force and put in while the VM is paused, Windows ends without the device and with the slot switched off, which is the five checks. Windows is installed in five and a half minutes on this runner. See "The host going to sleep with a device in a VM" |
+| 477 | `scratch/slot-holdback-72kvm` @ `79efc00c` | tests | passed | 16 minutes, AMD EPYC 7763. The root port which tells a guest of a device gone and of a device put in one after the other, see "The port tells of one thing after the other" under "The host going to sleep with a device in a VM": the device modules and the testcase build without a warning in the files which were changed, and the testcase passes, 76 tests of 76, with the new `tstPortSlotGoneAndBack` and the three random tests. The simulation with this port has not run. The third and last run of 2026-12-14 by the budget |
 
 
 Since 2026-12-12 GitHub refuses to start a run of the workflow, with
