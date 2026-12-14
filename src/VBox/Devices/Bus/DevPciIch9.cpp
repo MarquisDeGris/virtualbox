@@ -127,6 +127,10 @@ typedef struct
 #define ICH9PCIBRIDGE_EXP_SLTCTL_PWRI_ON    UINT16_C(0x0100)
 /** Slot control: the power indicator is off. */
 #define ICH9PCIBRIDGE_EXP_SLTCTL_PWRI_OFF   UINT16_C(0x0300)
+/** How long the port has to be left alone by the guest, after the guest has taken
+ * note of a device going, before the device which was put in meanwhile is shown
+ * to it, in milliseconds of the virtual clock. */
+#define ICH9PCIBRIDGE_SLOT_SETTLE_MS        2000
 /** Bridge control: secondary bus reset. */
 #define ICH9PCIBRIDGE_BRIDGE_CTL_BUS_RESET  UINT16_C(0x0040)
 
@@ -3821,9 +3825,53 @@ static bool ich9pcibridgeR3SlotIsIrqConditionMet(PPDMPCIDEV pPciDev)
 
 
 /**
+ * Checks whether the guest of a port with a hot-plug capable slot was told that
+ * the device in the slot went, or that the link to it changed, and has not
+ * taken note of it: it gets interrupts for the slot, it asked for the event,
+ * and the event is in the status register still.
+ *
+ * A guest which gets no interrupts for the slot finds what is there when it
+ * looks, and is not waited for.
+ *
+ * @returns true if there is such news the guest has not taken note of, false if not.
+ * @param   pPciDev     The PCI device of the port.
+ */
+static bool ich9pcibridgeR3SlotIsGoneUnnoticed(PPDMPCIDEV pPciDev)
+{
+    if (!MsiIsEnabled(pPciDev))
+        return false;
+
+    uint16_t const uSltCtl = ich9pcibridgeR3ExpCapGetU16(pPciDev, ICH9PCIBRIDGE_EXP_SLTCTL);
+    if (!(uSltCtl & VBOX_PCI_EXP_SLTCTL_HPIE))
+        return false;
+
+    /* The enable bit of the presence change is where the event is in the status
+       register, see ich9pcibridgeR3SlotIsIrqConditionMet(). */
+    uint16_t const uSltSta = ich9pcibridgeR3ExpCapGetU16(pPciDev, ICH9PCIBRIDGE_EXP_SLTSTA);
+    if (uSltSta & uSltCtl & VBOX_PCI_EXP_SLTSTA_PRSD)
+        return true;
+    return (uSltSta & VBOX_PCI_EXP_SLTSTA_LLCHG)
+        && (uSltCtl & VBOX_PCI_EXP_SLTCTL_LLCHG);
+}
+
+
+/**
  * Brings what the guest sees of a hot-plug capable slot in line with the state
  * of the slot, tells the device in the slot if the link changed, and interrupts
  * the guest if there is something new for it.
+ *
+ * A device going is shown at once.  A device which was put in before the guest
+ * has taken note of the last one going, see ich9pcibridgeR3SlotIsGoneUnnoticed(),
+ * is shown later: a guest which finds a device gone and a device there in one
+ * go, as a VM which was paused meanwhile does, may take the device there for
+ * the one it had, or let go of it.  It is shown when the guest has taken note
+ * and has left the port alone for ICH9PCIBRIDGE_SLOT_SETTLE_MS since, which
+ * gives the guest the time it has with a slot of metal to do about the slot
+ * what it does when a device went, like switching the power off.  Until then
+ * the slot is empty for the guest and there is no link to the device.  Every
+ * write of the guest to the config space of the port gets here, and the time
+ * is counted anew from each.  It is not part of a saved state: a state which
+ * is loaded shows the device when the guest has taken note.
  *
  * @param   pDevIns     The device instance of the port.
  * @param   fEvents     The events which took place, VBOX_PCI_EXP_SLTSTA_XXX.
@@ -3841,13 +3889,64 @@ static void ich9pcibridgeR3SlotUpdate(PPDMDEVINS pDevIns, uint16_t fEvents)
      * Presence is detected with and without power.
      */
     uint16_t uSltSta   = ich9pcibridgeR3ExpCapGetU16(pPciDev, ICH9PCIBRIDGE_EXP_SLTSTA);
+    bool     fShown    = RT_BOOL(uSltSta & VBOX_PCI_EXP_SLTSTA_PRES);
     bool     fInserted = false;
-    if (pSlot->fPresent != RT_BOOL(uSltSta & VBOX_PCI_EXP_SLTSTA_PRES))
+    if (pSlot->fPresent != fShown)
     {
-        uSltSta ^= VBOX_PCI_EXP_SLTSTA_PRES;
-        fEvents |= VBOX_PCI_EXP_SLTSTA_PRSD;
-        fInserted = pSlot->fPresent;
+        bool fWait = false;
+        if (pSlot->fPresent)
+        {
+            if (ich9pcibridgeR3SlotIsGoneUnnoticed(pPciDev))
+            {
+                /* Not before the guest has taken note, see above. */
+                if (!pSlot->fHeldBack)
+                {
+                    pSlot->fHeldBack = true;
+                    LogRelMax(256, ("PCI: Bridge #%u: The guest is told of the device in the hot-plug slot after it has taken note of the last one going\n",
+                                    pDevIns->iInstance));
+                }
+                fWait = true;
+            }
+            else if (   pSlot->fHeldBack
+                     && !pSlot->fSettled)
+            {
+                /* The guest has taken note.  Its time starts, or starts anew. */
+                int const rcTimer = PDMDevHlpTimerSetMillies(pDevIns, pSlot->hTimerShow, ICH9PCIBRIDGE_SLOT_SETTLE_MS);
+                AssertRC(rcTimer);
+                fWait = RT_SUCCESS(rcTimer);
+            }
+        }
+        if (!fWait)
+        {
+            /* A press of the attention button which the guest has not taken note
+               of was about the device which went, and goes with it. */
+            if (!pSlot->fPresent)
+                uSltSta &= ~VBOX_PCI_EXP_SLTSTA_ATNB;
+            uSltSta ^= VBOX_PCI_EXP_SLTSTA_PRES;
+            fEvents |= VBOX_PCI_EXP_SLTSTA_PRSD;
+            fShown    = pSlot->fPresent;
+            fInserted = pSlot->fPresent;
+        }
     }
+    if (   pSlot->fHeldBack
+        && fShown == pSlot->fPresent)
+    {
+        pSlot->fHeldBack = false;
+        if (fShown)
+            LogRelMax(256, ("PCI: Bridge #%u: The guest is told of the device in the hot-plug slot now\n", pDevIns->iInstance));
+    }
+
+    /*
+     * The guest gets a message when the condition for the interrupt becomes
+     * true, see below.  It became false if nothing is left of what the last
+     * message was for, by what the guest cleared with the write which led here
+     * or by the press of the button which went with the device above.  What
+     * happened now is news to the guest then, with a message of its own.
+     */
+    ich9pcibridgeR3ExpCapSetU16(pPciDev, ICH9PCIBRIDGE_EXP_SLTSTA, uSltSta);
+    if (   pSlot->fIrqRaised
+        && !ich9pcibridgeR3SlotIsIrqConditionMet(pPciDev))
+        pSlot->fIrqRaised = false;
 
     /*
      * The link.  The secondary bus reset holds the device in the slot in reset,
@@ -3855,7 +3954,7 @@ static void ich9pcibridgeR3SlotUpdate(PPDMDEVINS pDevIns, uint16_t fEvents)
      */
     /* safe, only needs to go to the config space array */
     bool const fBusReset = RT_BOOL(PDMPciDevGetWord(pPciDev, VBOX_PCI_BRIDGE_CONTROL) & ICH9PCIBRIDGE_BRIDGE_CTL_BUS_RESET);
-    bool const fLinkUp   =    pSlot->fPresent
+    bool const fLinkUp   =    fShown
                            && !fBusReset
                            && !(ich9pcibridgeR3ExpCapGetU16(pPciDev, ICH9PCIBRIDGE_EXP_SLTCTL) & VBOX_PCI_EXP_SLTCTL_PWRC)
                            && !(ich9pcibridgeR3ExpCapGetU16(pPciDev, ICH9PCIBRIDGE_EXP_LNKCTL) & VBOX_PCI_EXP_LNKCTL_DISABLE);
@@ -4135,7 +4234,9 @@ DECLHIDDEN(int) devpciR3HotPlugSlotRegisterClient(PPDMDEVINS pDevInsPort, PPDMDE
  * Tells a port with a hot-plug capable slot that a device was put into the slot
  * or taken out of it.  The guest is notified: of the presence and the link
  * changing, and by the attention button if a device was put in and there is no
- * link to it, see ich9pcibridgeR3SlotUpdate().
+ * link to it, see ich9pcibridgeR3SlotUpdate().  Of a device which was put in
+ * before it has taken note of the last one going it is notified later, see
+ * there: until then the slot is empty for the guest and the link is down.
  *
  * @param   pDevInsPort     The device instance of the port, see devpciR3HotPlugSlotFind().
  * @param   fPresent        Whether there is a device in the slot now.
@@ -4269,12 +4370,42 @@ static DECLCALLBACK(int) ich9pcibridgeR3SlotLoadDone(PPDMDEVINS pDevIns, PSSMHAN
 
     /* The guest was interrupted for what the registers show.  From here on it is
        told what is different now, the device in the slot gets to know if the link
-       isn't in the state it was in before the state was loaded. */
+       isn't in the state it was in before the state was loaded.  Whether a device
+       is held back is for the registers which were loaded to tell. */
     pSlot->fIrqRaised = ich9pcibridgeR3SlotIsIrqConditionMet(pPciDev);
+    pSlot->fHeldBack  = false;
     ich9pcibridgeR3SlotUpdate(pDevIns, 0 /*fEvents*/);
 
     pBusCC->pPciHlpR3->pfnUnlock(pDevIns);
     return VINF_SUCCESS;
+}
+
+
+/**
+ * @callback_method_impl{FNTMTIMERDEV,
+ *      Port with a hot-plug capable slot: the guest has left the port alone for
+ *      long enough after it took note of a device going, and gets shown the
+ *      device which was put in meanwhile.}
+ */
+static DECLCALLBACK(void) ich9pcibridgeR3SlotShowTimer(PPDMDEVINS pDevIns, TMTIMERHANDLE hTimer, void *pvUser)
+{
+    PDEVPCIBUSCC const  pBusCC = PDMINS_2_DATA_CC(pDevIns, PDEVPCIBUSCC);
+    PDEVPCIHPSLOT const pSlot  = &pBusCC->HotPlugSlot;
+    RT_NOREF(hTimer, pvUser);
+
+    int const rcLock = pBusCC->pPciHlpR3->pfnLock(pDevIns, VERR_IGNORED);
+    AssertRCReturnVoid(rcLock);
+
+    /* Whatever the timer was set for may be over by now: the device gone again, or
+       shown by a reset of the VM.  Then there is nothing to do here. */
+    if (pSlot->fInitComplete)
+    {
+        pSlot->fSettled = true;
+        ich9pcibridgeR3SlotUpdate(pDevIns, 0 /*fEvents*/);
+        pSlot->fSettled = false;
+    }
+
+    pBusCC->pPciHlpR3->pfnUnlock(pDevIns);
 }
 
 
@@ -4591,6 +4722,13 @@ static DECLCALLBACK(int) ich9pcibridgeR3Construct(PPDMDEVINS pDevIns, int iInsta
         AssertLogRelRCReturn(rc, rc);
         pPciDev->Int.s.pfnBridgeConfigRead  = ich9pcibridgeR3SlotBridgeConfigRead;
         pPciDev->Int.s.pfnBridgeConfigWrite = ich9pcibridgeR3SlotBridgeConfigWrite;
+
+        /* For showing a device to the guest later than it is put in, see ich9pcibridgeR3SlotUpdate().
+           The timer does its own locking, and PDM tells the timers of the instances apart by name. */
+        rc = PDMDevHlpTimerCreate(pDevIns, TMCLOCK_VIRTUAL, ich9pcibridgeR3SlotShowTimer, NULL /*pvUser*/,
+                                  TMTIMER_FLAGS_NO_CRIT_SECT | TMTIMER_FLAGS_NO_RING0, "PCIe Hot-Plug Slot",
+                                  &pBusCC->HotPlugSlot.hTimerShow);
+        AssertLogRelRCReturn(rc, rc);
 
         AssertCompile(sizeof(pBusCC->HotPlugSlot.abCfgInit) <= sizeof(pPciDev->abConfig));
         memcpy(pBusCC->HotPlugSlot.abCfgInit, &pPciDev->abConfig[0], sizeof(pBusCC->HotPlugSlot.abCfgInit));
