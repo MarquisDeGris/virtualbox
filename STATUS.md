@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-13
+Updated: 2026-12-14
 
 ## Where things are
 
@@ -6533,6 +6533,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-12 | The two rounds about a sleep of the host get Windows as the guest, in a part which is asked for by name (`sleepwinhost`), and the script in the guest takes a word for reading from its drive once more | What this is for is a Windows guest, and INSTALL.md tells of a script of the host which takes the device out and puts it in around a sleep, which only a Linux guest has been through. By name, as a start of Windows where the device is takes long and the parts a run has by default have four of them |
 | 2026-12-12 | While GitHub refuses to start runs, the branches of the merge requests stay where they are, what is written is marked as not run, a start is tried a few times a day, and runs are not looked for anywhere else | The switch is the fork owner's, as on 2026-11-15, and the rule of that day stands. The last four runs before it all passed, so what set it off this time is not known here |
 | 2026-12-13 | What upstream has since 2026-12-12, a newer OpenSSL on both lines, is merged when runs can be made again and not before; the fork's copies of upstream's branches stay where they are until then | A merge of upstream is a step with its own runs, and there are none to be had. It is a library a Linux build takes from the distribution, so nothing a VM runs waits for it. The merges were computed and have no conflict |
+| 2026-12-14 | A budget for runs of the workflow: at most ten hours of a runner in seven days and at most three runs on a day. The script which starts a run adds up the list of runs first and does not start one which does not fit. A script of the simulation is gone through with stand-ins before a run tries it, and upstream's head is not built by itself where upstream changed nothing a Linux build compiles | GitHub names the scale of the use as its reason for the stop, see "CI runs": 160 hours in a month, 81 of them in one week. Ten hours in seven days is about a quarter of that month. Which amount GitHub stops at is told nowhere, so the number is a guess to the low side. What waits fits into it: one run with Windows of about two hours, and the merge of upstream with three or four runs once the runs of 2026-12-11 are older than seven days |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -6970,9 +6971,22 @@ the words `Actions has been disabled for this repository.`, as it did
 from 2026-11-13 to 2026-11-15; seen first at about 05:00 UTC, and run 474 is
 the last before it. Nothing else shows of it: the workflow is told as
 active, and the fork is there for everybody. Every start tried since
-was refused with the same words, the last on 2026-12-13 at 14:54 UTC.
+was refused with the same words, the last on 2026-12-14 at 07:06 UTC.
 It takes the owner of the fork to switch the workflows on again. Until
 then nothing is built and nothing is run, and what is written meanwhile
 says that it has not run.
+
+The reason, as the page of the workflows tells it to the owner of the
+fork (read there on 2026-12-14): "Workflows are not currently being run
+on this fork due to the scale of GitHub Actions usage. A repository
+maintainer can choose to re-enable these." The scale, added up from the
+list of runs: 474 runs of the `build` workflow from 2026-11-11 to
+2026-12-11, about 160 hours of a runner in all. By weeks of seven days:
+16 hours from 2026-11-12 on (173 runs, most of them short), 81 from
+2026-11-19 on (147 runs), 23 from 2026-11-26 on, 31 from 2026-12-03 on,
+and under seven on 2026-12-11, the one day with runs after that, which
+had 15 of them. 139 of the runs ended as failed, nearly all of those in
+November. There is a budget for runs from here on, see the decision of
+2026-12-14.
 
 Run numbers are those GitHub shows for the `build` workflow.
