@@ -5023,20 +5023,30 @@ the port drops still started the ten seconds in which the passthrough
 device does not press again. It needs a device taken out and another
 put in between the device looking at the link and pressing, and it was
 so before the change, when such a press met a slot which was empty for
-the guest. Written on 2026-12-14 as two commits on top, branch
-`scratch/slot-press-72kvm` @ `3c271be637`: the function of the port
+the guest. Written on 2026-12-14 as three commits on top, branch
+`scratch/slot-press-72kvm` @ `6f169830d6`: the function of the port
 which presses tells whether the press was dropped for a device which is
 not shown, and the passthrough device puts the time of its last press
 back then. A press at a port which tells nobody anything, as after the
 VM is powered off, counts as one as before: the same reader, who found
-nothing wrong in the first of the two commits, saw that the passthrough
+nothing wrong in the first of the commits, saw that the passthrough
 device would press in every round of a wait otherwise, in the short
 time between the port and the device being powered off. The second
-commit is my answer to that and was read by nobody else. Neither is
-built or run. The three new lines of the test check what the function
-tells. Nothing in the test reaches the passthrough device putting the
-time back, which takes a device changed between its look at the link
-and the press.
+commit is my answer to that. A second reader, who knew nothing of the
+work before, read the second and the third and found nothing wrong in
+either. The third is what that reader said to the second: the function
+tells of a dropped press and of nothing else, also where it gives up
+on an assertion, and the test checks what it tells before the VM
+construction is complete, with the slot empty, and after the VM is
+powered off with a device in the slot which is not shown. The same
+reading found one thing which was there before the change: the
+passthrough device read the clock before the time of its last press,
+so that of two threads which press at the same moment the one which
+the other overtook took the other's press for one of long ago and
+pressed again. It reads the time of the last press first now. None of
+the three commits is built or run. Nothing in the test reaches the
+passthrough device putting the time back, which takes a device changed
+between its look at the link and the press.
 
 **What is not done.** The device does nothing about a sleep of the
 host by itself. It could: a device can ask why its VM is paused, and
@@ -6407,7 +6417,10 @@ harness since WP5, saved states since the fourth part of WP6.
    tests on the development line and on 7.2, and the simulation on the
    7.2 line with the KVM backend. Upstream's two heads are not built by
    themselves this time: what came is a library a Linux build takes
-   from the distribution, and a testcase.
+   from the distribution, and a testcase. Tried on 2026-12-14 without a
+   work tree (`git merge-tree`, renames not followed): both merges, of
+   `main` into the development line and of `VBox-7.2` into the 7.2
+   line, are without a conflict.
 12. From 2026-12-14, see "With Windows as the guest" under "The host
    going to sleep with a device in a VM": a device which is taken out
    by force and put in while the VM is paused leaves Windows without
@@ -6427,11 +6440,20 @@ harness since WP5, saved states since the fourth part of WP6.
    section 7, and part L of HWTEST.md, which tell of this way as one
    which does not work with Windows. The small thing left from the
    reading, a press which the port drops starting the ten seconds in
-   which the passthrough device does not press again, is written as two
-   commits on top (`scratch/slot-press-72kvm` @ `3c271be637`), not
-   built and not run. The run with the simulation takes that branch:
+   which the passthrough device does not press again, is written as
+   three commits on top (`scratch/slot-press-72kvm` @ `6f169830d6`),
+   read by two readers, not built and not run. The run with the
+   simulation takes that branch:
    every flavor but `baseline` builds the testcase and runs it before
-   anything else, so one run shows both.
+   anything else, so one run shows both. It is planned as one run with
+   the parts `win`, `sleepwinhost` and `errhost`, about an hour with
+   one build (38 minutes for the first two in run 476, 31 for the last
+   in run 474). The six commits are picked onto the four other lines
+   as local branches (2026-12-14): no conflict, and the same change on
+   each, since the port and its test differ between the lines in
+   nothing the change touches. None of them is built or pushed, and
+   none becomes the branch of a merge request before the simulation
+   has passed.
 
 ## Decisions
 
@@ -6670,7 +6692,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-14 | A budget for runs of the workflow: at most ten hours of a runner in seven days and at most three runs on a day. The script which starts a run adds up the list of runs first and does not start one which does not fit. A script of the simulation is gone through with stand-ins before a run tries it, and upstream's head is not built by itself where upstream changed nothing a Linux build compiles | GitHub names the scale of the use as its reason for the stop, see "CI runs": 160 hours in a month, 81 of them in one week. Ten hours in seven days is about a quarter of that month. Which amount GitHub stops at is told nowhere, so the number is a guess to the low side. What waits fits into it: one run with Windows of about two hours, and the merge of upstream with three or four runs once the runs of 2026-12-11 are older than seven days |
 | 2026-12-14 | With a Windows guest the way with a script of the host around a sleep is told as one which does not work, in INSTALL.md and in part L of the hardware test. The port is to tell a guest of a device gone and of a device put in one after the other, and to take back a press of the button which nobody answered when the device is taken by force | Run 476: Windows ends without the device where it finds the button pressed, a device gone and a device there all at once. A slot of a real machine does not tell that unless somebody is very quick, so it is the port of this work which is to do better. It is code of the device model: a test of its own, a reader, and runs within the budget before it goes to the branches of the merge requests |
 | 2026-12-14 | The root port keeps a device which is put into the slot from a guest which has not taken note of the last one going, and shows it two seconds of the VM's time after the guest's last write to the port from then on; the time starts anew a hundred times at most. A press of the button which nobody answered goes with the device it was about, and a press for a device which is not shown is dropped. None of it is in the saved state | A guest which finds a device gone, a device there and a pressed button at once lets go of the device (Windows, run 476) or may take it for the one it had. Two seconds because a guest does things to a slot whose device went, and a device which appears in the middle of them is part of the old story to it: the hot-plug driver of Linux switches the slot off, waits a second and looks again. A time by the clock of the VM and not a list of what a guest has to have done, because that is the guest's own business and differs. The bound so that no guest waits without end. A guest which has taken note before the device comes gets it at once, as before: how long there is between the two is up to who puts the device in |
-| 2026-12-14 | The next run with the simulation is started on `scratch/slot-press-72kvm`, which is the port change with two small commits on top: the port tells who presses the button whether the press was dropped. | Every flavor but `baseline` builds and runs the testcase first, so one run shows the two commits and the simulation, and the budget has room for about two hours until 2026-12-18. The risk is a run which ends early on a compile error; a reader found none in the first commit, the second turns one condition around. |
+| 2026-12-14 | The next run with the simulation is started on `scratch/slot-press-72kvm`, which is the port change with three small commits on top: the port tells who presses the button whether the press was dropped. | Every flavor but `baseline` builds and runs the testcase first, so one run shows the three commits and the simulation, and the budget has room for about two hours until 2026-12-18. The risk is a run which ends early on a compile error or on a check of the test which is wrong; two readers found neither by reading. |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
