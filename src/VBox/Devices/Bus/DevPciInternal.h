@@ -133,8 +133,17 @@ typedef struct DEVPCIHPSLOT
     /** Whether the guest can be told about changes: from when the VM construction is
      * complete until the VM is powered off. */
     bool                    fInitComplete;
+    /** Whether a device which is in the slot is not shown to the guest yet: it was
+     * put in before the guest had taken note of the last one going.  Not part of
+     * the saved state, see ich9pcibridgeR3SlotUpdate(). */
+    bool                    fHeldBack;
+    /** Set by the timer while it has the slot brought up to date: the guest has
+     * left the port alone for long enough, a device which was held back is shown. */
+    bool                    fSettled;
     /** Alignment padding. */
-    bool                    afPadding[4];
+    bool                    afPadding[2];
+    /** The timer for showing a device which was held back. */
+    TMTIMERHANDLE           hTimerShow;
     /** The config space as the constructor left it, for telling whether a saved state fits. */
     uint8_t                 abCfgInit[256];
 } DEVPCIHPSLOT;
