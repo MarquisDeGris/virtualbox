@@ -370,7 +370,7 @@ DECLHIDDEN(PPDMDEVINS) devpciR3HotPlugSlotFind(PPDMDEVINS pDevIns, PPDMPCIDEV pP
 DECLHIDDEN(int)  devpciR3HotPlugSlotRegisterClient(PPDMDEVINS pDevInsPort, PPDMDEVINS pDevInsClient,
                                                    PFNDEVPCIHPSLOTLINK pfnLinkChanged, bool fPresent);
 DECLHIDDEN(void) devpciR3HotPlugSlotSetPresence(PPDMDEVINS pDevInsPort, bool fPresent);
-DECLHIDDEN(void) devpciR3HotPlugSlotPressAttentionButton(PPDMDEVINS pDevInsPort);
+DECLHIDDEN(bool) devpciR3HotPlugSlotPressAttentionButton(PPDMDEVINS pDevInsPort);
 DECLHIDDEN(bool) devpciR3HotPlugSlotIsLinkUp(PPDMDEVINS pDevInsPort);
 DECL_HIDDEN_CALLBACK(int) devpciR3CommonSaveExec(PPDMDEVINS pDevIns, PSSMHANDLE pSSM);
 DECL_HIDDEN_CALLBACK(int) devpciR3CommonLoadExec(PPDMDEVINS pDevIns, PSSMHANDLE pSSM, uint32_t uVersion, uint32_t uPass);

@@ -4297,24 +4297,42 @@ DECLHIDDEN(void) devpciR3HotPlugSlotSetPresence(PPDMDEVINS pDevInsPort, bool fPr
  * of yet, see ich9pcibridgeR3SlotUpdate(): the link is down then, and who
  * presses for a device with its link up meant the one which was there before.
  *
+ * @returns true if the press is in the slot status for the guest, false if
+ *          nothing happened: the device in the slot is one the guest was not
+ *          told of yet, or nobody is told anything about the slot, as before
+ *          the VM construction is complete and after the VM is powered off.
  * @param   pDevInsPort     The device instance of the port, see devpciR3HotPlugSlotFind().
  *
  * @thread  Any.
  */
-DECLHIDDEN(void) devpciR3HotPlugSlotPressAttentionButton(PPDMDEVINS pDevInsPort)
+DECLHIDDEN(bool) devpciR3HotPlugSlotPressAttentionButton(PPDMDEVINS pDevInsPort)
 {
-    PDEVPCIBUS const   pBus   = PDMINS_2_DATA(pDevInsPort, PDEVPCIBUS);
-    PDEVPCIBUSCC const pBusCC = PDMINS_2_DATA_CC(pDevInsPort, PDEVPCIBUSCC);
-    AssertReturnVoid(pBus->fHotPlugSlot);
+    PDEVPCIBUS const    pBus   = PDMINS_2_DATA(pDevInsPort, PDEVPCIBUS);
+    PDEVPCIBUSCC const  pBusCC = PDMINS_2_DATA_CC(pDevInsPort, PDEVPCIBUSCC);
+    PDEVPCIHPSLOT const pSlot  = &pBusCC->HotPlugSlot;
+    AssertReturn(pBus->fHotPlugSlot, false);
 
     int const rcLock = pBusCC->pPciHlpR3->pfnLock(pDevInsPort, VERR_IGNORED);
-    AssertRCReturnVoid(rcLock);
+    AssertRCReturn(rcLock, false);
 
     LogRel(("PCI: Bridge #%u: The attention button of the hot-plug slot was pressed\n", pDevInsPort->iInstance));
-    if (pBusCC->HotPlugSlot.fInitComplete)
+    bool fTold = false;
+    if (pSlot->fInitComplete)
+    {
         ich9pcibridgeR3SlotUpdate(pDevInsPort, VBOX_PCI_EXP_SLTSTA_ATNB);
 
+        /* The update has dropped the press if the device in the slot is one which
+           is not shown to the guest, see there. */
+        fTold =    !pSlot->fPresent
+                || RT_BOOL(  ich9pcibridgeR3ExpCapGetU16(pDevInsPort->apPciDevs[0], ICH9PCIBRIDGE_EXP_SLTSTA)
+                           & VBOX_PCI_EXP_SLTSTA_PRES);
+        if (!fTold)
+            LogRelMax(64, ("PCI: Bridge #%u: The press is dropped, the guest was not told of the device in the hot-plug slot yet\n",
+                           pDevInsPort->iInstance));
+    }
+
     pBusCC->pPciHlpR3->pfnUnlock(pDevInsPort);
+    return fTold;
 }
 
 
