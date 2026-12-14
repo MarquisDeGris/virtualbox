@@ -4293,9 +4293,11 @@ DECLHIDDEN(void) devpciR3HotPlugSlotSetPresence(PPDMDEVINS pDevInsPort, bool fPr
  * use.  A guest which follows takes about five seconds before it acts, and it
  * shows by the link going down or up that it is done.
  *
- * Nothing happens while the device in the slot is one the guest was not told
- * of yet, see ich9pcibridgeR3SlotUpdate(): the link is down then, and who
+ * The press is dropped while the device in the slot is one the guest was not
+ * told of yet, see ich9pcibridgeR3SlotUpdate(): the link is down then, and who
  * presses for a device with its link up meant the one which was there before.
+ * Such a press does what every update of the slot does and no more: the time
+ * after which the device is shown starts anew if it runs.
  *
  * @returns false if the press was dropped because the device in the slot is
  *          one the guest was not told of yet, true if not.  That is true as
@@ -4311,10 +4313,10 @@ DECLHIDDEN(bool) devpciR3HotPlugSlotPressAttentionButton(PPDMDEVINS pDevInsPort)
     PDEVPCIBUS const    pBus   = PDMINS_2_DATA(pDevInsPort, PDEVPCIBUS);
     PDEVPCIBUSCC const  pBusCC = PDMINS_2_DATA_CC(pDevInsPort, PDEVPCIBUSCC);
     PDEVPCIHPSLOT const pSlot  = &pBusCC->HotPlugSlot;
-    AssertReturn(pBus->fHotPlugSlot, false);
+    AssertReturn(pBus->fHotPlugSlot, true /* not dropped for a device which is not shown */);
 
     int const rcLock = pBusCC->pPciHlpR3->pfnLock(pDevInsPort, VERR_IGNORED);
-    AssertRCReturn(rcLock, false);
+    AssertRCReturn(rcLock, true /* ditto */);
 
     LogRel(("PCI: Bridge #%u: The attention button of the hot-plug slot was pressed\n", pDevInsPort->iInstance));
     bool fDropped = false;
@@ -4328,7 +4330,7 @@ DECLHIDDEN(bool) devpciR3HotPlugSlotPressAttentionButton(PPDMDEVINS pDevInsPort)
                    && !(  ich9pcibridgeR3ExpCapGetU16(pDevInsPort->apPciDevs[0], ICH9PCIBRIDGE_EXP_SLTSTA)
                         & VBOX_PCI_EXP_SLTSTA_PRES);
         if (fDropped)
-            LogRelMax(64, ("PCI: Bridge #%u: The press is dropped, the guest was not told of the device in the hot-plug slot yet\n",
+            LogRelMax(64, ("PCI: Bridge #%u: The press is dropped, the guest was not told of the device in the slot yet\n",
                            pDevInsPort->iInstance));
     }
 
