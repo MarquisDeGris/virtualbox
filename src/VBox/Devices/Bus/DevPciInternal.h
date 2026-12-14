@@ -118,6 +118,7 @@ typedef FNDEVPCIHPSLOTLINK *PFNDEVPCIHPSLOTLINK;
  * note of a device going, before the device which was put in meanwhile is
  * shown to it, see DEVPCIHPSLOT::cSettleArms. */
 #define DEVPCIHPSLOT_SETTLE_ARMS_MAX    100
+AssertCompile(DEVPCIHPSLOT_SETTLE_ARMS_MAX <= UINT8_MAX);
 
 /**
  * The hot-plug capable slot of a PCI express port, ring-3 only.
