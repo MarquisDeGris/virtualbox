@@ -187,6 +187,12 @@ static void tstCollect(void)
     cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "links0", aIPv6Addrs, 1, UINT32_MAX, &cLinkAddrs);
     RTTESTI_CHECK_MSG(cIPv6Addrs == 1 && cLinkAddrs == 1, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
 
+    /* Both limits together. */
+    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s3", aIPv6Addrs, 5, 0, &cLinkAddrs);
+    RTTESTI_CHECK_MSG(cIPv6Addrs == 4 && cLinkAddrs == 0, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
+    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "links0", aIPv6Addrs, 1, 0, &cLinkAddrs);
+    RTTESTI_CHECK_MSG(cIPv6Addrs == 0 && cLinkAddrs == 0, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
+
     static const struct
     {
         const char *pszDev;

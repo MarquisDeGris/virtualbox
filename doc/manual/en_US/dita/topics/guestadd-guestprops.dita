@@ -130,8 +130,8 @@ Value: Windows Vista Business Edition</pre>
       use by another machine is not told. At most eight addresses are
       told for an interface and sixteen for the guest as a whole, of
       which eight can be link-local ones; they are given out in the
-      order of the entries, so that in a guest with very many
-      interfaces the later ones can be without. Up to
+      order of the entries, so that in a guest with many interfaces or
+      many addresses the later interfaces can be without. Up to
       eight interfaces of a Linux guest which have no IPv4 address get
       an entry as well, after all the others, if they have an IPv6
       address other than a link-local one. The loopback interface never
