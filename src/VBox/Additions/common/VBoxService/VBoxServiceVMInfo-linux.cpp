@@ -75,8 +75,15 @@ fe800000000000000a0027fffe7bcbfd 02 40 20 80   enp0s3
  *      - VGSVC_VMINFO_IPV6_MAX_ADDRS (8) addresses of a device,
  *      - VGSVC_VMINFO_LNX_MAX_IPV6_TOTAL (16) addresses of all devices
  *        together, in the order of the entries,
+ *      - VGSVC_VMINFO_LNX_MAX_IPV6_LINK (8) of these being addresses of the
+ *        link only, so that those of the first devices do not take all the
+ *        room from the addresses of later devices which reach further,
  *      - VGSVC_VMINFO_LNX_MAX_IPV6_ONLY (8) entries for devices without an IPv4
- *        address, and none for a device which has addresses of its link only.
+ *        address, and none for a device which has addresses of its link only,
+ *      - VGSVC_VMINFO_LNX_MAX_DEVS (64) devices which are looked at for their
+ *        IPv6 addresses at all,
+ *      - VGSVC_VMINFO_LNX_IF_INET6_MAX (64K) of the file, which is more than a
+ *        thousand addresses.
  *
  * With these the addresses take 48 properties at most (two for each address
  * and one for each device which has one) and the entries for devices without
@@ -302,13 +309,19 @@ static const char *vgsvcVMInfoLnxNextLine(const char *pszText, size_t *poffText,
  *
  * @returns The number of addresses returned.  When the device has more than
  *          @a cMaxAddrs, the first ones of that order are returned.
- * @param   pszText     The content of /proc/net/if_inet6.
- * @param   pszDev      The name of the device.
+ * @param   pszText         The content of /proc/net/if_inet6.
+ * @param   pszDev          The name of the device.
  * @param   paIPv6Addrs     Where to return the addresses.
- * @param   cMaxAddrs   How many addresses fit in there.
+ * @param   cMaxAddrs       How many addresses fit in there.
+ * @param   cMaxLinkAddrs   How many of the addresses returned may be ones of
+ *                          the link.  These are the last ones of the order,
+ *                          and those of them which are too many are left out.
+ * @param   pcLinkAddrs     Where to return how many of the addresses returned
+ *                          are ones of the link.
  */
 uint32_t VGSvcVMInfoLnxIfInet6Collect(const char *pszText, const char *pszDev,
-                                      PVBOXSERVICEVMINFOIPV6 paIPv6Addrs, uint32_t cMaxAddrs)
+                                      PVBOXSERVICEVMINFOIPV6 paIPv6Addrs, uint32_t cMaxAddrs,
+                                      uint32_t cMaxLinkAddrs, uint32_t *pcLinkAddrs)
 {
     uint32_t    cAddrs  = 0;
     size_t      offText = 0;
@@ -347,6 +360,19 @@ uint32_t VGSvcVMInfoLnxIfInet6Collect(const char *pszText, const char *pszDev,
             paIPv6Addrs[i] = paIPv6Addrs[i - 1];
         paIPv6Addrs[iAt] = Addr;
     }
+
+    /* The addresses of the link are at the end.  Of these there may be fewer
+       than there is room for. */
+    uint32_t cLinkAddrs = 0;
+    while (   cLinkAddrs < cAddrs
+           && vgsvcVMInfoLnxIfInet6Rank(&paIPv6Addrs[cAddrs - 1 - cLinkAddrs]) >= VGSVC_IF_INET6_RANK_LINK)
+        cLinkAddrs++;
+    if (cLinkAddrs > cMaxLinkAddrs)
+    {
+        cAddrs    -= cLinkAddrs - cMaxLinkAddrs;
+        cLinkAddrs = cMaxLinkAddrs;
+    }
+    *pcLinkAddrs = cLinkAddrs;
     return cAddrs;
 }
 

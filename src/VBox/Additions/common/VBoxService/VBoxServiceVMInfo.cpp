@@ -185,6 +185,8 @@
 /** The most IPv6 addresses which are told of all network devices together,
  * see @ref sec_vgsvc_vminfo_lnx_ipv6_limits for what the limits are for. */
 # define VGSVC_VMINFO_LNX_MAX_IPV6_TOTAL    16
+/** The most of these which are addresses of the link only. */
+# define VGSVC_VMINFO_LNX_MAX_IPV6_LINK     8
 /** The most that is read of /proc/net/if_inet6, which has a line of 54
  * characters or some more for each address. */
 # define VGSVC_VMINFO_LNX_IF_INET6_MAX      _64K
@@ -239,6 +241,9 @@ typedef struct VBOXSERVICEVMINFOLNXIPV6
     /** How many addresses can still be told, see
      * VGSVC_VMINFO_LNX_MAX_IPV6_TOTAL. */
     uint32_t    cAddrsLeft;
+    /** How many of these can be addresses of the link only, see
+     * VGSVC_VMINFO_LNX_MAX_IPV6_LINK. */
+    uint32_t    cLinkAddrsLeft;
     /** How many names there are in aszDevsDone. */
     uint32_t    cDevsDone;
     /** The names of the devices which had their turn. */
@@ -1475,12 +1480,15 @@ static uint32_t vgsvcVMInfoLnxWriteIPv6(PVBOXSERVICEVMINFOLNXIPV6 pState, const 
                                         size_t cbPropPath, size_t offSubProp)
 {
     VBOXSERVICEVMINFOIPV6 aIPv6Addrs[VGSVC_VMINFO_IPV6_MAX_ADDRS];
+    uint32_t              cLinkAddrs = 0;
     uint32_t const        cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(pState->pszIfInet6, pszDev, aIPv6Addrs,
                                                                      RT_MIN((uint32_t)RT_ELEMENTS(aIPv6Addrs),
-                                                                            pState->cAddrsLeft));
+                                                                            pState->cAddrsLeft),
+                                                                     pState->cLinkAddrsLeft, &cLinkAddrs);
     if (!cIPv6Addrs)
         return 0;
-    pState->cAddrsLeft -= cIPv6Addrs;
+    pState->cAddrsLeft     -= cIPv6Addrs;
+    pState->cLinkAddrsLeft -= cLinkAddrs;
 
     RTStrCopy(&pszPropPath[offSubProp], cbPropPath - offSubProp, "/V6/Count");
     VGSvcPropCacheUpdateF(&g_VMInfoPropCache, pszPropPath, "%RU32", cIPv6Addrs);
@@ -1814,8 +1822,9 @@ static int vgsvcVMInfoWriteNetwork(void)
      */
     VBOXSERVICEVMINFOLNXIPV6 IPv6State;
     RT_ZERO(IPv6State);
-    IPv6State.pszIfInet6 = vgsvcVMInfoLnxReadIfInet6();
-    IPv6State.cAddrsLeft = VGSVC_VMINFO_LNX_MAX_IPV6_TOTAL;
+    IPv6State.pszIfInet6     = vgsvcVMInfoLnxReadIfInet6();
+    IPv6State.cAddrsLeft     = VGSVC_VMINFO_LNX_MAX_IPV6_TOTAL;
+    IPv6State.cLinkAddrsLeft = VGSVC_VMINFO_LNX_MAX_IPV6_LINK;
 # endif
 
     /*

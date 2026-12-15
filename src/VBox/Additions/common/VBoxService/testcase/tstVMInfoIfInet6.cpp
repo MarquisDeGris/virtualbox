@@ -54,6 +54,8 @@ static const char g_szSample[] =
     "fe800000000000000000000000000001 03 40 20 80   enp0s8\n"
     "fe80000000000000d4a1b2fffec3d4e5 1a3 40 20 80 veth12ab34c\n"       /* of the link only */
     "fec00000000000000000000000000001 1b 40 40 80 sitedev0\n"           /* of the site */
+    "fe800000000000000000000000000003 1c 40 20 80   links0\n"           /* two of the link */
+    "fe800000000000000000000000000002 1c 40 20 80   links0\n"
     "20010db800000000000000000000000f 06 80 00 80 abcdefghijklmno\n"    /* the longest name there is */
     "20010db8000000000000000000000010 07 40 00 80 abcdefghijklmnop\n"   /* a longer one */
     "2001070007120026 02 40 00 80   baddev\n"
@@ -132,8 +134,10 @@ static void tstCollect(void)
        then the one for a time, the one not for new connections, the one of
        the link; two are not told at all. */
     VBOXSERVICEVMINFOIPV6 aIPv6Addrs[VGSVC_VMINFO_IPV6_MAX_ADDRS];
-    uint32_t cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s3", aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs));
-    RTTESTI_CHECK_MSG_RETV(cIPv6Addrs == 5, ("cIPv6Addrs=%u\n", cIPv6Addrs));
+    uint32_t cLinkAddrs = 99;
+    uint32_t cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s3", aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs),
+                                                       UINT32_MAX, &cLinkAddrs);
+    RTTESTI_CHECK_MSG_RETV(cIPv6Addrs == 5 && cLinkAddrs == 1, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
     CHECK_ADDR(&aIPv6Addrs[0], "2001:700:712:26::1", 64);
     CHECK_ADDR(&aIPv6Addrs[1], "2001:700:712:26:a00:27ff:fe7b:cbfd", 64);
     CHECK_ADDR(&aIPv6Addrs[2], "2001:700:712:26:1111:2222:3333:4444", 64);
@@ -143,20 +147,45 @@ static void tstCollect(void)
     /* With room for fewer it is the first ones of that order, and nothing is
        written behind them. */
     RT_ZERO(aIPv6Addrs);
-    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s3", aIPv6Addrs, 2);
-    RTTESTI_CHECK_MSG_RETV(cIPv6Addrs == 2, ("cIPv6Addrs=%u\n", cIPv6Addrs));
+    cLinkAddrs = 99;
+    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s3", aIPv6Addrs, 2, UINT32_MAX, &cLinkAddrs);
+    RTTESTI_CHECK_MSG_RETV(cIPv6Addrs == 2 && cLinkAddrs == 0, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
     CHECK_ADDR(&aIPv6Addrs[0], "2001:700:712:26::1", 64);
     CHECK_ADDR(&aIPv6Addrs[1], "2001:700:712:26:a00:27ff:fe7b:cbfd", 64);
     RTTESTI_CHECK(aIPv6Addrs[2].Addr.au8[0] == 0 && aIPv6Addrs[2].cPrefix == 0);
-    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s3", aIPv6Addrs, 1);
+    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s3", aIPv6Addrs, 1, UINT32_MAX, &cLinkAddrs);
     RTTESTI_CHECK_MSG_RETV(cIPv6Addrs == 1, ("cIPv6Addrs=%u\n", cIPv6Addrs));
     CHECK_ADDR(&aIPv6Addrs[0], "2001:700:712:26::1", 64);
-    RTTESTI_CHECK(VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s3", aIPv6Addrs, 0) == 0);
+    cLinkAddrs = 99;
+    RTTESTI_CHECK(VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s3", aIPv6Addrs, 0, UINT32_MAX, &cLinkAddrs) == 0);
+    RTTESTI_CHECK(cLinkAddrs == 0);
 
-    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s8", aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs));
-    RTTESTI_CHECK_MSG_RETV(cIPv6Addrs == 2, ("cIPv6Addrs=%u\n", cIPv6Addrs));
+    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s8", aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs),
+                                              UINT32_MAX, &cLinkAddrs);
+    RTTESTI_CHECK_MSG_RETV(cIPv6Addrs == 2 && cLinkAddrs == 1, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
     CHECK_ADDR(&aIPv6Addrs[0], "fd00:0:0:1::10", 64);
     CHECK_ADDR(&aIPv6Addrs[1], "fe80::1", 64);
+
+    /* With fewer addresses of the link than there is room for: these are the
+       last ones of the order, and the ones which reach further all stay. */
+    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s3", aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs), 0, &cLinkAddrs);
+    RTTESTI_CHECK_MSG_RETV(cIPv6Addrs == 4 && cLinkAddrs == 0, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
+    CHECK_ADDR(&aIPv6Addrs[3], "2001:700:712:26:aaaa:bbbb:cccc:dddd", 64);
+    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "enp0s3", aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs), 1, &cLinkAddrs);
+    RTTESTI_CHECK_MSG(cIPv6Addrs == 5 && cLinkAddrs == 1, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
+
+    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "links0", aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs),
+                                              UINT32_MAX, &cLinkAddrs);
+    RTTESTI_CHECK_MSG_RETV(cIPv6Addrs == 2 && cLinkAddrs == 2, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
+    CHECK_ADDR(&aIPv6Addrs[0], "fe80::2", 64);
+    CHECK_ADDR(&aIPv6Addrs[1], "fe80::3", 64);
+    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "links0", aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs), 1, &cLinkAddrs);
+    RTTESTI_CHECK_MSG_RETV(cIPv6Addrs == 1 && cLinkAddrs == 1, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
+    CHECK_ADDR(&aIPv6Addrs[0], "fe80::2", 64);
+    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "links0", aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs), 0, &cLinkAddrs);
+    RTTESTI_CHECK_MSG(cIPv6Addrs == 0 && cLinkAddrs == 0, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
+    cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, "links0", aIPv6Addrs, 1, UINT32_MAX, &cLinkAddrs);
+    RTTESTI_CHECK_MSG(cIPv6Addrs == 1 && cLinkAddrs == 1, ("cIPv6Addrs=%u cLinkAddrs=%u\n", cIPv6Addrs, cLinkAddrs));
 
     static const struct
     {
@@ -181,7 +210,8 @@ static void tstCollect(void)
     };
     for (unsigned i = 0; i < RT_ELEMENTS(s_aOthers); i++)
     {
-        cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, s_aOthers[i].pszDev, aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs));
+        cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(g_szSample, s_aOthers[i].pszDev, aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs),
+                                                  UINT32_MAX, &cLinkAddrs);
         if (cIPv6Addrs != (s_aOthers[i].pszAddr ? 1U : 0U))
             RTTestIFailed("'%s': %u addresses", s_aOthers[i].pszDev, cIPv6Addrs);
         else if (cIPv6Addrs)
@@ -293,7 +323,9 @@ static void tstThisMachine(void)
         if (VGSvcVMInfoLnxIfInet6ParseLine(pszLine, cchLine, &Addr, szDev, sizeof(szDev)))
         {
             static VBOXSERVICEVMINFOIPV6 s_aIPv6Addrs[256];
-            uint32_t const cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(s_szText, szDev, s_aIPv6Addrs, RT_ELEMENTS(s_aIPv6Addrs));
+            uint32_t       cLinkAddrs = 0;
+            uint32_t const cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(s_szText, szDev, s_aIPv6Addrs, RT_ELEMENTS(s_aIPv6Addrs),
+                                                                     UINT32_MAX, &cLinkAddrs);
             bool fFound = false;
             for (uint32_t i = 0; i < cIPv6Addrs && !fFound; i++)
                 fFound = memcmp(&s_aIPv6Addrs[i].Addr, &Addr.Addr, sizeof(Addr.Addr)) == 0;

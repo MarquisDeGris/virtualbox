@@ -63,7 +63,8 @@ typedef VBOXSERVICEVMINFOIPV6 *PVBOXSERVICEVMINFOIPV6;
 extern bool     VGSvcVMInfoLnxIfInet6ParseLine(const char *pchLine, size_t cchLine, PVBOXSERVICEVMINFOIPV6 pAddr,
                                                char *pszDev, size_t cbDev);
 extern uint32_t VGSvcVMInfoLnxIfInet6Collect(const char *pszText, const char *pszDev,
-                                             PVBOXSERVICEVMINFOIPV6 paIPv6Addrs, uint32_t cMaxAddrs);
+                                             PVBOXSERVICEVMINFOIPV6 paIPv6Addrs, uint32_t cMaxAddrs,
+                                             uint32_t cMaxLinkAddrs, uint32_t *pcLinkAddrs);
 extern bool     VGSvcVMInfoLnxIfInet6NextDev(const char *pszText, uint32_t *piIf, char *pszDev, size_t cbDev);
 
 RT_C_DECLS_END
