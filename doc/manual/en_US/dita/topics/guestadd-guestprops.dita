@@ -110,6 +110,25 @@ Name: /VirtualBox/GuestInfo/OS/LoggedInUsersList, value: username,
     <pre xml:space="preserve">$ VBoxManage guestproperty get "Windows Vista III" "/VirtualBox/GuestInfo/OS/Product"
 Value: Windows Vista Business Edition</pre>
     <p>
+      The network addresses of a guest are below
+      <codeph>/VirtualBox/GuestInfo/Net/</codeph>, with a number for
+      each network interface, starting at zero, and
+      <codeph>/VirtualBox/GuestInfo/Net/Count</codeph> as the number of
+      interfaces. A Linux guest also tells the IPv6 addresses of an
+      interface: <codeph>V6/Count</codeph> below the interface is how
+      many there are, <codeph>V6/0/IP</codeph> and
+      <codeph>V6/0/Prefix</codeph> are the first address and the length
+      of its prefix, <codeph>V6/1/IP</codeph> and
+      <codeph>V6/1/Prefix</codeph> the second, and so on. Addresses
+      which can be reached from everywhere come first and the link-local
+      address of the interface comes last. At most eight addresses are
+      told for an interface. An interface without an IPv4 address is
+      listed if it has an IPv6 address other than a link-local one. For
+      example:
+    </p>
+    <pre xml:space="preserve">$ VBoxManage guestproperty get "Debian" "/VirtualBox/GuestInfo/Net/0/V6/0/IP"
+Value: 2001:db8:0:1:a00:27ff:fe7b:cbfd</pre>
+    <p>
       To add or change guest properties from the guest, use the tool
       <userinput>VBoxControl</userinput>. This tool is included in the Guest
       Additions. When started from a Linux guest, this tool requires

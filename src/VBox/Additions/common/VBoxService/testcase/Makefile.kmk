@@ -37,6 +37,16 @@ tstUserInfo_SOURCES     = \
 	tstUserInfo.cpp
 tstUserInfo_VBOX_IMPORT_CHECKER.win.x86 = xp
 
+#
+# tstVMInfoIfInet6 - What VBoxService makes of /proc/net/if_inet6 of a Linux
+# guest.  It needs no guest to run in.
+#
+PROGRAMS.linux += tstVMInfoIfInet6
+tstVMInfoIfInet6_TEMPLATE   = VBoxGuestR3Exe
+tstVMInfoIfInet6_SOURCES    = \
+	tstVMInfoIfInet6.cpp \
+	../VBoxServiceVMInfo-linux.cpp
+
 
 include $(FILE_KBUILD_SUB_FOOTER)
 

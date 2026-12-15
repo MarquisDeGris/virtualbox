@@ -164,6 +164,8 @@ endif
 ifdef VBOX_WITH_VBOXSERVICE_VMINFO
  VBoxService_SOURCES.win += \
  	VBoxServiceVMInfo-win.cpp
+ VBoxService_SOURCES.linux += \
+ 	VBoxServiceVMInfo-linux.cpp
  VBoxService_SOURCES     += \
  	VBoxServiceVMInfo.cpp \
  	VBoxServicePropCache.cpp
