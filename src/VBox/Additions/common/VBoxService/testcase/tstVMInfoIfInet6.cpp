@@ -53,7 +53,7 @@ static const char g_szSample[] =
     "fd000000000000010000000000000010 03 40 00 80   enp0s8\n"
     "fe800000000000000000000000000001 03 40 20 80   enp0s8\n"
     "fe80000000000000d4a1b2fffec3d4e5 1a3 40 20 80 veth12ab34c\n"       /* of the link only */
-    "fec00000000000000000000000000001 05 40 40 80 sitedev0\n"           /* of the site */
+    "fec00000000000000000000000000001 1b 40 40 80 sitedev0\n"           /* of the site */
     "20010db800000000000000000000000f 06 80 00 80 abcdefghijklmno\n"    /* the longest name there is */
     "20010db8000000000000000000000010 07 40 00 80 abcdefghijklmnop\n"   /* a longer one */
     "2001070007120026 02 40 00 80   baddev\n"
@@ -66,8 +66,8 @@ static const char g_szSample[] =
     "\n"
     "2001070007120026000000000000000c02 40 00 80   baddev\n"
     "2001070007120026000000000000000d 123456789 40 00 80   baddev\n"
-    "2001070007120026000000000000000e\t02\t40\t00\t80\ttabdev\n"
-    "2001070007120026000000000000000f 02 40 00 80   trail0  \n"
+    "2001070007120026000000000000000e\t0a\t40\t00\t80\ttabdev\n"
+    "2001070007120026000000000000000f 04 40 00 80   trail0  \n"
     "20010DB8000000000000000000000ABC 08 40 00 80   upper0\n"
     "20010db8000000000000000000000099 09 40 00 80   cutoff";
 
@@ -96,6 +96,7 @@ static void tstParseLine(void)
     szDev[0] = '\0';
     RTTESTI_CHECK(VGSvcVMInfoLnxIfInet6ParseLine(s_szLine, sizeof(s_szLine) - 1, &Addr, szDev, sizeof(szDev)));
     CHECK_ADDR(&Addr, "fe80::a00:27ff:fe7b:cbfd", 64);
+    RTTESTI_CHECK(Addr.iIf == 2);
     RTTESTI_CHECK(Addr.uScope == 0x20);
     RTTESTI_CHECK(Addr.fFlags == 0x80);
     RTTESTI_CHECK(!strcmp(szDev, "enp0s3"));
@@ -113,7 +114,13 @@ static void tstParseLine(void)
     strcpy(szDev, "untouched");
     RTTESTI_CHECK(!VGSvcVMInfoLnxIfInet6ParseLine(s_szLine, sizeof(s_szLine) - 1, &Addr, szDev, 6));
     RTTESTI_CHECK(!strcmp(szDev, "untouched"));
-    RTTESTI_CHECK(Addr.cPrefix == 0 && Addr.uScope == 0 && Addr.fFlags == 0 && Addr.Addr.au8[0] == 0);
+    RTTESTI_CHECK(Addr.iIf == 0 && Addr.cPrefix == 0 && Addr.uScope == 0 && Addr.fFlags == 0 && Addr.Addr.au8[0] == 0);
+
+    /* An index of more than two digits, as a guest with many devices has. */
+    static const char s_szLine2[] = "fe80000000000000d4a1b2fffec3d4e5 1a3 40 20 80 veth12ab34c";
+    RTTESTI_CHECK(VGSvcVMInfoLnxIfInet6ParseLine(s_szLine2, sizeof(s_szLine2) - 1, &Addr, szDev, sizeof(szDev)));
+    RTTESTI_CHECK(Addr.iIf == 0x1a3);
+    RTTESTI_CHECK(!strcmp(szDev, "veth12ab34c"));
 }
 
 
@@ -187,26 +194,60 @@ static void tstNextDev(void)
 {
     RTTestISub("Devices with an address of a wider scope than the link");
 
-    /* In the order of the lines, once for each such address; a name which does
-       not fit is left out. */
-    static const char * const s_apszExpect[] =
+    /* In the order of the index of the devices, which is not the order of the
+       lines, each device once; one with a name which does not fit is left
+       out, and so are those with addresses of the link only. */
+    static const struct
     {
-        "enp0s3", "enp0s3", "enp0s3", "enp0s3", "enp0s8", "sitedev0", "abcdefghijklmno", "tabdev", "trail0", "upper0"
+        const char *pszDev;
+        uint32_t    iIf;
+    } s_aExpect[] =
+    {
+        { "enp0s3",             0x02 },
+        { "enp0s8",             0x03 },
+        { "trail0",             0x04 },
+        { "abcdefghijklmno",    0x06 },
+        { "upper0",             0x08 },
+        { "tabdev",             0x0a },
+        { "sitedev0",           0x1b },
     };
-    size_t offText = 0;
-    char   szDev[16];
-    for (unsigned i = 0; i < RT_ELEMENTS(s_apszExpect); i++)
+    uint32_t iIf = 0;
+    char     szDev[16];
+    for (unsigned i = 0; i < RT_ELEMENTS(s_aExpect); i++)
     {
-        RTTESTI_CHECK_MSG_RETV(VGSvcVMInfoLnxIfInet6NextDev(g_szSample, &offText, szDev, sizeof(szDev)), ("i=%u\n", i));
-        RTTESTI_CHECK_MSG(!strcmp(szDev, s_apszExpect[i]), ("i=%u: '%s', expected '%s'\n", i, szDev, s_apszExpect[i]));
+        RTTESTI_CHECK_MSG_RETV(VGSvcVMInfoLnxIfInet6NextDev(g_szSample, &iIf, szDev, sizeof(szDev)), ("i=%u\n", i));
+        RTTESTI_CHECK_MSG(!strcmp(szDev, s_aExpect[i].pszDev) && iIf == s_aExpect[i].iIf,
+                          ("i=%u: '%s' with index %#x, expected '%s' with index %#x\n",
+                           i, szDev, iIf, s_aExpect[i].pszDev, s_aExpect[i].iIf));
     }
-    RTTESTI_CHECK(!VGSvcVMInfoLnxIfInet6NextDev(g_szSample, &offText, szDev, sizeof(szDev)));
-    RTTESTI_CHECK(!VGSvcVMInfoLnxIfInet6NextDev(g_szSample, &offText, szDev, sizeof(szDev)));
-    RTTESTI_CHECK(offText < sizeof(g_szSample));
 
-    offText = 0;
-    RTTESTI_CHECK(!VGSvcVMInfoLnxIfInet6NextDev("", &offText, szDev, sizeof(szDev)));
-    RTTESTI_CHECK(offText == 0);
+    /* After the last one there is none, and nothing is returned then. */
+    strcpy(szDev, "untouched");
+    RTTESTI_CHECK(!VGSvcVMInfoLnxIfInet6NextDev(g_szSample, &iIf, szDev, sizeof(szDev)));
+    RTTESTI_CHECK(!VGSvcVMInfoLnxIfInet6NextDev(g_szSample, &iIf, szDev, sizeof(szDev)));
+    RTTESTI_CHECK(iIf == 0x1b);
+    RTTESTI_CHECK(!strcmp(szDev, "untouched"));
+
+    /* Going on after a device which is in the middle, or which is not there. */
+    iIf = 0x06;
+    RTTESTI_CHECK(VGSvcVMInfoLnxIfInet6NextDev(g_szSample, &iIf, szDev, sizeof(szDev)));
+    RTTESTI_CHECK(iIf == 0x08 && !strcmp(szDev, "upper0"));
+    iIf = 0x10;
+    RTTESTI_CHECK(VGSvcVMInfoLnxIfInet6NextDev(g_szSample, &iIf, szDev, sizeof(szDev)));
+    RTTESTI_CHECK(iIf == 0x1b && !strcmp(szDev, "sitedev0"));
+
+    /* A buffer which is too small for a name leaves that device out. */
+    char szSmall[7];
+    iIf = 0;
+    RTTESTI_CHECK(VGSvcVMInfoLnxIfInet6NextDev(g_szSample, &iIf, szSmall, sizeof(szSmall)));
+    RTTESTI_CHECK(iIf == 0x02 && !strcmp(szSmall, "enp0s3"));
+    iIf = 0x04;
+    RTTESTI_CHECK(VGSvcVMInfoLnxIfInet6NextDev(g_szSample, &iIf, szSmall, sizeof(szSmall)));
+    RTTESTI_CHECK(iIf == 0x08 && !strcmp(szSmall, "upper0"));
+
+    iIf = 0;
+    RTTESTI_CHECK(!VGSvcVMInfoLnxIfInet6NextDev("", &iIf, szDev, sizeof(szDev)));
+    RTTESTI_CHECK(iIf == 0);
 }
 
 
@@ -261,8 +302,10 @@ static void tstThisMachine(void)
             if (fFound != fToTell && cIPv6Addrs < RT_ELEMENTS(s_aIPv6Addrs))
                 RTTestIFailed("found %d, to tell %d: '%.*s'", fFound, fToTell, (int)cchLine, pszLine);
             cTold += fFound;
-            RTTestIPrintf(RTTESTLVL_ALWAYS, "  %RTnaipv6/%u, scope %#x, flags %#x, device %s%s\n",
-                          &Addr.Addr, Addr.cPrefix, Addr.uScope, Addr.fFlags, szDev, fFound ? "" : " (not told)");
+            /* The addresses of the machine are not for every log: they are
+               shown only when the level of the output is raised. */
+            RTTestIPrintf(RTTESTLVL_DEBUG, "  %RTnaipv6/%u, scope %#x, flags %#x, device %s (index %#x)%s\n",
+                          &Addr.Addr, Addr.cPrefix, Addr.uScope, Addr.fFlags, szDev, Addr.iIf, fFound ? "" : " (not told)");
         }
         else
             RTTestIFailed("a line which is not understood: '%.*s'", (int)cchLine, pszLine);

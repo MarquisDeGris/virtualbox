@@ -44,6 +44,8 @@ typedef struct VBOXSERVICEVMINFOIPV6
 {
     /** The address. */
     RTNETADDRIPV6   Addr;
+    /** The index the kernel has for the device. */
+    uint32_t        iIf;
     /** The length of the prefix in bits. */
     uint8_t         cPrefix;
     /** The scope of the address as the kernel has it, zero for an address
@@ -62,7 +64,7 @@ extern bool     VGSvcVMInfoLnxIfInet6ParseLine(const char *pchLine, size_t cchLi
                                                char *pszDev, size_t cbDev);
 extern uint32_t VGSvcVMInfoLnxIfInet6Collect(const char *pszText, const char *pszDev,
                                              PVBOXSERVICEVMINFOIPV6 paIPv6Addrs, uint32_t cMaxAddrs);
-extern bool     VGSvcVMInfoLnxIfInet6NextDev(const char *pszText, size_t *poffText, char *pszDev, size_t cbDev);
+extern bool     VGSvcVMInfoLnxIfInet6NextDev(const char *pszText, uint32_t *piIf, char *pszDev, size_t cbDev);
 
 RT_C_DECLS_END
 

@@ -93,6 +93,9 @@
  *
  * @todo list the properties with some explanation.
  *
+ * The properties for the IPv6 addresses of a Linux guest and the limits for
+ * them are told in @subpage pg_vgsvc_vminfo_lnx_ipv6.
+ *
  *
  */
 
@@ -179,6 +182,9 @@
 # define VGSVC_VMINFO_LNX_MAX_DEVS          64
 /** The most entries for network devices which have no IPv4 address. */
 # define VGSVC_VMINFO_LNX_MAX_IPV6_ONLY     8
+/** The most IPv6 addresses which are told of all network devices together,
+ * see @ref sec_vgsvc_vminfo_lnx_ipv6_limits for what the limits are for. */
+# define VGSVC_VMINFO_LNX_MAX_IPV6_TOTAL    16
 /** The most that is read of /proc/net/if_inet6, which has a line of 54
  * characters or some more for each address. */
 # define VGSVC_VMINFO_LNX_IF_INET6_MAX      _64K
@@ -219,6 +225,27 @@ typedef struct VBOXSERVICELACLIENTINFO
     bool        fAttached;
     uint64_t    nsAttachedTS;
 } VBOXSERVICELACLIENTINFO, *PVBOXSERVICELACLIENTINFO;
+#endif
+
+#ifdef RT_OS_LINUX
+/**
+ * What vgsvcVMInfoWriteNetwork() keeps of the IPv6 addresses of a Linux guest
+ * while it goes through the network devices.
+ */
+typedef struct VBOXSERVICEVMINFOLNXIPV6
+{
+    /** The content of /proc/net/if_inet6, NULL if there is none. */
+    char       *pszIfInet6;
+    /** How many addresses can still be told, see
+     * VGSVC_VMINFO_LNX_MAX_IPV6_TOTAL. */
+    uint32_t    cAddrsLeft;
+    /** How many names there are in aszDevsDone. */
+    uint32_t    cDevsDone;
+    /** The names of the devices which had their turn. */
+    char        aszDevsDone[VGSVC_VMINFO_LNX_MAX_DEVS][IFNAMSIZ + 1];
+} VBOXSERVICEVMINFOLNXIPV6;
+/** Pointer to what is kept of the IPv6 addresses of a Linux guest. */
+typedef VBOXSERVICEVMINFOLNXIPV6 *PVBOXSERVICEVMINFOLNXIPV6;
 #endif
 
 
@@ -1407,35 +1434,53 @@ static char *vgsvcVMInfoLnxReadIfInet6(void)
 
 
 /**
+ * Notes that a network device has its turn with its IPv6 addresses.
+ *
+ * A device has its turn once: one with two IPv4 addresses has two entries, and
+ * its IPv6 addresses go with the first of them.
+ *
+ * @returns true if the device has its turn now, false if it had it before, or
+ *          if no more devices can be kept in mind.
+ * @param   pState          What is kept of the IPv6 addresses.
+ * @param   pszDev          The name of the device.
+ */
+static bool vgsvcVMInfoLnxIPv6DevTurn(PVBOXSERVICEVMINFOLNXIPV6 pState, const char *pszDev)
+{
+    for (uint32_t i = 0; i < pState->cDevsDone; i++)
+        if (!strcmp(pState->aszDevsDone[i], pszDev))
+            return false;
+    size_t const cchDev = strlen(pszDev);
+    if (   pState->cDevsDone >= RT_ELEMENTS(pState->aszDevsDone)
+        || cchDev >= sizeof(pState->aszDevsDone[0]))
+        return false;
+    memcpy(pState->aszDevsDone[pState->cDevsDone], pszDev, cchDev + 1);
+    pState->cDevsDone++;
+    return true;
+}
+
+
+/**
  * Writes the IPv6 addresses of a network device as properties of an entry of
- * the network information, unless they were written for the device before.
+ * the network information, as many as there may be for one device and as
+ * there are left of those for all devices together.
  *
  * @returns The number of addresses written.
- * @param   pszIfInet6      The content of /proc/net/if_inet6.
+ * @param   pState          What is kept of the IPv6 addresses.
  * @param   pszDev          The name of the device.
  * @param   pszPropPath     The buffer with the name of the entry.
  * @param   cbPropPath      The size of that buffer.
  * @param   offSubProp      The length of the name of the entry.
- * @param   paszDevsDone    The names of the devices whose addresses are
- *                          written.
- * @param   pcDevsDone      How many names these are.
  */
-static uint32_t vgsvcVMInfoLnxWriteIPv6(const char *pszIfInet6, const char *pszDev, char *pszPropPath, size_t cbPropPath,
-                                        size_t offSubProp, char (*paszDevsDone)[IFNAMSIZ], uint32_t *pcDevsDone)
+static uint32_t vgsvcVMInfoLnxWriteIPv6(PVBOXSERVICEVMINFOLNXIPV6 pState, const char *pszDev, char *pszPropPath,
+                                        size_t cbPropPath, size_t offSubProp)
 {
-    /* Once for a device: one with two IPv4 addresses has two entries. */
-    for (uint32_t i = 0; i < *pcDevsDone; i++)
-        if (!strcmp(paszDevsDone[i], pszDev))
-            return 0;
-    if (*pcDevsDone >= VGSVC_VMINFO_LNX_MAX_DEVS)
-        return 0;
-    RTStrCopy(paszDevsDone[*pcDevsDone], sizeof(paszDevsDone[0]), pszDev);
-    *pcDevsDone += 1;
-
     VBOXSERVICEVMINFOIPV6 aIPv6Addrs[VGSVC_VMINFO_IPV6_MAX_ADDRS];
-    uint32_t const        cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(pszIfInet6, pszDev, aIPv6Addrs, RT_ELEMENTS(aIPv6Addrs));
+    uint32_t const        cIPv6Addrs = VGSvcVMInfoLnxIfInet6Collect(pState->pszIfInet6, pszDev, aIPv6Addrs,
+                                                                     RT_MIN((uint32_t)RT_ELEMENTS(aIPv6Addrs),
+                                                                            pState->cAddrsLeft));
     if (!cIPv6Addrs)
         return 0;
+    pState->cAddrsLeft -= cIPv6Addrs;
 
     RTStrCopy(&pszPropPath[offSubProp], cbPropPath - offSubProp, "/V6/Count");
     VGSvcPropCacheUpdateF(&g_VMInfoPropCache, pszPropPath, "%RU32", cIPv6Addrs);
@@ -1767,9 +1812,10 @@ static int vgsvcVMInfoWriteNetwork(void)
      * a file, which is read once here, and each device gets its addresses with
      * the first entry it has below.
      */
-    char     *pszIfInet6 = vgsvcVMInfoLnxReadIfInet6();
-    char      aszDevsDone[VGSVC_VMINFO_LNX_MAX_DEVS][IFNAMSIZ];
-    uint32_t  cDevsDone  = 0;
+    VBOXSERVICEVMINFOLNXIPV6 IPv6State;
+    RT_ZERO(IPv6State);
+    IPv6State.pszIfInet6 = vgsvcVMInfoLnxReadIfInet6();
+    IPv6State.cAddrsLeft = VGSVC_VMINFO_LNX_MAX_IPV6_TOTAL;
 # endif
 
     /*
@@ -1940,15 +1986,15 @@ static int vgsvcVMInfoWriteNetwork(void)
             /* The IPv6 addresses of the device.  An entry which is there for
                a label of an address ("eth0:1") is one of the device in front
                of the colon. */
-            if (pszIfInet6)
+            if (IPv6State.pszIfInet6)
             {
                 char szDev[IFNAMSIZ + 1];
                 RTStrCopyEx(szDev, sizeof(szDev), pCur->ifr_name, sizeof(pCur->ifr_name));
                 char *pszColon = strchr(szDev, ':');
                 if (pszColon)
                     *pszColon = '\0';
-                vgsvcVMInfoLnxWriteIPv6(pszIfInet6, szDev, szPropPath, sizeof(szPropPath), offSubProp,
-                                        aszDevsDone, &cDevsDone);
+                if (vgsvcVMInfoLnxIPv6DevTurn(&IPv6State, szDev))
+                    vgsvcVMInfoLnxWriteIPv6(&IPv6State, szDev, szPropPath, sizeof(szPropPath), offSubProp);
             }
 # endif
 
@@ -1967,18 +2013,27 @@ static int vgsvcVMInfoWriteNetwork(void)
      * A device without an IPv4 address is not in the list above.  Those of
      * them which have an IPv6 address of a wider scope than the link get an
      * entry here, after all the others, so that no other entry gets another
-     * number by them.  A device with addresses of the link only is left out:
-     * a guest can have very many of these, one for each container, and the
-     * host keeps a limited number of properties for a VM.
+     * number by them, and in the order of the index of the device, so that
+     * they keep their numbers among themselves.  A device with addresses of
+     * the link only is left out: a guest can have very many of these, one for
+     * each container, and the host keeps a limited number of properties for a
+     * VM.
      */
-    if (pszIfInet6 && RT_SUCCESS(rc))
+    if (IPv6State.pszIfInet6 && RT_SUCCESS(rc))
     {
-        size_t   offIfInet6   = 0;
+        uint32_t iIf          = 0;
         uint32_t cIfsIPv6Only = 0;
         char     szDev[IFNAMSIZ];
         while (   cIfsIPv6Only < VGSVC_VMINFO_LNX_MAX_IPV6_ONLY
-               && VGSvcVMInfoLnxIfInet6NextDev(pszIfInet6, &offIfInet6, szDev, sizeof(szDev)))
+               && IPv6State.cAddrsLeft > 0
+               && IPv6State.cDevsDone < RT_ELEMENTS(IPv6State.aszDevsDone)
+               && VGSvcVMInfoLnxIfInet6NextDev(IPv6State.pszIfInet6, &iIf, szDev, sizeof(szDev)))
         {
+            /* Nothing is to do for a device which had its turn, which is so
+               with every device which has an entry from the list above. */
+            if (!vgsvcVMInfoLnxIPv6DevTurn(&IPv6State, szDev))
+                continue;
+
             /* The flags tell whether it is the loopback device, which is left
                out here as above, and whether it is up.  A device which went
                away meanwhile has none. */
@@ -1990,12 +2045,11 @@ static int vgsvcVMInfoWriteNetwork(void)
                 continue;
             bool const fIfUp = !!(IfReqTmp.ifr_flags & IFF_UP);
 
-            /* Nothing is written for a device which has its addresses in an
-               entry already, which is so with every device of the list above. */
+            /* The entry is only made if there is an address to write, which
+               there is as long as some are left to tell. */
             size_t const offSubProp = RTStrPrintf(szPropPath, sizeof(szPropPath), "/VirtualBox/GuestInfo/Net/%RU32",
                                                   cIfsReported);
-            if (!vgsvcVMInfoLnxWriteIPv6(pszIfInet6, szDev, szPropPath, sizeof(szPropPath), offSubProp,
-                                         aszDevsDone, &cDevsDone))
+            if (!vgsvcVMInfoLnxWriteIPv6(&IPv6State, szDev, szPropPath, sizeof(szPropPath), offSubProp))
                 continue;
 
             RTMAC IfMac;
@@ -2019,7 +2073,7 @@ static int vgsvcVMInfoWriteNetwork(void)
             cIfsIPv6Only++;
         }
     }
-    RTMemTmpFree(pszIfInet6);
+    RTMemTmpFree(IPv6State.pszIfInet6);
 # endif
 
     RTMemTmpFree(pchBuf);

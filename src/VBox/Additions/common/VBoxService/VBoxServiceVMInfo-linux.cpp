@@ -40,14 +40,54 @@ fe800000000000000a0027fffe7bcbfd 02 40 20 80   enp0s3
  *
  * What is in this file does not ask the kernel or the host for anything: it
  * takes the text of that file apart, so that it can be tried without a guest
- * (see testcase/tstVMInfoIfInet6.cpp).
+ * (see testcase/tstVMInfoIfInet6.cpp).  vgsvcVMInfoWriteNetwork() makes the
+ * properties of it.
+ *
+ *
+ * @section sec_vgsvc_vminfo_lnx_ipv6_props     The properties
+ *
+ * Below the entry of a network device, "/VirtualBox/GuestInfo/Net/\<n\>":
+ *      - "V6/Count": how many addresses follow.  It is not there for a device
+ *        without an address to tell.
+ *      - "V6/\<m\>/IP": the address, in the form of RFC 5952.
+ *      - "V6/\<m\>/Prefix": the length of its prefix in bits.
+ *
+ * A device has an entry for each IPv4 address it has.  Its IPv6 addresses are
+ * with the first of these entries only.  An address the kernel still checks
+ * for a second owner on the link, or has found one for, is not told, and none
+ * of the loopback device is.
+ *
+ * A device without an IPv4 address had no entry before there were these
+ * properties.  It gets one, with "MAC", "Status", "Name" and the properties
+ * above, if it has an address of a wider scope than its link.  These entries
+ * come after all the others, in the order of the index of the device, so that
+ * neither they nor the others change their number when the kernel tells its
+ * addresses in another order, which it can do after each start.
+ *
+ *
+ * @section sec_vgsvc_vminfo_lnx_ipv6_limits    The limits
+ *
+ * The host keeps a limited number of properties for a VM
+ * (GUEST_PROP_MAX_PROPS, 256), for all who set properties together, and a
+ * property which is one too many is refused.  A guest can have very many
+ * network devices and addresses, with one device for each container for
+ * example.  So what is told is limited:
+ *      - VGSVC_VMINFO_IPV6_MAX_ADDRS (8) addresses of a device,
+ *      - VGSVC_VMINFO_LNX_MAX_IPV6_TOTAL (16) addresses of all devices
+ *        together, in the order of the entries,
+ *      - VGSVC_VMINFO_LNX_MAX_IPV6_ONLY (8) entries for devices without an IPv4
+ *        address, and none for a device which has addresses of its link only.
+ *
+ * With these the addresses take 48 properties at most (two for each address
+ * and one for each device which has one) and the entries for devices without
+ * an IPv4 address 24 more.  A guest with one network device and three
+ * addresses takes seven.
  */
 
 
 /*********************************************************************************************************************************
 *   Header Files                                                                                                                 *
 *********************************************************************************************************************************/
-#include <iprt/assert.h>
 #include <iprt/string.h>
 #include "VBoxServiceVMInfo-linux.h"
 
@@ -169,6 +209,7 @@ bool VGSvcVMInfoLnxIfInet6ParseLine(const char *pchLine, size_t cchLine, PVBOXSE
         || au32Values[2] > UINT8_MAX
         || au32Values[3] > UINT8_MAX)
         return false;
+    Addr.iIf     = au32Values[0];
     Addr.cPrefix = (uint8_t)au32Values[1];
     Addr.uScope  = (uint8_t)au32Values[2];
     Addr.fFlags  = (uint8_t)au32Values[3];
@@ -312,28 +353,51 @@ uint32_t VGSvcVMInfoLnxIfInet6Collect(const char *pszText, const char *pszDev,
 
 /**
  * Gets the next device which has an IPv6 address of a wider scope than its
- * link, in the order of the lines.  A device with several such addresses is
- * returned for each of them.
+ * link, in the order of the index the kernel has for the devices.
  *
- * @returns true if there is one, false at the end of the text.
+ * The order of the lines is of no use for this: the kernel tells the addresses
+ * in the order of a table it keeps them in, which can be another one after
+ * each start of the guest.
+ *
+ * @returns true if there is one, false if there is none after the last one.
  * @param   pszText     The content of /proc/net/if_inet6.
- * @param   poffText    Where to go on in the text: zero at first, then what
- *                      the call before left there.
- * @param   pszDev      Where to return the name of the device.  What is in
- *                      there after false is returned is of no use.
+ * @param   piIf        The index of the device returned last, zero to get the
+ *                      first one (the kernel has no device with that index).
+ *                      The index of the device which is returned is put there;
+ *                      it is left as it is when false is returned.
+ * @param   pszDev      Where to return the name of the device.  It is left as
+ *                      it is when false is returned.
  * @param   cbDev       The size of that buffer.  Devices with a name which
  *                      does not fit are left out.
  */
-bool VGSvcVMInfoLnxIfInet6NextDev(const char *pszText, size_t *poffText, char *pszDev, size_t cbDev)
+bool VGSvcVMInfoLnxIfInet6NextDev(const char *pszText, uint32_t *piIf, char *pszDev, size_t cbDev)
 {
-    size_t      cchLine;
-    const char *pszLine;
-    while ((pszLine = vgsvcVMInfoLnxNextLine(pszText, poffText, &cchLine)) != NULL)
+    uint32_t const  iIfLast = *piIf;
+    uint32_t        iIfBest = UINT32_MAX;
+    bool            fFound  = false;
+    char            szBest[64];
+    size_t          offText = 0;
+    size_t          cchLine;
+    const char     *pszLine;
+    szBest[0] = '\0';
+    while ((pszLine = vgsvcVMInfoLnxNextLine(pszText, &offText, &cchLine)) != NULL)
     {
         VBOXSERVICEVMINFOIPV6 Addr;
-        if (   VGSvcVMInfoLnxIfInet6ParseLine(pszLine, cchLine, &Addr, pszDev, cbDev)
-            && vgsvcVMInfoLnxIfInet6Rank(&Addr) < VGSVC_IF_INET6_RANK_LINK)
-            return true;
+        char                  szDev[64];
+        if (   VGSvcVMInfoLnxIfInet6ParseLine(pszLine, cchLine, &Addr, szDev, RT_MIN(sizeof(szDev), cbDev))
+            && vgsvcVMInfoLnxIfInet6Rank(&Addr) < VGSVC_IF_INET6_RANK_LINK
+            && Addr.iIf > iIfLast
+            && (!fFound || Addr.iIf < iIfBest))
+        {
+            iIfBest = Addr.iIf;
+            memcpy(szBest, szDev, strlen(szDev) + 1);
+            fFound  = true;
+        }
     }
-    return false;
+    if (fFound)
+    {
+        *piIf = iIfBest;
+        memcpy(pszDev, szBest, strlen(szBest) + 1);
+    }
+    return fFound;
 }
