@@ -5149,6 +5149,8 @@ is for VMs without a card of their own.
 | 580 | the KVM interface for a guest without its clock | done, merge request [#10](https://github.com/MarquisDeGris/virtualbox/pull/10): a configuration value, `VBoxInternal/GIM/KVM/Clock`, see below. The manual says to leave the clock offered on a Linux host with KVM, for what the checks showed of the KVM backend of upstream |
 | 979 | the installer of the Guest Additions to find the terminal emulator of a Debian system, `x-terminal-emulator`, for desktops whose own the script does not know | done, merge request [#11](https://github.com/MarquisDeGris/virtualbox/pull/11): one entry in the list of the script, tried last; tried here with emulators which are made up, see below |
 | 390, 131 | time stamps in the logs, by which the time of day is meant | a text for the manual, merge request [#12](https://github.com/MarquisDeGris/virtualbox/pull/12): what the time in front of a line is, and how to have the time of day there with what the logger has, see below. A setting for it, or a date, is not in it |
+| 402 (reported as a bug) | the IPv6 addresses of a guest among its guest properties, where the IPv4 addresses are | looked at on 2026-12-15, the next one to take up: the service of the Guest Additions which tells the addresses asks for IPv4 ones only, on every guest system (`vgsvcVMInfoWriteNetwork` in `VBoxServiceVMInfo.cpp`), and a developer of upstream writes in the request that a patch is welcome. It takes names for the new properties, the code for a Linux guest, and a guest with the Guest Additions to try it in, which the simulation does not have yet. Not before the runs for the port and for the merge of upstream are through |
+| 659 | a VM to end with a message on a host which uses five-level page tables, where it hangs today | looked at on 2026-12-15, not taken up: both reports are of AMD server processors, no runner is such a host with the execution engine the reports are about, and the lines of this work which are for use have the KVM backend |
 
 The tracker also has 20 open bugs about 3D. Nearly all need a graphics
 card and a certain host to be seen, which the runners do not have.
@@ -6277,8 +6279,11 @@ harness since WP5, saved states since the fourth part of WP6.
    manual about the time in the logs, which requests 390 and 131 are
    about (merge request #12).
    What could follow, each small and to be tested without a graphics
-   card: other requests about `VBoxManage` and about settings. The two
-   large ones about 3D are not planned.
+   card: request 402 next (the IPv6 addresses of a guest among its
+   guest properties, looked at on 2026-12-15), when the runs for the
+   port and for the merge of upstream are through; then other requests
+   about `VBoxManage` and about settings. The two large ones about 3D
+   are not planned.
 4h. A device with gigabytes of memory, see the section of that name:
    done in the simulation on 2026-12-04. A Linux guest and Windows
    place such a device in the slot at their start, after it was taken
