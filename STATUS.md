@@ -6,7 +6,7 @@ Updated: 2026-12-15
 
 | Item | Value |
 |------|-------|
-| Upstream base | `main` @ `86d19210`, merged on 2026-12-11; `b6bea721` until then. For the 7.2 line `VBox-7.2` @ `3ae61806`, merged the same day (`edfe7955` until then); for the 7.1 line `VBox-7.1` @ `e307f442`, where upstream left it. Upstream is six commits further on `main` (`c57fed7e`) and five on `VBox-7.2` (`aae027c4`) since 2026-12-12, which are not merged, see "What upstream has since 2026-12-12, not merged" |
+| Upstream base | `main` @ `86d19210`, merged on 2026-12-11; `b6bea721` until then. For the 7.2 line `VBox-7.2` @ `3ae61806`, merged the same day (`edfe7955` until then); for the 7.1 line `VBox-7.1` @ `e307f442`, where upstream left it. Upstream is 21 commits further on `main` (`9bdaee97`) and 21 on `VBox-7.2` (`a6196b10`, with its release 7.2.24 of 2026-12-15). They are merged on branches of their own for the 7.2 lines since 2026-12-18 and not on the branches of the merge requests yet, see "What upstream has since 2026-12-12, not merged" and "Release 7.2.24 of upstream" |
 | Branch of the merge request | `pci-passthrough-hotplug-v1` @ `26cb501a`: 59 commits of this work (the last of them `d3c17b14`), and upstream's `main` merged on top on 2026-12-11, see "What upstream has since October, merged". The last six of the 59 are of 2026-12-05 and came of two readers going through the whole device before the hardware test, see "A reading of the whole device for security". The one before them is of 2026-12-04: once a VM is powered off nobody is told or asked about the slot and nothing is asked of an EMT, and the destructor waits for the watcher thread for as long as it takes, see "The end of a VM, and a device which goes at that moment". The one before it is of 2026-11-28 and in the testcase only: its random test of the slot runs a second time, with a device held on to after an error. The two before it are of 2026-11-27: a device the host reported an error of is held on to until the host has reset it, where it was let go of at once, and a device which was pulled is told by a register the host passes on to it. The one before them is of the same day: a device which has lost its addresses on the host, as a reset of its bus can leave it, is refused when it is opened, with words for what gets them back. For the three see "A drive which Windows does not start after an error the host takes for fatal". The two before them are of the same day: a kernel which gives no legacy VGA ranges for a device is told as that, and the testcase has a graphics device with these ranges in the slot, see "A graphics card with its legacy VGA ranges in the slot". The two before them are of 2026-11-26 and in Main, which is code of upstream: the VM process ends and VirtualBox knows that the VM is off when a frontend is told to end with a device of the host in the VM, see "Who waits for whom, in Main and in the root port". The five before them are of 2026-11-25 and came of a second reading of four commits and of the reading of what came of that, see "A second reader for four later commits": the PCI lock where a function goes away for the guest and the lock of the slot where a live state is refused, each with a test, and what the log and some comments say. The one before them is in the testcase only, which waits for the slot to be told that it is empty, see "A check of the testcase which came too early". The one before it has the device not ask a function which is out of service, in since 2026-11-24, see "VMs with the sanitizers". The one before it is INTx, in since 2026-11-22, see "INTx (WP8)". The two before that are for hosts with KVM and not about the device (a timer notification which was missed, level-triggered interrupts after a saved state was loaded), in since 2026-11-19, see runs 227 to 233 |
 | Branch the runs were made on | `scratch/timer-wakeup` @ `f563e7f8`, the commit which is the head of the merge request; before the two commits `scratch/quiet-reset` @ `dd43ddf3` |
 | Branches for the maintenance lines | `pci-passthrough-hotplug-7.2` and `-7.1`: the work on those lines, built and tested, without an execution engine for it. `pci-passthrough-hotplug-7.2-kvm` and `-7.1-kvm`: the same with the KVM backend of Cyberus Technology, on which the simulation runs the device. See "The maintenance branches" |
@@ -4777,6 +4777,113 @@ the branches are moved then. The lines for 7.1 take nothing of it:
 upstream gave its 7.1 branch none of it, and it is a library a Linux
 build does not use.
 
+### Release 7.2.24 of upstream (2026-12-18)
+
+Upstream released 7.2.24 on 2026-12-15. `main` went from `c57fed7e` to
+`9bdaee97`, fifteen commits, and `VBox-7.2` from `aae027c4` to
+`a6196b10`, sixteen commits. `VBox-7.1` is where upstream left it.
+
+Both branches got the same fourteen changes on 2026-12-14. The changelog
+of the release says "Security-related fixes" and no more, and the
+commits say what their subjects say. The rest is the number of the
+version on the 7.2 branch (two commits) and a line in the template for
+reports on `main`.
+
+| Revision on `main` | Commit on `VBox-7.2` | Subject of upstream | On the 7.1 lines |
+|--------------------|----------------------|---------------------|------------------|
+| r175274 | `3ffeb5f4` | Storage/VHDX: BAT entry calculation fixes | taken over |
+| r175275 | `ed0958a7` | Dev/VGA: Check framebuffer bounds | taken over |
+| r175276 | `2a991ae7` | Dev/SVGA3d: Screen update pixel check fix | taken over |
+| r175277 | `9dec1ea1` | RDP: VRDE color depth fixes | 7.1 has no such sources |
+| r175278 | `3ad13b3a` | OVA/Import: Appliance import NVME path checks | taken over |
+| r175279 | `0483e7d0` | Dev/IOMMU: Queue shrink handling | taken over |
+| r175280 | `3cd0797a` | SSM/HM: TPR patch load checks | taken over; the file is `VMMR3/HM.cpp` there |
+| r175281 | `f4d47591` | RDP: String read conversion checks | 7.1 has no such sources |
+| r175282 | `b1da8477` | Network/NAT: Disable TFTP on empty prefix | adapted |
+| r175283 | `44f7a972` | SSM/VMSVGA: Size/offset checks for loading | adapted |
+| r175284 | `5036c32f` | SSM/UART: FIFO load checks | taken over |
+| r175285 | `70cfa558` | RDP: TLS handshake timeout | 7.1 has no such sources |
+| r175286 | `a0d0abab` | Storage/VHDX: block and sector size checks | taken over |
+| r175287 | `6dbf3b1d` | Dev/LsiLogic: SPI config pages check | taken over |
+
+**For the development line and the 7.2 lines.** None of the fourteen
+changes a file of this work. The one file both sides have changed is
+the changelog of the manual on the 7.2 lines: upstream put the section
+of the release below the one for the version to come, which is where
+the entries of this work are, and they stay there. The merges were
+computed without a work tree (`git merge-tree --write-tree`, git 2.56):
+`main` into `pci-passthrough-hotplug-v1` and into the branch of request
+402, `VBox-7.2` into `pci-passthrough-hotplug-7.2` and `-7.2-kvm`, and
+each of the two into the heads which have the change to the port on top
+(`scratch/slot-press-v1`, `-72`, `-72kvm`). None has a conflict.
+
+The merge is made on branches of their own on 2026-12-18, not on the
+branches of the merge requests: `scratch/up7224-72` is `VBox-7.2`
+merged into the 7.2 line which has the change to the port, and
+`scratch/up7224-72kvm` is that merged into the line with the KVM
+backend, with the tree a direct merge gives. The simulation runs on the
+second (run 484, started on 2026-12-18 and not ended when this was
+written). The development line and the testcases of the tree on the
+7.2 line come next, as the budget for runs allows; the branches of the
+merge requests are moved after that. The fork's copies of upstream's
+two branches stay where they are until then. Upstream's two heads are
+not built by themselves this time either, see the decision of
+2026-12-18: the changes are small, in files this work does not touch,
+and a build which fails names the file; if one of the merged heads
+fails in a way which does not, upstream's head is built then.
+
+**For the 7.1 lines.** Upstream gave its 7.1 branch none of it. As with
+what the 7.2 line received before (see "The 7.1 line and what the 7.2
+line received after it"), the changes which have code on 7.1 are taken
+over: eleven of the fourteen, as one commit on top of `backports-7.1`
+which lists them by revision. Nine are the changed lines of upstream as
+they are. The three for the RDP server have nothing to change, the
+tree of 7.1 has no sources of that server. Two are adapted:
+
+- NAT: the driver which 7.1 builds is another source file than the one
+  upstream changed (`DrvNATlibslirp.cpp`). It gets the same change, one
+  line.
+- VMSVGA: 7.1 keeps the content of a screen in another form than 7.2
+  does. The checks of the screens are upstream's as they are; the check
+  of the saved content of a screen is written for the form 7.1 has, and
+  the place which reports a load which failed is where 7.1 has the
+  call.
+
+A second reader read the commit against the originals and against the
+code around each change on both lines. The nine which are taken as
+they are, the change for NAT and leaving out the three for the RDP
+server it found right, and nothing which would not compile. In the
+part for VMSVGA it found what is written for 7.1 not complete; a
+second commit completes it, and the reader read that one as well and
+found nothing more in it.
+
+The two commits are on a local branch (`scratch/bp71-7224`) and are
+not built, not run and not pushed. Computed without a work tree, the
+first applies without a conflict to `pci-passthrough-hotplug-7.1` and
+`-7.1-kvm` and to their heads with the change to the port on top.
+Their runs come after those for the change to the port and for the
+merge: the build and the testcases of the tree, and the simulation on
+the branch with the KVM backend. What this does not make of 7.1 is
+said in the section about the 7.1 line: it is not the line which has
+what 7.2.24 has.
+
+**Where upstream stands.** News articles of 2026-12-14 and after, and
+a discussion in upstream's tracker since 2026-12-15 (issue 1053), say
+that most of upstream's developers have left Oracle and that the
+project gets maintenance only. Oracle has said nothing about it. On
+2026-12-17 several of the former developers wrote in that discussion,
+as their own word and not Oracle's, that they are looking for a way to
+continue VirtualBox under a new name and that this will take time.
+For this work nothing changes by it for now: its branches are in this
+fork, the releases of the 7.2 line still come and are merged here, and
+the 7.1 lines get what the 7.2 line gets from here since 2026-11-20.
+What it may change later is where the work is offered. Issue 999 is in
+Oracle's tracker, and it is no merge request because the agreement
+Oracle asks of contributors cannot be signed under a pseudonym (see
+"The issue with upstream"); a continuation with other terms for
+contributions would be a place for one. That is looked at when there
+is such a place.
+
 ### The host going to sleep with a device in a VM (2026-12-11)
 
 The plan and the hardware test name a sleep of the host (PLAN.md, the
@@ -6418,17 +6525,22 @@ harness since WP5, saved states since the fourth part of WP6.
    Windows as the guest since (the part `sleepwinhost`, run 476 of
    2026-12-14), and the second does not leave Windows with its device,
    see item 12.
-11. From 2026-12-13, see "What upstream has since 2026-12-12, not
-   merged": upstream is at `c57fed7e` on `main` and at `aae027c4` on
-   `VBox-7.2`. To do when the budget for runs has room for it, which is
-   from 2026-12-18 on (see the decision of 2026-12-14): the merges, the
-   tests on the development line and on 7.2, and the simulation on the
-   7.2 line with the KVM backend. Upstream's two heads are not built by
-   themselves this time: what came is a library a Linux build takes
-   from the distribution, and a testcase. Tried on 2026-12-14 without a
-   work tree (`git merge-tree`, renames not followed): both merges, of
-   `main` into the development line and of `VBox-7.2` into the 7.2
-   line, are without a conflict.
+11. From 2026-12-13 and 2026-12-18, see "What upstream has since
+   2026-12-12, not merged" and "Release 7.2.24 of upstream": upstream
+   is at `9bdaee97` on `main` and at `a6196b10` on `VBox-7.2`, which is
+   its release 7.2.24: a newer OpenSSL, and fourteen changes to
+   devices, an image format, the import, the RDP server and the VMM.
+   Every merge is without a conflict. For the 7.2 lines the merge is
+   made on branches of their own (`scratch/up7224-72` and `-72kvm`,
+   2026-12-18), and the simulation runs on the one with the KVM backend
+   (run 484). To do as the budget for runs allows: the merge into the
+   development line with the tests there, the tests on the 7.2 line,
+   and then the branches of the merge requests. For the 7.1 lines: two
+   commits with the eleven of the fourteen changes which have code
+   there, written and read and not built (local branch
+   `scratch/bp71-7224`), which go onto `backports-7.1` and onto the two
+   branches of this work for 7.1, with the tests and the simulation
+   there. Upstream's two heads are not built by themselves.
 12. From 2026-12-14, see "With Windows as the guest" under "The host
    going to sleep with a device in a VM": a device which is taken out
    by force and put in while the VM is paused leaves Windows without
@@ -6459,11 +6571,17 @@ harness since WP5, saved states since the fourth part of WP6.
    in run 474). Three starts of it on 2026-12-15 each got a runner with
    an AMD processor and were ended in their first seconds (runs 478 to
    480), and after three such the budget lets no run start on that
-   day: nothing is built yet. From 2026-12-16 on it is two runs, see
-   the decision of 2026-12-15: the part `errhost` first, which needs no
+   day: nothing was built then. Since then it is two runs, see the
+   decision of 2026-12-15: the part `errhost` first, which needs no
    kind of processor, builds the three commits and runs the test, then
    the parts `win` and `sleepwinhost`, tried at most three times on a
-   day. The six commits are picked onto the four other lines
+   day. Nothing was started on 2026-12-16 and 2026-12-17. The first is
+   done (run 481 of 2026-12-18): the testcase passes with the three
+   commits, and all 145 checks of the simulation pass, 48 of the part
+   `runner` and 97 of the part `errhost`. The second got a runner with
+   an AMD processor twice on 2026-12-18 and was ended at its start
+   (runs 482 and 483). The six commits are picked onto the four other
+   lines
    as local branches (2026-12-14): no conflict, and the same change on
    each, since the port and its test differ between the lines in
    nothing the change touches. None of them is built or pushed, and
@@ -6710,6 +6828,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-14 | The next run with the simulation is started on `scratch/slot-press-72kvm`, which is the port change with three small commits on top: the port tells who presses the button whether the press was dropped. | Every flavor but `baseline` builds and runs the testcase first, so one run shows the three commits and the simulation, and the budget has room for about two hours until 2026-12-18. The risk is a run which ends early on a compile error or on a check of the test which is wrong; two readers found neither by reading. |
 | 2026-12-15 | What needs no kind of processor runs first and by itself: the simulation of the port change is two runs, the part `errhost` and then the parts `win` and `sleepwinhost`. A run which is ended at its start on an AMD processor has no part in it which could run there. The rule of the budget stays as it is: after three starts on a day which were ended at once, no run is started on that day | Three starts on 2026-12-15 with all three parts each got an AMD processor and were ended in their first seconds (runs 478 to 480). The script which starts a run then refused the part `errhost` by itself as well, which would have run on any processor, and it was not started another way: starts which end at once are to stay few, GitHub stopped the workflow for the scale of its use, and a rule which is changed on the day it is in the way is none. So nothing was built on that day. Two runs cost about ten minutes of a runner more than one with everything, and the first tells whether the three commits compile and the test passes before the longer one is spent. Letting a run with everything go on on an AMD processor is no way either: with a part besides those with Windows it installs Windows there, forty minutes which tell nothing (`win_for_nothing` in `sim/run.sh`) |
 | 2026-12-15 | Request 402 of the tracker (the IPv6 addresses of a guest among its guest properties) is written for Linux guests only, with numbered properties below the entry of an interface (`V6/Count`, `V6/<m>/IP`, `V6/<m>/Prefix`), and with limits: 8 addresses of an interface, 16 of the guest of which at most 8 link-local ones, 8 entries for interfaces without an IPv4 address, none for an interface with link-local addresses only. The reading of the kernel's text is in a file of its own with a testcase of the host. | The other guest systems cannot be tried here. Numbered properties fit the tree the IPv4 addresses are in. A VM has 256 guest properties at most and a property too many is refused, also one of another writer; a guest can have an interface for each container, so what the addresses can take has an upper bound (48 properties, and 24 more for the entries of interfaces without IPv4). The order of the entries does not follow the order of the kernel's text, which can be another one after each start. A testcase which needs no guest and no Guest Additions can run in the workflow as it is. The branch is not built yet: the run for it comes after those for the port and for the merge of upstream |
+| 2026-12-18 | Release 7.2.24 of upstream is merged on branches of their own first, the 7.2 line with the KVM backend before the others, and upstream's heads are not built by themselves unless a merged head fails in a way which does not name its cause. The 7.1 lines get those of its fourteen changes which have code there, read by a second reader before they are pushed anywhere | The changes are small and in files this work does not touch, and a build by itself is half an hour of the ten the week has; the line with the KVM backend is the one the simulation runs on. Upstream gave its 7.1 branch none of the changes; since 2026-11-20 the 7.1 lines here get what the 7.2 line gets and what has code there |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
