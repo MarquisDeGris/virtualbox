@@ -6301,56 +6301,66 @@ static int vmsvgaR3LoadExecFifo(PCPDMDEVHLPR3 pHlp, PVGASTATE pThis, PVGASTATECC
                                           VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
                 }
 
+                /* 7.1: what the state has of the content of the screen is read
+                   before the screen is taken, so a screen which is refused here
+                   is not left behind. */
+                uint32_t cbBitmap = 0;
+                if (uVersion >= VGA_SAVEDSTATE_VERSION_VMSVGA_DX)
+                {
+                    rc = pHlp->pfnSSMGetU32(pSSM, &cbBitmap); /* Size of screen bitmap. */
+                    AssertLogRelRCReturn(rc, rc);
+                }
+
+                void *pvBitmap = NULL;
+                if (cbBitmap)
+                {
+                    /* 7.1: a screen which has a bitmap is a screen target, whose lines
+                       follow each other without a gap, and what was saved is all of
+                       its lines.  A screen is not larger than the largest one (checked
+                       above, and the largest one in vmsvgaR3LoadExec), and the bitmap
+                       has room for the largest one.  (On 7.2 the saved size is compared
+                       with the size of the output buffer of the screen.) */
+                    AssertLogRelMsgReturn(   screen.cbPitch == cbScanline
+                                          && cbBitmap == cbScanline * screen.cHeight,
+                                          ("Invalid screen bitmap: saved size=%RU32, pitch=%u, width=%u, height=%u\n",
+                                           cbBitmap, screen.cbPitch, screen.cWidth, screen.cHeight),
+                                          VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
+
+#ifndef PERMANENT_SCREEN_BITMAP
+                    pvBitmap = RTMemAlloc(cbBitmap);
+#else
+                    pvBitmap = RTMemAllocZ(pThis->svga.u32MaxWidth * pThis->svga.u32MaxHeight * 4);
+#endif
+                    AssertPtrReturn(pvBitmap, VERR_NO_MEMORY);
+
+                    rc = pHlp->pfnSSMGetMem(pSSM, pvBitmap, cbBitmap);
+                    if (RT_FAILURE(rc))
+                        RTMemFree(pvBitmap);
+                    AssertLogRelRCReturn(rc, rc);
+#ifdef PERMANENT_SCREEN_BITMAP
+                    /* Older versions did not use VMSVGA_VRAM_OFFSET_SCREEN_TARGET to mark screen target
+                     * backed screens and offVRAM was 0 for such screens. However these versions always
+                     * stored pvScreenBitmap for them. Adjust the value.
+                     */
+                    if (screen.offVRAM == 0)
+                        screen.offVRAM = VMSVGA_VRAM_OFFSET_SCREEN_TARGET;
+#endif
+                }
+#ifdef PERMANENT_SCREEN_BITMAP
+                else
+                {
+                    /* 7.1: a screen target is shown from its bitmap, so one which
+                       comes without it is not taken. */
+                    AssertLogRelMsgReturn(screen.offVRAM != VMSVGA_VRAM_OFFSET_SCREEN_TARGET,
+                                          ("Screen target %u without a bitmap\n", screen.idScreen),
+                                          VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
+                }
+#endif
+
                 VMSVGASCREENOBJECT *pScreen = &pSVGAState->aScreens[screen.idScreen];
                 *pScreen = screen;
                 pScreen->fModified = true;
-
-                if (uVersion >= VGA_SAVEDSTATE_VERSION_VMSVGA_DX)
-                {
-                    uint32_t u32;
-                    rc = pHlp->pfnSSMGetU32(pSSM, &u32); /* Size of screen bitmap. */
-                    AssertLogRelRCReturn(rc, rc);
-                    if (u32)
-                    {
-                        /* 7.1: a screen which has a bitmap is a screen target, whose lines
-                           follow each other without a gap, and what was saved is all of
-                           its lines.  With the size of the screen checked above, this fits
-                           into the bitmap, which has room for the largest screen.  (On 7.2
-                           the saved size is compared with the size of the output buffer of
-                           the screen.) */
-                        AssertLogRelMsgReturn(   pScreen->cbPitch == cbScanline
-                                              && u32 == cbScanline * pScreen->cHeight,
-                                              ("Invalid screen bitmap: saved size=%RU32, pitch=%u, width=%u, height=%u\n",
-                                               u32, pScreen->cbPitch, pScreen->cWidth, pScreen->cHeight),
-                                              VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
-
-#ifndef PERMANENT_SCREEN_BITMAP
-                        pScreen->pvScreenBitmap = RTMemAlloc(u32);
-#else
-                        pScreen->pvScreenBitmap = RTMemAllocZ(pThis->svga.u32MaxWidth * pThis->svga.u32MaxHeight * 4);
-#endif
-                        AssertPtrReturn(pScreen->pvScreenBitmap, VERR_NO_MEMORY);
-
-                        rc = pHlp->pfnSSMGetMem(pSSM, pScreen->pvScreenBitmap, u32);
-                        AssertLogRelRCReturn(rc, rc);
-#ifdef PERMANENT_SCREEN_BITMAP
-                        /* Older versions did not use VMSVGA_VRAM_OFFSET_SCREEN_TARGET to mark screen target
-                         * backed screens and offVRAM was 0 for such screens. However these versions always
-                         * stored pvScreenBitmap for them. Adjust the value.
-                         */
-                        if (pScreen->offVRAM == 0)
-                            pScreen->offVRAM = VMSVGA_VRAM_OFFSET_SCREEN_TARGET;
-#endif
-                    }
-                }
-#ifdef PERMANENT_SCREEN_BITMAP
-                /* 7.1: a screen target is shown from its bitmap, so it has to have
-                   one after this. */
-                AssertLogRelMsgReturn(   pScreen->offVRAM != VMSVGA_VRAM_OFFSET_SCREEN_TARGET
-                                      || pScreen->pvScreenBitmap,
-                                      ("Screen target %u without a bitmap\n", pScreen->idScreen),
-                                      VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
-#endif
+                pScreen->pvScreenBitmap = pvBitmap;
             }
             else
             {
@@ -6396,6 +6406,17 @@ int vmsvgaR3LoadExec(PPDMDEVINS pDevIns, PSSMHANDLE pSSM, uint32_t uVersion, uin
     /* Load our part of the VGAState */
     rc = pHlp->pfnSSMGetStructEx(pSSM, &pThis->svga, sizeof(pThis->svga), 0, g_aVGAStateSVGAFields, NULL);
     AssertRCReturn(rc, rc);
+
+    /* 7.1: The largest size of a screen comes with the state.  The constructor
+       makes it one which fits into the VRAM with four bytes for a pixel, and
+       the bitmap of a screen target is allocated with this size, so a state
+       has to keep to that. */
+    AssertLogRelMsgReturn(   pThis->svga.u32MaxWidth > 0
+                          && pThis->svga.u32MaxHeight > 0
+                          && (uint64_t)pThis->svga.u32MaxWidth * pThis->svga.u32MaxHeight <= pThis->vram_size / 4,
+                          ("Invalid maximum screen size: %ux%u, VRAM size=%#x\n",
+                           pThis->svga.u32MaxWidth, pThis->svga.u32MaxHeight, pThis->vram_size),
+                          VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
 
     if (pThis->svga.fVMSVGA2dGBO)
     {

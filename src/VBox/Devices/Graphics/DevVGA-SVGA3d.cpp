@@ -1117,6 +1117,12 @@ int vmsvga3dScreenUpdate(PVGASTATE pThis, PVGASTATECC pThisCC, uint32_t idDstScr
 
     if (pScreen->offVRAM != VMSVGA_VRAM_OFFSET_SCREEN_TARGET)
         ASSERT_GUEST_RETURN(pScreen->offVRAM < pThis->vram_size, VERR_INVALID_PARAMETER); /* paranoia, ensured elsewhere. */
+    else
+    {
+        /* 7.1: A screen which is a screen target must have its bitmap, because this function
+         * writes to it.  (As on 7.2, where the buffer is the one of an output target.) */
+        AssertReturn(pScreen->pvScreenBitmap, VERR_INVALID_PARAMETER);
+    }
     RT_UNTRUSTED_VALIDATED_FENCE();
 
     ASSERT_GUEST_RETURN(   srcRect.right - srcRect.left == dstRect.right - dstRect.left
