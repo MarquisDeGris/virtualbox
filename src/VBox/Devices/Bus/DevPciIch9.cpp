@@ -3868,10 +3868,11 @@ static bool ich9pcibridgeR3SlotIsGoneUnnoticed(PPDMPCIDEV pPciDev)
  * and has left the port alone for ICH9PCIBRIDGE_SLOT_SETTLE_MS since, which
  * gives the guest the time it has with a slot of metal to do about the slot
  * what it does when a device went, like switching the power off.  Until then
- * the slot is empty for the guest and there is no link to the device.  Every
- * write of the guest to the config space of the port gets here, and the time
- * is counted anew from each.  It is not part of a saved state: a state which
- * is loaded shows the device when the guest has taken note.
+ * the slot is empty for the guest, there is no link to the device, and a press
+ * of the attention button is dropped.  Every write of the guest to the config
+ * space of the port gets here, and the time is counted anew from each, for
+ * DEVPCIHPSLOT_SETTLE_ARMS_MAX times at most.  It is not part of a saved
+ * state: a state which is loaded shows the device when the guest has taken note.
  *
  * @param   pDevIns     The device instance of the port.
  * @param   fEvents     The events which took place, VBOX_PCI_EXP_SLTSTA_XXX.
@@ -3905,15 +3906,27 @@ static void ich9pcibridgeR3SlotUpdate(PPDMDEVINS pDevIns, uint16_t fEvents)
                     LogRelMax(256, ("PCI: Bridge #%u: The guest is told of the device in the hot-plug slot after it has taken note of the last one going\n",
                                     pDevIns->iInstance));
                 }
+                pSlot->cSettleArms = 0;
                 fWait = true;
             }
             else if (   pSlot->fHeldBack
                      && !pSlot->fSettled)
             {
-                /* The guest has taken note.  Its time starts, or starts anew. */
-                int const rcTimer = PDMDevHlpTimerSetMillies(pDevIns, pSlot->hTimerShow, ICH9PCIBRIDGE_SLOT_SETTLE_MS);
-                AssertRC(rcTimer);
-                fWait = RT_SUCCESS(rcTimer);
+                /* The guest has taken note.  Its time starts, or starts anew: not
+                   without end for a guest which keeps writing to the port, the time
+                   which runs then is the one it has.  The timer runs from the first
+                   time it is set here until it shows the device or finds the guest
+                   not having taken note, which starts the count anew above. */
+                if (pSlot->cSettleArms < DEVPCIHPSLOT_SETTLE_ARMS_MAX)
+                {
+                    int const rcTimer = PDMDevHlpTimerSetMillies(pDevIns, pSlot->hTimerShow, ICH9PCIBRIDGE_SLOT_SETTLE_MS);
+                    AssertRC(rcTimer);
+                    fWait = RT_SUCCESS(rcTimer);
+                    if (fWait)
+                        pSlot->cSettleArms++;
+                }
+                else
+                    fWait = true;
             }
         }
         if (!fWait)
@@ -3927,6 +3940,9 @@ static void ich9pcibridgeR3SlotUpdate(PPDMDEVINS pDevIns, uint16_t fEvents)
             fShown    = pSlot->fPresent;
             fInserted = pSlot->fPresent;
         }
+        else
+            /* The guest knows of no device the attention button could be pressed for. */
+            fEvents &= ~VBOX_PCI_EXP_SLTSTA_ATNB;
     }
     if (   pSlot->fHeldBack
         && fShown == pSlot->fPresent)
@@ -4275,6 +4291,10 @@ DECLHIDDEN(void) devpciR3HotPlugSlotSetPresence(PPDMDEVINS pDevInsPort, bool fPr
  * to let go of the device in the slot, or to take the device in the slot into
  * use.  A guest which follows takes about five seconds before it acts, and it
  * shows by the link going down or up that it is done.
+ *
+ * Nothing happens while the device in the slot is one the guest was not told
+ * of yet, see ich9pcibridgeR3SlotUpdate(): the link is down then, and who
+ * presses for a device with its link up meant the one which was there before.
  *
  * @param   pDevInsPort     The device instance of the port, see devpciR3HotPlugSlotFind().
  *
