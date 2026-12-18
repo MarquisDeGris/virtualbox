@@ -4861,16 +4861,25 @@ static bool pciVfioFunAnswers(PCVFIOPCIFUN pFun)
  * Asks the guest to let go of the device in the hot-plug capable slot by pressing
  * the attention button of the slot, unless that was done a moment ago.
  *
+ * The port drops a press while the device in the slot is one the guest was not
+ * told of yet, which is a device put in after the caller found the link up.
+ * Such a press does not count as one: whoever has a reason to ask the guest
+ * about the device which is in the slot then does not wait for it.
+ *
  * @param   pThis       The VFIO PCI device instance, in a hot-plug capable slot.
  */
 static void pciVfioSlotAskGuest(PVFIOPCI pThis)
 {
-    uint64_t const msNow  = RT_MAX(RTTimeMilliTS(), 1);
+    /* The time of the last press is read before the clock: no press is later than
+       the clock is then, and one which another thread takes down after this makes
+       the exchange below fail. */
     uint64_t const msLast = ASMAtomicReadU64(&pThis->msAttnPressed);
+    uint64_t const msNow  = RT_MAX(RTTimeMilliTS(), 1);
     if (   (   !msLast
             || msNow - msLast >= VFIO_PCI_ATTN_BUTTON_HOLDOFF_MS)
-        && ASMAtomicCmpXchgU64(&pThis->msAttnPressed, msNow, msLast))
-        devpciR3HotPlugSlotPressAttentionButton(pThis->pDevInsPort);
+        && ASMAtomicCmpXchgU64(&pThis->msAttnPressed, msNow, msLast)
+        && !devpciR3HotPlugSlotPressAttentionButton(pThis->pDevInsPort))
+        ASMAtomicCmpXchgU64(&pThis->msAttnPressed, msLast, msNow);
 }
 
 
