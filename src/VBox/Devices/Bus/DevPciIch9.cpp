@@ -3870,9 +3870,10 @@ static bool ich9pcibridgeR3SlotIsGoneUnnoticed(PPDMPCIDEV pPciDev)
  * what it does when a device went, like switching the power off.  Until then
  * the slot is empty for the guest, there is no link to the device, and a press
  * of the attention button is dropped.  Every write of the guest to the config
- * space of the port gets here, and the time is counted anew from each, for
- * DEVPCIHPSLOT_SETTLE_ARMS_MAX times at most.  It is not part of a saved
- * state: a state which is loaded shows the device when the guest has taken note.
+ * space of the port gets here, as such a press does, and the time is counted
+ * anew from each, for DEVPCIHPSLOT_SETTLE_ARMS_MAX times at most.  It is not
+ * part of a saved state: a state which is loaded shows the device when the
+ * guest has taken note.
  *
  * @param   pDevIns     The device instance of the port.
  * @param   fEvents     The events which took place, VBOX_PCI_EXP_SLTSTA_XXX.
