@@ -4871,8 +4871,11 @@ static bool pciVfioFunAnswers(PCVFIOPCIFUN pFun)
  */
 static void pciVfioSlotAskGuest(PVFIOPCI pThis)
 {
-    uint64_t const msNow  = RT_MAX(RTTimeMilliTS(), 1);
+    /* The time of the last press is read before the clock: no press is later than
+       the clock is then, and one which another thread takes down after this makes
+       the exchange below fail. */
     uint64_t const msLast = ASMAtomicReadU64(&pThis->msAttnPressed);
+    uint64_t const msNow  = RT_MAX(RTTimeMilliTS(), 1);
     if (   (   !msLast
             || msNow - msLast >= VFIO_PCI_ATTN_BUTTON_HOLDOFF_MS)
         && ASMAtomicCmpXchgU64(&pThis->msAttnPressed, msNow, msLast)
