@@ -4864,13 +4864,16 @@ part for VMSVGA it found what is written for 7.1 not complete; a
 second commit completes it, and the reader read that one as well and
 found nothing more in it.
 
-The two commits are on a local branch (`scratch/bp71-7224`) and are
-not built, not run and not pushed. Computed without a work tree, the
+The two commits are on the branch `scratch/bp71-7224` (`6819a383`),
+pushed to the fork on 2026-12-18, and are not built and not run yet.
+Computed without a work tree, the
 first applies without a conflict to `pci-passthrough-hotplug-7.1` and
 `-7.1-kvm` and to their heads with the change to the port on top.
-Their runs come after those for the change to the port and for the
-merge: the build and the testcases of the tree, and the simulation on
-the branch with the KVM backend. What this does not make of 7.1 is
+The build and the testcases of the tree on that branch are the first
+run of 2026-12-19; `backports-7.1` (merge request #3) is moved when
+they pass. The runs of the two branches of this work for 7.1 come
+after that, the tests and the simulation on the branch with the KVM
+backend. What this does not make of 7.1 is
 said in the section about the 7.1 line: it is not the line which has
 what 7.2.24 has.
 
@@ -6553,8 +6556,9 @@ harness since WP5, saved states since the fourth part of WP6.
    development line with the tests there, the tests on the 7.2 line,
    and then the branches of the merge requests. For the 7.1 lines: two
    commits with the eleven of the fourteen changes which have code
-   there, written and read and not built (local branch
-   `scratch/bp71-7224`), which go onto `backports-7.1` and onto the two
+   there, written and read and not built (branch `scratch/bp71-7224`,
+   pushed on 2026-12-18, its tests the first run of 2026-12-19), which
+   go onto `backports-7.1` and onto the two
    branches of this work for 7.1, with the tests and the simulation
    there. Upstream's two heads are not built by themselves.
 12. From 2026-12-14, see "With Windows as the guest" under "The host
@@ -6852,6 +6856,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-15 | Request 402 of the tracker (the IPv6 addresses of a guest among its guest properties) is written for Linux guests only, with numbered properties below the entry of an interface (`V6/Count`, `V6/<m>/IP`, `V6/<m>/Prefix`), and with limits: 8 addresses of an interface, 16 of the guest of which at most 8 link-local ones, 8 entries for interfaces without an IPv4 address, none for an interface with link-local addresses only. The reading of the kernel's text is in a file of its own with a testcase of the host. | The other guest systems cannot be tried here. Numbered properties fit the tree the IPv4 addresses are in. A VM has 256 guest properties at most and a property too many is refused, also one of another writer; a guest can have an interface for each container, so what the addresses can take has an upper bound (48 properties, and 24 more for the entries of interfaces without IPv4). The order of the entries does not follow the order of the kernel's text, which can be another one after each start. A testcase which needs no guest and no Guest Additions can run in the workflow as it is. The branch is not built yet: the run for it comes after those for the port and for the merge of upstream |
 | 2026-12-18 | Release 7.2.24 of upstream is merged on branches of their own first, the 7.2 line with the KVM backend before the others, and upstream's heads are not built by themselves unless a merged head fails in a way which does not name its cause. The 7.1 lines get those of its fourteen changes which have code there, read by a second reader before they are pushed anywhere | The changes are small and in files this work does not touch, and a build by itself is half an hour of the ten the week has; the line with the KVM backend is the one the simulation runs on. Upstream gave its 7.1 branch none of the changes; since 2026-11-20 the 7.1 lines here get what the 7.2 line gets and what has code there |
 | 2026-12-18 | The run with Windows for the change to the port is tried on two more days, 2026-12-19 and 2026-12-20, with three starts a day at most. If none of them gets a runner on which Windows runs at that depth, release 7.2.24 goes onto the branches of the merge requests without the change to the port, merged by itself and with a run of its own for each line, and the change to the port stays on its branches until a run with Windows has passed (provisional) | Six starts in a row got an AMD processor (runs 478 to 480, 482, 483 and 485), and which processor a run gets is not ours to choose. The merge of the release was put on top of the change to the port, which is right while that change is a day from its last run and wrong when it keeps the fixes of a release off the branches for longer. Those fixes are in files this work does not touch, and run 484 passed with both. The rule stays that the change to the port becomes part of a merge request only after the simulation with Windows has passed with it |
+| 2026-12-18 | The branch with the changes of release 7.2.24 for 7.1 is pushed, and its build with the testcases of the tree is the first run of 2026-12-19, before the runs for the merge of upstream and before the tries with Windows | These are the fixes of a release for a line which this work keeps, and nothing about them waits for the run with Windows, which is about another change. A run which needs no kind of processor comes before the tries with Windows in any case, see the decision of 2026-12-15 |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
