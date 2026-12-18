@@ -6397,7 +6397,15 @@ harness since WP5, saved states since the fourth part of WP6.
    branch `feat/guestinfo-net-ipv6`: read by a second reader, not
    built yet, see the table of the requests. Its build and its
    testcase take a run when the runs for the port and for the merge
-   of upstream are through.
+   of upstream leave room for one. The workflow has the lines for it
+   since 2026-12-18, in the step with the testcases of the tree: on a
+   tree which has the testcase `tstVMInfoIfInet6` it is built and run
+   as one which is tried, with its output at the level which tells
+   the addresses it read, and the two files of the service which have
+   the code are compiled alone, tried as well. A tree without the
+   testcase does nothing of it. The lines are checked for their
+   syntax and gone through with stand-ins for the build tool, not run
+   on a runner.
    What could follow, each small and to be tested without a graphics
    card: other requests about `VBoxManage` and about settings. The two
    large ones about 3D are not planned.

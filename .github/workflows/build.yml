@@ -602,6 +602,35 @@ jobs:
               echo "tstRTInlineAsm (its part Math)" >> testcases-failed
             fi
           fi
+          # The service of the Guest Additions: what it makes of the list of
+          # IPv6 addresses a Linux kernel tells.  The testcase is one of the
+          # host and needs no Guest Additions; it also reads the list of the
+          # runner, and tells what is in it when its output is at the level
+          # for debugging.  The two files of the service which have that code
+          # are compiled as well, alone: this workflow configures the build
+          # without Guest Additions, so the switch for them is given on the
+          # command line and nothing of them is linked.  Both are here for
+          # the first time, so they are tried.  A tree without the testcase
+          # does nothing of this.
+          ga=src/VBox/Additions/common/VBoxService
+          if [ -e "$ga/testcase/tstVMInfoIfInet6.cpp" ]; then
+            ( time kmk -C "$ga/testcase" -j"$(nproc)" KBUILD_TYPE=release VBOX_WITH_TESTCASES=1 ) > build-guestsvc-tests.log 2>&1 \
+              || { echo "NOT EVERYTHING WAS BUILT (testcase of the guest service)"; grep -n -E "$errpat" build-guestsvc-tests.log | head -40 || true; }
+            tail -4 build-guestsvc-tests.log
+            IPRT_TEST_MAX_LEVEL=debug run_tc tried tstVMInfoIfInet6 $ga/testcase/tstVMInfoIfInet6.cpp "$bin"
+            if [ -e "$GITHUB_WORKSPACE/test-tc-tstVMInfoIfInet6.log" ]; then
+              tail -n 60 "$GITHUB_WORKSPACE/test-tc-tstVMInfoIfInet6.log"
+            fi
+            obj="$GITHUB_WORKSPACE/out/linux.amd64/release/obj/VBoxService"
+            if ( time kmk -C "$ga" -j"$(nproc)" KBUILD_TYPE=release VBOX_WITH_ADDITIONS=1 \
+                   "$obj/VBoxServiceVMInfo.o" "$obj/VBoxServiceVMInfo-linux.o" ) > build-guestsvc.log 2>&1; then
+              echo "GUEST SERVICE: the two files compile (tried)"
+            else
+              echo "GUEST SERVICE: the two files were not compiled (tried, does not count)"
+              grep -n -E "$errpat" build-guestsvc.log | head -40 || true
+              tail -n 8 build-guestsvc.log
+            fi
+          fi
           rm -rf "$work"
 
       - name: Command line checks
@@ -899,6 +928,8 @@ jobs:
             build-hostsvc-tests.log
             build-storage-tests.log
             build-iprt-tests.log
+            build-guestsvc-tests.log
+            build-guestsvc.log
             test-tstDevPciVfio.log
             test-tc-*.log
             configure.log
