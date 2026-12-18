@@ -4821,9 +4821,16 @@ The merge is made on branches of their own on 2026-12-18, not on the
 branches of the merge requests: `scratch/up7224-72` is `VBox-7.2`
 merged into the 7.2 line which has the change to the port, and
 `scratch/up7224-72kvm` is that merged into the line with the KVM
-backend, with the tree a direct merge gives. The simulation runs on the
-second (run 484, started on 2026-12-18 and not ended when this was
-written). The development line and the testcases of the tree on the
+backend, with the tree a direct merge gives. The simulation passes on
+the second (run 484 of 2026-12-18, the ten parts with the Linux guest,
+133 minutes): the build tells of itself as 7.2.25, the testcase of the
+device passes with its 76 tests, the testcases of the tree which count
+pass, and of the 584 checks of the simulation 581 pass, none fails and
+3 are left out, each where the emulated port has lost the width of its
+link (the decision of 2026-11-24). Every check which run 481 made on
+the head without the merge is among them with the same result. So
+nothing of what the simulation looks at changed with the release, on
+this line. The development line and the testcases of the tree on the
 7.2 line come next, as the budget for runs allows; the branches of the
 merge requests are moved after that. The fork's copies of upstream's
 two branches stay where they are until then. Upstream's two heads are
@@ -6532,8 +6539,9 @@ harness since WP5, saved states since the fourth part of WP6.
    devices, an image format, the import, the RDP server and the VMM.
    Every merge is without a conflict. For the 7.2 lines the merge is
    made on branches of their own (`scratch/up7224-72` and `-72kvm`,
-   2026-12-18), and the simulation runs on the one with the KVM backend
-   (run 484). To do as the budget for runs allows: the merge into the
+   2026-12-18), and the simulation passes on the one with the KVM
+   backend (run 484: 581 of 584 checks pass, none fails, 3 are left out
+   as before). To do as the budget for runs allows: the merge into the
    development line with the tests there, the tests on the 7.2 line,
    and then the branches of the merge requests. For the 7.1 lines: two
    commits with the eleven of the fourteen changes which have code
@@ -7263,6 +7271,9 @@ a virtual machine.
 | 476 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the parts win and sleepwinhost, not strict | passed (5 checks of the simulation fail) | 38 minutes, Intel Xeon 6975P-C. The first run of the part `sleepwinhost` (scripts of meta `fd90e6b`): Windows with the drive in the slot and a host which tells of its sleep. 122 checks pass, 5 fail, none is left out. With the device reset under the VM which is paused for the host, Windows runs on: one read fails with an I/O error, the next is right, and the controller is the one Windows had. With the device taken out by force and put in while the VM is paused, Windows ends without the device and with the slot switched off, which is the five checks. Windows is installed in five and a half minutes on this runner. See "The host going to sleep with a device in a VM" |
 | 477 | `scratch/slot-holdback-72kvm` @ `79efc00c` | tests | passed | 16 minutes, AMD EPYC 7763. The root port which tells a guest of a device gone and of a device put in one after the other, see "The port tells of one thing after the other" under "The host going to sleep with a device in a VM": the device modules and the testcase build without a warning in the files which were changed, and the testcase passes, 76 tests of 76, with the new `tstPortSlotGoneAndBack` and the three random tests. The simulation with this port has not run. The third and last run of 2026-12-14 by the budget |
 | 478 to 480 | `scratch/slot-press-72kvm` @ `6f169830` | sim with the parts win, sleepwinhost and errhost, not strict | cancelled in their first seconds | Started on 2026-12-15 at 04:53, 04:54 and 05:52 UTC, each ended after about 15 seconds: each got a runner with an AMD processor, on which the part with Windows where the device is is left out. Nothing was built. After the third the budget let no run start on that day, see the decision of 2026-12-15 |
+| 481 | `scratch/slot-press-72kvm` @ `6f169830` | sim with the part errhost, not strict | passed | 32 minutes, Intel Xeon 6975P-C. The three commits on top of the port which tells of one thing after the other (a press which the port drops does not start the ten seconds in which the passthrough device does not press again), built for the first time: the testcase passes, 76 tests of 76, and all 145 checks of the simulation pass, 48 of the part `runner` and 97 of the part `errhost`, which has the phases `hostreset` and `hostsleep` with the Linux guest. The first run since 2026-12-15; nothing was started on the two days between |
+| 482 and 483 | `scratch/slot-press-72kvm` @ `6f169830` | sim with the parts win and sleepwinhost, not strict | cancelled in their first seconds | Started on 2026-12-18 at 09:20 UTC, one after the other, each ended after about 20 seconds: each got a runner with an AMD processor. Nothing was built. Two of the three such starts a day allows; the third try was put after run 484, which needs no kind of processor |
+| 484 | `scratch/up7224-72kvm` @ `44d31378` | sim, not strict | passed | 133 minutes, Intel Xeon 6975P-C. Upstream's release 7.2.24 merged into the 7.2 line with the KVM backend and the change to the port, on a branch of its own before the branches of the merge requests are moved: the ten parts with the Linux guest. The build tells of itself as 7.2.25, the testcase passes, 76 tests of 76, no testcase of the tree which counts fails, and of the 584 checks of the simulation 581 pass, none fails, 3 are left out where the emulated port has lost the width of its link (`plughost`, `mfplughost`, `swplughost`). By part: runner 54, simhost 99, mfhost 71, barhost 15, vgahost 14, errhost 97, mferrhost 52, plughost 81, mfplughost 60, swplughost 41. Every check of run 481 is there with the same result. The run was started without naming parts and reckoned as an hour; a run of the ten parts takes two hours and a quarter (runs 417 and 452 did), and the script for the budget reckons so since |
 
 
 Since 2026-12-12 GitHub refuses to start a run of the workflow, with
