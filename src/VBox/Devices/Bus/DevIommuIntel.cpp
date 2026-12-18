@@ -3401,6 +3401,7 @@ static DECLCALLBACK(int) dmarR3InvQueueThread(PPDMDEVINS pDevIns, PPDMTHREAD pTh
                  * Also, validate the queue tail offset as it's mutable by software.
                  */
                 if (   fTtm != VTD_TTM_RSVD
+                    && offQueueHead < cbQueue
                     && offQueueTail < cbQueue)
                 {
                     /* Don't hold the lock while reading (a potentially large amount of) requests */
@@ -3460,6 +3461,8 @@ static DECLCALLBACK(int) dmarR3InvQueueThread(PPDMDEVINS pDevIns, PPDMTHREAD pTh
                 {
                     if (fTtm == VTD_TTM_RSVD)
                         dmarIqeFaultRecord(pDevIns, kDmarDiag_Iqei_Ttm_Rsvd, VTDIQEI_INVALID_TTM);
+                    else if (offQueueHead >= cbQueue)
+                        dmarIqeFaultRecord(pDevIns, kDmarDiag_IqaReg_Dsc_Fetch_Error, VTDIQEI_FETCH_DESCRIPTOR_ERR);
                     else
                     {
                         Assert(offQueueTail >= cbQueue);

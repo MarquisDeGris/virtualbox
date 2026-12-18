@@ -1101,7 +1101,10 @@ int vmsvga3dScreenUpdate(PVGASTATE pThis, PVGASTATECC pThisCC, uint32_t idDstScr
     VMSVGASCREENOBJECT *pScreen = &pSvgaR3State->aScreens[idDstScreen];
 
     uint32_t const cbScreenPixel = (pScreen->cBpp + 7) / 8;
-    ASSERT_GUEST_RETURN(cbScreenPixel == pSurface->cbBlock,
+    /* The software blit addresses individual pixels, not format blocks. */
+    ASSERT_GUEST_RETURN(   pSurface->cxBlock == 1
+                       && pSurface->cyBlock == 1
+                       && cbScreenPixel == pSurface->cbBlock,
                         VERR_INVALID_PARAMETER); /* Format conversion is not supported. */
 
     if (   srcRect.right <= srcRect.left
