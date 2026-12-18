@@ -414,6 +414,23 @@ typedef struct TSTPDM
     PTSTPDMTHREAD       apThreads[64];
     /** Number of PDM threads. */
     uint32_t            cThreads;
+    /** The timers of the devices.  There is no clock: the time of a timer which is
+     * set is up when the test says so, see tstPdmTimersFire(). */
+    struct
+    {
+        /** The device instance the timer belongs to. */
+        PPDMDEVINS      pDevIns;
+        /** What to call when the time is up. */
+        PFNTMTIMERDEV   pfnCallback;
+        /** The user argument for the callback. */
+        void           *pvUser;
+        /** Whether the timer is set, protected by CritSectIrq. */
+        bool            fSet;
+    }                   aTimers[8];
+    /** Number of timers. */
+    uint32_t            cTimers;
+    /** How often a timer was set so far, protected by CritSectIrq. */
+    uint32_t            cTimerArms;
     /** The PCI lock, which is the PDM lock with the real thing. */
     RTCRITSECT          CritSectPci;
     /** Protects the interrupt log. */
@@ -1616,6 +1633,40 @@ static void tstPdmThreadDestroy(PTSTPDMTHREAD pThis)
 }
 
 
+/** @interface_method_impl{PDMDEVHLPR3,pfnTimerCreate} */
+static DECLCALLBACK(int) tstPdmHlp_TimerCreate(PPDMDEVINS pDevIns, TMCLOCK enmClock, PFNTMTIMERDEV pfnCallback, void *pvUser,
+                                               uint32_t fFlags, const char *pszDesc, PTMTIMERHANDLE phTimer)
+{
+    RT_NOREF(enmClock, fFlags, pszDesc);
+    AssertPtrReturn(pfnCallback, VERR_INVALID_POINTER);
+    AssertPtrReturn(phTimer, VERR_INVALID_POINTER);
+    AssertReturn(g_Pdm.cTimers < RT_ELEMENTS(g_Pdm.aTimers), VERR_OUT_OF_RESOURCES);
+
+    uint32_t const idx = g_Pdm.cTimers++;
+    g_Pdm.aTimers[idx].pDevIns     = pDevIns;
+    g_Pdm.aTimers[idx].pfnCallback = pfnCallback;
+    g_Pdm.aTimers[idx].pvUser      = pvUser;
+    g_Pdm.aTimers[idx].fSet        = false;
+    *phTimer = (TMTIMERHANDLE)idx + 1;
+    return VINF_SUCCESS;
+}
+
+
+/** @interface_method_impl{PDMDEVHLPR3,pfnTimerSetMillies} */
+static DECLCALLBACK(int) tstPdmHlp_TimerSetMillies(PPDMDEVINS pDevIns, TMTIMERHANDLE hTimer, uint64_t cMilliesToNext)
+{
+    RT_NOREF(cMilliesToNext);
+    AssertReturn(hTimer >= 1 && hTimer <= g_Pdm.cTimers, VERR_INVALID_HANDLE);
+    AssertReturn(g_Pdm.aTimers[hTimer - 1].pDevIns == pDevIns, VERR_INVALID_HANDLE);
+
+    RTCritSectEnter(&g_Pdm.CritSectIrq);
+    g_Pdm.aTimers[hTimer - 1].fSet = true;
+    g_Pdm.cTimerArms++;
+    RTCritSectLeave(&g_Pdm.CritSectIrq);
+    return VINF_SUCCESS;
+}
+
+
 /** @interface_method_impl{PDMDEVHLPR3,pfnThreadCreate} */
 static DECLCALLBACK(int) tstPdmHlp_ThreadCreate(PPDMDEVINS pDevIns, PPPDMTHREAD ppThread, void *pvUser,
                                                 PFNPDMTHREADDEV pfnThread, PFNPDMTHREADWAKEUPDEV pfnWakeup, size_t cbStack,
@@ -2210,6 +2261,8 @@ static void tstPdmHlpInit(void)
     g_tstPdmDevHlpR3.pfnPCISetIrq                       = tstPdmHlp_PCISetIrq;
     g_tstPdmDevHlpR3.pfnPCISetIrqNoWait                 = tstPdmHlp_PCISetIrq;
     g_tstPdmDevHlpR3.pfnThreadCreate                    = tstPdmHlp_ThreadCreate;
+    g_tstPdmDevHlpR3.pfnTimerCreate                     = tstPdmHlp_TimerCreate;
+    g_tstPdmDevHlpR3.pfnTimerSetMillies                 = tstPdmHlp_TimerSetMillies;
     g_tstPdmDevHlpR3.pfnVMSetErrorV                     = tstPdmHlp_VMSetErrorV;
     g_tstPdmDevHlpR3.pfnVMSetRuntimeErrorV              = tstPdmHlp_VMSetRuntimeErrorV;
     g_tstPdmDevHlpR3.pfnSSMSetLoadError                 = tstPdmHlp_SSMSetLoadError;
@@ -2737,6 +2790,66 @@ void tstPdmReset(void)
         if (pDevIns->pReg->pfnReset)
             pDevIns->pReg->pfnReset(pDevIns);
     }
+}
+
+
+/**
+ * Lets the time of every timer which is set be up: the devices are called for
+ * them on this thread, which plays the EMT for it, without any lock being held.
+ *
+ * @returns Number of timers which were set.
+ */
+uint32_t tstPdmTimersFire(void)
+{
+    AssertReturn(g_Pdm.fInitialized, 0);
+    uint32_t cFired = 0;
+    for (uint32_t i = 0; i < g_Pdm.cTimers; i++)
+    {
+        RTCritSectEnter(&g_Pdm.CritSectIrq);
+        bool const fSet = g_Pdm.aTimers[i].fSet;
+        g_Pdm.aTimers[i].fSet = false;
+        RTCritSectLeave(&g_Pdm.CritSectIrq);
+        if (fSet)
+        {
+            g_Pdm.aTimers[i].pfnCallback(g_Pdm.aTimers[i].pDevIns, (TMTIMERHANDLE)i + 1, g_Pdm.aTimers[i].pvUser);
+            cFired++;
+        }
+    }
+    return cFired;
+}
+
+
+/**
+ * Returns the number of timers which are set.
+ *
+ * @returns Number of timers whose time tstPdmTimersFire() would let be up.
+ */
+uint32_t tstPdmTimersGetSetCount(void)
+{
+    AssertReturn(g_Pdm.fInitialized, 0);
+    uint32_t cSet = 0;
+    RTCritSectEnter(&g_Pdm.CritSectIrq);
+    for (uint32_t i = 0; i < g_Pdm.cTimers; i++)
+        if (g_Pdm.aTimers[i].fSet)
+            cSet++;
+    RTCritSectLeave(&g_Pdm.CritSectIrq);
+    return cSet;
+}
+
+
+/**
+ * Returns how often the devices have set a timer, which starts the time of one
+ * which is set already anew.
+ *
+ * @returns Number of times since the VM was set up.
+ */
+uint32_t tstPdmTimersGetArmCount(void)
+{
+    AssertReturn(g_Pdm.fInitialized, 0);
+    RTCritSectEnter(&g_Pdm.CritSectIrq);
+    uint32_t const cArms = g_Pdm.cTimerArms;
+    RTCritSectLeave(&g_Pdm.CritSectIrq);
+    return cArms;
 }
 
 

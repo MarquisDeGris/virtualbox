@@ -104,13 +104,21 @@ AssertCompileMemberAlignment(DEVPCIBUS, apDevices, 64);
  * @param   pDevIns     The device instance which registered the callback.
  * @param   fLinkUp     The new state of the link.
  *
- * @remarks Called with the PCI lock held: on an EMT if the guest is the cause,
- *          on the thread which resets the VM or loads a saved state, and from
- *          within devpciR3HotPlugSlotSetPresence() on the thread calling it.
+ * @remarks Called with the PCI lock held: on an EMT if the guest is the cause
+ *          or the timer of the port which shows a device to the guest later
+ *          than it was put in, on the thread which resets the VM or loads a
+ *          saved state, and from within devpciR3HotPlugSlotSetPresence() on the
+ *          thread calling it.
  */
 typedef DECLCALLBACKTYPE(void, FNDEVPCIHPSLOTLINK,(PPDMDEVINS pDevIns, bool fLinkUp));
 /** Pointer to a FNDEVPCIHPSLOTLINK callback. */
 typedef FNDEVPCIHPSLOTLINK *PFNDEVPCIHPSLOTLINK;
+
+/** How often at most the time is started anew which a guest has after it took
+ * note of a device going, before the device which was put in meanwhile is
+ * shown to it, see DEVPCIHPSLOT::cSettleArms. */
+#define DEVPCIHPSLOT_SETTLE_ARMS_MAX    100
+AssertCompile(DEVPCIHPSLOT_SETTLE_ARMS_MAX <= UINT8_MAX);
 
 /**
  * The hot-plug capable slot of a PCI express port, ring-3 only.
@@ -133,8 +141,20 @@ typedef struct DEVPCIHPSLOT
     /** Whether the guest can be told about changes: from when the VM construction is
      * complete until the VM is powered off. */
     bool                    fInitComplete;
+    /** Whether a device which is in the slot is not shown to the guest yet: it was
+     * put in before the guest had taken note of the last one going.  Not part of
+     * the saved state, see ich9pcibridgeR3SlotUpdate(). */
+    bool                    fHeldBack;
+    /** Set by the timer while it has the slot brought up to date: the guest has
+     * left the port alone for long enough, a device which was held back is shown. */
+    bool                    fSettled;
+    /** How often the timer was set for the device which is held back since the
+     * guest has taken note, DEVPCIHPSLOT_SETTLE_ARMS_MAX at most. */
+    uint8_t                 cSettleArms;
     /** Alignment padding. */
-    bool                    afPadding[4];
+    bool                    afPadding[1];
+    /** The timer for showing a device which was held back. */
+    TMTIMERHANDLE           hTimerShow;
     /** The config space as the constructor left it, for telling whether a saved state fits. */
     uint8_t                 abCfgInit[256];
 } DEVPCIHPSLOT;
@@ -349,7 +369,7 @@ DECLHIDDEN(PPDMDEVINS) devpciR3HotPlugSlotFind(PPDMDEVINS pDevIns, PPDMPCIDEV pP
 DECLHIDDEN(int)  devpciR3HotPlugSlotRegisterClient(PPDMDEVINS pDevInsPort, PPDMDEVINS pDevInsClient,
                                                    PFNDEVPCIHPSLOTLINK pfnLinkChanged, bool fPresent);
 DECLHIDDEN(void) devpciR3HotPlugSlotSetPresence(PPDMDEVINS pDevInsPort, bool fPresent);
-DECLHIDDEN(void) devpciR3HotPlugSlotPressAttentionButton(PPDMDEVINS pDevInsPort);
+DECLHIDDEN(bool) devpciR3HotPlugSlotPressAttentionButton(PPDMDEVINS pDevInsPort);
 DECLHIDDEN(bool) devpciR3HotPlugSlotIsLinkUp(PPDMDEVINS pDevInsPort);
 DECL_HIDDEN_CALLBACK(int) devpciR3CommonSaveExec(PPDMDEVINS pDevIns, PSSMHANDLE pSSM);
 DECL_HIDDEN_CALLBACK(int) devpciR3CommonLoadExec(PPDMDEVINS pDevIns, PSSMHANDLE pSSM, uint32_t uVersion, uint32_t uPass);

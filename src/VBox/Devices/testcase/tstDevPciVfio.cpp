@@ -4924,6 +4924,289 @@ static void tstPortSavedState(void)
 
 
 /**
+ * A device is taken out of the hot-plug capable slot and one is put in before
+ * the guest has taken note of the first going, as it is with a VM which is
+ * paused meanwhile: the guest finds the slot empty first, and the device which
+ * is in it when it has cleared what it was told.
+ */
+static void tstPortSlotGoneAndBack(void)
+{
+    RTTestISub("Root port: a device goes and one comes before the guest has taken note");
+
+    PPDMDEVINS pDevInsPort = NULL;
+    int rc = tstPortFixtureSetup("RootCmplxRootPort", true /*fHotPlug*/, NULL, NULL, &pDevInsPort, NULL);
+    RTTESTI_CHECK_MSG(RT_SUCCESS(rc), ("ich9pcibridge with hot-plug: %Rrc - %s\n", rc, tstPdmGetLastError()));
+    if (RT_SUCCESS(rc))
+    {
+        RTTESTI_CHECK_RC(devpciR3HotPlugSlotRegisterClient(pDevInsPort, pDevInsPort, tstPortLinkChanged, true /*fPresent*/),
+                         VINF_SUCCESS);
+        /* Before the VM construction is complete nobody is told anything about the slot.  A press
+           of the button then is none which was dropped for a device not shown. */
+        RTTESTI_CHECK(devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
+        RTTESTI_CHECK_RC(tstPdmInitComplete(), VINF_SUCCESS);
+        tstPdmPowerOn();
+        tstPortGuestSetBusNumbers();
+
+        /* The VM starts with a device in the slot, and the guest gets ready. */
+        uint32_t       cMsis      = 0;
+        uint32_t       cCalls     = 1;
+        uint16_t const uSltCtlOff = TSTPORT_SLTCTL_EMPTY    | TSTPORT_SLTCTL_ENABLES;
+        uint16_t const uSltCtlOn  = TSTPORT_SLTCTL_OCCUPIED | TSTPORT_SLTCTL_ENABLES;
+        uint16_t const fGone      = VBOX_PCI_EXP_SLTSTA_PRSD | VBOX_PCI_EXP_SLTSTA_LLCHG;
+        uint16_t const fThere     = VBOX_PCI_EXP_SLTSTA_PRES | VBOX_PCI_EXP_SLTSTA_PRSD | VBOX_PCI_EXP_SLTSTA_LLCHG;
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES, true, cCalls, cMsis);
+        tstPortGuestEnableMsi();
+        tstPortCfgWrite(TSTPORT_SLTCTL, uSltCtlOn, 2);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES | VBOX_PCI_EXP_SLTSTA_CMDC, true, cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_CMDC, 2);
+        RTTESTI_CHECK(tstPdmTimersGetSetCount() == 0);
+
+        /* The device is taken out and one is put in, with the power on all along.  The guest is
+           told of the first, and the slot is empty for it until it has cleared all it was told
+           and its time after that is up: there is no link, nothing is told to the device, and
+           there is no further interrupt.  The time does not start before the guest has taken note. */
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        tstPortCheck(__LINE__, fGone, false, cCalls, cMsis);
+        RTTESTI_CHECK(!devpciR3HotPlugSlotIsLinkUp(pDevInsPort));
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        tstPortCheck(__LINE__, fGone, false, cCalls, cMsis);
+        /* A press of the attention button is about a device the guest knows of: it is dropped,
+           and who pressed is told so. */
+        RTTESTI_CHECK(!devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
+        tstPortCheck(__LINE__, fGone, false, cCalls, cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_LLCHG, 2);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRSD, false, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 0);
+        tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_PRSD, 2);
+        tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
+        RTTESTI_CHECK(!devpciR3HotPlugSlotIsLinkUp(pDevInsPort));
+        RTTESTI_CHECK(!devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
+        tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 1);
+        tstPortCheck(__LINE__, fThere, true, ++cCalls, ++cMsis);
+        RTTESTI_CHECK(devpciR3HotPlugSlotIsLinkUp(pDevInsPort));
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES, true, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 0);
+
+        /* The same after the attention button was pressed for the device which goes, as taking a
+           device out by force does it.  The press goes with the device, so that the guest does
+           not take it for one about the device which comes.  With the press gone nothing is left
+           of what the guest was interrupted for, so the device going interrupts it again. */
+        RTTESTI_CHECK(devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES | VBOX_PCI_EXP_SLTSTA_ATNB, true, cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        tstPortCheck(__LINE__, fGone, false, cCalls, cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone | VBOX_PCI_EXP_SLTSTA_ATNB, 2);
+        tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 1);
+        tstPortCheck(__LINE__, fThere, true, ++cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+
+        /* A device which goes before the guest was told of it was never there for the guest:
+           one which goes before the guest has taken note of the last one going ... */
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, cCalls, cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+        tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 0);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        tstPortCheck(__LINE__, fThere, true, ++cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+
+        /* ... and one which goes while the time of the guest runs.  The slot is empty when it is up. */
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+        RTTESTI_CHECK(tstPdmTimersGetSetCount() == 1);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 1);
+        tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        tstPortCheck(__LINE__, fThere, true, ++cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+
+        /* A guest which keeps writing to the port does not wait without end: its time is started
+           anew for a number of times, and the time which runs then is the one it has. */
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        uint32_t const cArmsBusy = tstPdmTimersGetArmCount();
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+        for (unsigned i = 0; i < DEVPCIHPSLOT_SETTLE_ARMS_MAX * 2; i++)
+            tstPortCfgWrite(TSTPORT_SLTSTA, 0, 2);
+        RTTESTI_CHECK_MSG(tstPdmTimersGetArmCount() == cArmsBusy + DEVPCIHPSLOT_SETTLE_ARMS_MAX,
+                          ("the timer was set %u time(s)\n", tstPdmTimersGetArmCount() - cArmsBusy));
+        tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 1);
+        tstPortCheck(__LINE__, fThere, true, ++cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+
+        /* A guest which switches the power of the empty slot off when it has taken note gets the
+           device like any which is put into a slot without power: with the button.  Each of its
+           writes to the port starts its time anew. */
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        uint32_t const cArmsBefore = tstPdmTimersGetArmCount();
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+        RTTESTI_CHECK(tstPdmTimersGetArmCount() == cArmsBefore + 1);
+        tstPortCfgWrite(TSTPORT_SLTCTL, uSltCtlOff, 2);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_CMDC, false, cCalls, ++cMsis);
+        RTTESTI_CHECK(tstPdmTimersGetArmCount() == cArmsBefore + 2);
+        tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_CMDC, 2);
+        RTTESTI_CHECK(tstPdmTimersGetArmCount() == cArmsBefore + 3);
+        tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 1);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES | VBOX_PCI_EXP_SLTSTA_PRSD | VBOX_PCI_EXP_SLTSTA_ATNB, false, cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_PRSD | VBOX_PCI_EXP_SLTSTA_ATNB, 2);
+        RTTESTI_CHECK(tstPdmTimersGetArmCount() == cArmsBefore + 3);
+        tstPortCfgWrite(TSTPORT_SLTCTL, uSltCtlOn, 2);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES | VBOX_PCI_EXP_SLTSTA_CMDC | VBOX_PCI_EXP_SLTSTA_LLCHG, true, ++cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_CMDC | VBOX_PCI_EXP_SLTSTA_LLCHG, 2);
+
+        /* A guest which stops listening has taken note by that, and finds the device when its
+           time is up like one which has cleared what it was told: one which disables the
+           interrupt of the slot ... */
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        tstPortCfgWrite(TSTPORT_SLTCTL, uSltCtlOn & ~VBOX_PCI_EXP_SLTCTL_HPIE, 2);
+        tstPortCheck(__LINE__, fGone | VBOX_PCI_EXP_SLTSTA_CMDC, false, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 1);
+        tstPortCheck(__LINE__, fThere | VBOX_PCI_EXP_SLTSTA_CMDC, true, ++cCalls, cMsis);
+        tstPortCfgWrite(TSTPORT_SLTCTL, uSltCtlOn, 2);
+        tstPortCheck(__LINE__, fThere | VBOX_PCI_EXP_SLTSTA_CMDC, true, cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone | VBOX_PCI_EXP_SLTSTA_CMDC, 2);
+
+        /* ... and one which disables MSI of the port. */
+        uint16_t const fMsgCtrl = (uint16_t)tstPortCfgRead(TSTPORT_MSI_CAP + VBOX_MSI_CAP_MESSAGE_CONTROL, 2);
+        RTTESTI_CHECK(fMsgCtrl & VBOX_PCI_MSI_FLAGS_ENABLE);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        tstPortCfgWrite(TSTPORT_MSI_CAP + VBOX_MSI_CAP_MESSAGE_CONTROL, fMsgCtrl & ~VBOX_PCI_MSI_FLAGS_ENABLE, 2);
+        tstPortCheck(__LINE__, fGone, false, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 1);
+        tstPortCheck(__LINE__, fThere, true, ++cCalls, cMsis);
+        tstPortCfgWrite(TSTPORT_MSI_CAP + VBOX_MSI_CAP_MESSAGE_CONTROL, fMsgCtrl, 2);
+        tstPortCheck(__LINE__, fThere, true, cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+
+        /* A guest which goes by the attention button and the link did not ask for being told when
+           the presence of a device changes: it has taken note when it has cleared what the link did. */
+        tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED | TSTPORT_SLTCTL_ENABLES_BUTTON, 2);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES | VBOX_PCI_EXP_SLTSTA_CMDC, true, cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_CMDC, 2);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        tstPortCheck(__LINE__, fGone, false, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 0);
+        tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_LLCHG, 2);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRSD, false, cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 1);
+        tstPortCheck(__LINE__, fThere, true, ++cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+        tstPortCfgWrite(TSTPORT_SLTCTL, uSltCtlOn, 2);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES | VBOX_PCI_EXP_SLTSTA_CMDC, true, cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_CMDC, 2);
+
+        /* A reset of the VM shows what is there, to a guest which starts anew: before the guest
+           has taken note ... */
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        tstPortCheck(__LINE__, fGone, false, cCalls, cMsis);
+        tstPdmReset();
+        tstPortGuestSetBusNumbers();
+        RTTESTI_CHECK(tstPortCfgRead(TSTPORT_SLTCTL, 2) == TSTPORT_SLTCTL_OCCUPIED);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES, true, ++cCalls, cMsis);
+        /* The reset takes the interrupts of the port from the guest before it gets to the slot,
+           which is a guest having taken note.  The time which started by that changes nothing
+           when it is up. */
+        RTTESTI_CHECK(tstPdmTimersFire() == 1);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES, true, cCalls, cMsis);
+
+        /* ... and while its time runs, which changes nothing any more when it is up either. */
+        tstPortGuestEnableMsi();
+        tstPortCfgWrite(TSTPORT_SLTCTL, uSltCtlOn, 2);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES | VBOX_PCI_EXP_SLTSTA_CMDC, true, cCalls, ++cMsis);
+        tstPortCfgWrite(TSTPORT_SLTSTA, VBOX_PCI_EXP_SLTSTA_CMDC, 2);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, ++cMsis);
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+        tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
+        tstPdmReset();
+        tstPortGuestSetBusNumbers();
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES, true, ++cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 1);
+        tstPortCheck(__LINE__, VBOX_PCI_EXP_SLTSTA_PRES, true, cCalls, cMsis);
+
+        /* A state which was saved while the guest had not taken note loads as that: the slot is
+           empty for the guest, without a further interrupt, until it has and its time is up. */
+        tstPortLoadState(pDevInsPort, true /*fOccupied*/);
+        tstPortLoadU16(pDevInsPort, TSTPORT_SLTSTA, fGone);
+        pDevInsPort->apPciDevs[0]->abConfig[TSTPORT_LNKSTA + 1] &= (uint8_t)~(VBOX_PCI_EXP_LNKSTA_DL_ACT >> 8);
+        RTTESTI_CHECK_RC(tstPdmLoadStateDone(VINF_SUCCESS), VINF_SUCCESS);
+        tstPortCheck(__LINE__, fGone, false, ++cCalls, cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 0);
+        tstPortCfgWrite(TSTPORT_SLTSTA, fGone, 2);
+        tstPortCheck(__LINE__, 0, false, cCalls, cMsis);
+
+        /* The time of the guest is not part of a saved state.  One which was saved while it ran
+           is the state of an empty slot the guest knows of, and the device is there at once. */
+        RTTESTI_CHECK_RC(tstPdmLoadStateDone(VINF_SUCCESS), VINF_SUCCESS);
+        tstPortCheck(__LINE__, fThere, true, ++cCalls, ++cMsis);
+        RTTESTI_CHECK(tstPdmTimersFire() == 1);
+        tstPortCheck(__LINE__, fThere, true, cCalls, cMsis);
+
+        /* Who presses the button is told of a press which was dropped for a device not shown, and
+           of nothing else: a press with the slot empty is one for the guest, and after the VM is
+           powered off, when nobody is told anything, there is no point in pressing again, also
+           not with a device in the slot which the guest was not told of. */
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, false);
+        RTTESTI_CHECK(devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
+        devpciR3HotPlugSlotSetPresence(pDevInsPort, true);
+        RTTESTI_CHECK(!devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
+        tstPdmPowerOff();
+        RTTESTI_CHECK(devpciR3HotPlugSlotPressAttentionButton(pDevInsPort));
+    }
+    tstFixtureTeardown();
+}
+
+
+/**
+ * Checks whether the guest of the root port was told that the device in the slot
+ * went, or that the link to it changed, and has not taken note of it: it gets
+ * interrupts for the slot, it asked for the event, and the event is in the
+ * slot status still.  A device which is put in then is not there for the guest.
+ *
+ * @returns true if there is such news the guest has not taken note of, false if not.
+ * @param   uSltSta             The slot status.
+ */
+static bool tstPortGuestHasNotTakenNote(uint32_t uSltSta)
+{
+    uint32_t const uSltCtl = tstPortCfgRead(TSTPORT_SLTCTL, 2);
+    return (tstPortCfgRead(TSTPORT_MSI_CAP + VBOX_MSI_CAP_MESSAGE_CONTROL, 2) & VBOX_PCI_MSI_FLAGS_ENABLE)
+        && (uSltCtl & VBOX_PCI_EXP_SLTCTL_HPIE)
+        && (   (uSltSta & uSltCtl & VBOX_PCI_EXP_SLTSTA_PRSD)
+            || (   (uSltSta & VBOX_PCI_EXP_SLTSTA_LLCHG)
+                && (uSltCtl & VBOX_PCI_EXP_SLTCTL_LLCHG)));
+}
+
+
+/**
  * Checks what has to hold for a root port with a hot-plug capable slot
  * whatever the guest and the device in the slot do.
  *
@@ -4953,10 +5236,18 @@ static bool tstPortFuzzCheck(PPDMDEVINS pDevInsPort, uint8_t const *pabInitial, 
     uint32_t const uSltSta = tstPortCfgRead(TSTPORT_SLTSTA, 2);
     RTTESTI_CHECK_MSG(!(uSltSta & (VBOX_PCI_EXP_SLTSTA_PWRF | VBOX_PCI_EXP_SLTSTA_MRLS)), ("slot status %#RX32\n", uSltSta));
 
-    /* Presence, link and what the device in the slot knows about it go together. */
-    RTTESTI_CHECK_MSG(RT_BOOL(uSltSta & VBOX_PCI_EXP_SLTSTA_PRES) == fPresent, ("slot status %#RX32, fPresent=%d\n", uSltSta, fPresent));
-    bool const fLinkUp =    fPresent
-                         && !(tstPortCfgRead(TSTPORT_SLTCTL, 2) & VBOX_PCI_EXP_SLTCTL_PWRC)
+    /* Presence, link and what the device in the slot knows about it go together.  A device which
+       goes is gone for the guest at once.  One which comes is there for it at once as well, unless
+       the guest was told that the last one went, or that the link changed, and has not taken note
+       of it: then it is there some time after the guest has, which the timer of the port tells. */
+    uint32_t const uSltCtl    = tstPortCfgRead(TSTPORT_SLTCTL, 2);
+    bool const     fShown     = RT_BOOL(uSltSta & VBOX_PCI_EXP_SLTSTA_PRES);
+    bool const     fUnnoticed = tstPortGuestHasNotTakenNote(uSltSta);
+    RTTESTI_CHECK_MSG(fShown ? fPresent : (!fPresent || fUnnoticed || tstPdmTimersGetSetCount() > 0),
+                      ("slot status %#RX32, slot control %#RX32, fPresent=%d, %u timer(s) set\n",
+                       uSltSta, uSltCtl, fPresent, tstPdmTimersGetSetCount()));
+    bool const fLinkUp =    fShown
+                         && !(uSltCtl & VBOX_PCI_EXP_SLTCTL_PWRC)
                          && !(tstPortCfgRead(TSTPORT_LNKCTL, 2) & VBOX_PCI_EXP_LNKCTL_DISABLE)
                          && !(tstPortCfgRead(VBOX_PCI_BRIDGE_CONTROL, 2) & TSTPORT_BRIDGE_CTL_BUS_RESET);
     RTTESTI_CHECK_MSG(RT_BOOL(tstPortCfgRead(TSTPORT_LNKSTA, 2) & VBOX_PCI_EXP_LNKSTA_DL_ACT) == fLinkUp,
@@ -5073,7 +5364,7 @@ static void tstPortFuzz(void)
             else if (uOp < 66)
                 /* The guest switches the power of the slot. */
                 tstPortCfgWrite(TSTPORT_SLTCTL, tstPortCfgRead(TSTPORT_SLTCTL, 2) ^ VBOX_PCI_EXP_SLTCTL_PWRC, 2);
-            else if (uOp < 76)
+            else if (uOp < 72)
             {
                 /* The guest accesses what is behind the port, which is nothing. */
                 static const unsigned s_acb[] = { 1, 2, 4 };
@@ -5084,6 +5375,9 @@ static void tstPortFuzz(void)
                 else
                     tstPdmPciCfgWrite(TSTPORT_SEC_BUS, 0, off, tstRndValue(), cb);
             }
+            else if (uOp < 76)
+                /* The time the port gives the guest before it shows a device is up, if it runs. */
+                tstPdmTimersFire();
             else if (uOp < 88)
             {
                 /* The device comes or goes. */
@@ -5539,6 +5833,11 @@ static void tstSlotHostRequest(void)
             RTTESTI_CHECK_MSG(tstPdmPciCfgRead(TSTPORT_SEC_BUS, 1, VBOX_PCI_DEVICE_ID, 2) == TST_DEVICE_ID + 1, ("variant %u\n", iVariant));
             tstSlotGuestEnableDevice();
 
+            /* The guest has dealt with all there was about the slot, so that it gets an interrupt
+               for what comes next. */
+            tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+            uint32_t const cMsisBefore = tstPdmMsiGetCount();
+
             uint64_t const msStart = RTTimeMilliTS();
             bool           fAsked  = false;
             switch (iVariant)
@@ -5590,9 +5889,20 @@ static void tstSlotHostRequest(void)
                 RTTESTI_CHECK_MSG(cMsElapsed >= 300, ("the guest got %RU64 ms only\n", cMsElapsed));
             RTTESTI_CHECK_MSG(tstSlotWaitForEmpty(RT_MS_5SEC), ("the slot tells of a card after the host got the device\n"));
 
-            /* The guest was asked where there was a point. */
-            bool const fButton = RT_BOOL(tstPortCfgRead(TSTPORT_SLTSTA, 2) & VBOX_PCI_EXP_SLTSTA_ATNB);
-            RTTESTI_CHECK_MSG(fButton == (iVariant == 1), ("variant %u: fButton=%d fAsked=%d\n", iVariant, fButton, fAsked));
+            /* The guest was asked where there was a point, which shows by the interrupts it got.
+               The button goes with the device: a guest which finds it pressed with the slot
+               empty, or with the next device in it, would take it for something about that. */
+            static const uint8_t s_acMsis[6] =
+            {
+                2,      /* The button, and the slot being switched off, with which the device going comes. */
+                2,      /* The button, and the device going, which is news of its own for a guest which did nothing. */
+                2,      /* The slot being switched off, and the device going after the guest has dealt with that. */
+                1, 1, 1 /* The device going. */
+            };
+            bool const     fButton = RT_BOOL(tstPortCfgRead(TSTPORT_SLTSTA, 2) & VBOX_PCI_EXP_SLTSTA_ATNB);
+            uint32_t const cMsis   = tstPdmMsiGetCount() - cMsisBefore;
+            RTTESTI_CHECK_MSG(!fButton && cMsis == s_acMsis[iVariant],
+                              ("variant %u: fButton=%d fAsked=%d, %u interrupt(s)\n", iVariant, fButton, fAsked, cMsis));
 
             tstSlotCheckEmpty(__LINE__, pDevInsPort);
         }
@@ -5766,7 +6076,24 @@ static void tstSlotCheckMsi(unsigned uLine, PTSTVFIODEV pDev)
  */
 static void tstSlotCheckDeviceArrived(unsigned uLine, PPDMDEVINS pDevInsPort, PTSTVFIODEV pDev)
 {
-    uint32_t const uSltSta = tstPortCfgRead(TSTPORT_SLTSTA, 2);
+    /* A device which was put in before the guest had taken note of the last one going is not
+       there for the guest yet, see tstPortSlotGoneAndBack(): it takes note here, and the time
+       the port gives it after that is up. */
+    uint32_t uSltSta = tstPortCfgRead(TSTPORT_SLTSTA, 2);
+    if (!(uSltSta & VBOX_PCI_EXP_SLTSTA_PRES))
+    {
+        /* Only then: a guest which has nothing left to take note of gets the device at once. */
+        if (!tstPortGuestHasNotTakenNote(uSltSta))
+            RTTestIFailed("line %u: slot status %#RX32: the device is not there for a guest which has nothing to take note of\n",
+                          uLine, uSltSta);
+        if (devpciR3HotPlugSlotIsLinkUp(pDevInsPort))
+            RTTestIFailed("line %u: slot status %#RX32 with the link up\n", uLine, uSltSta);
+        tstPortCfgWrite(TSTPORT_SLTSTA, uSltSta, 2);
+        uint32_t const cTimersSet = tstPdmTimersFire();
+        if (cTimersSet != 1)
+            RTTestIFailed("line %u: %u timer(s) set after the guest has taken note\n", uLine, cTimersSet);
+        uSltSta = tstPortCfgRead(TSTPORT_SLTSTA, 2);
+    }
     if ((uSltSta & (VBOX_PCI_EXP_SLTSTA_PRES | VBOX_PCI_EXP_SLTSTA_PRSD)) != (VBOX_PCI_EXP_SLTSTA_PRES | VBOX_PCI_EXP_SLTSTA_PRSD))
         RTTestIFailed("line %u: slot status %#RX32\n", uLine, uSltSta);
     if (tstVfioKrnlDevGetOpenCount(pDev) != 1)
@@ -7993,6 +8320,14 @@ static void tstSlotInterface(void)
             tstSlotCheckState(__LINE__, pPort, true /*fHotPlug*/, false /*fPresent*/, false /*fInUse*/);
             RTTESTI_CHECK_RC(pPort->pfnAttach(pPort), VINF_SUCCESS);
             tstSlotCheckState(__LINE__, pPort, true /*fHotPlug*/, true /*fPresent*/, false /*fInUse*/);
+            /* The guest has not taken note of the device going yet.  It does, and the time the
+               port gives it after that is up: the device is there for it. */
+            tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED | TSTPORT_SLTCTL_ENABLES, 2);
+            tstSlotCheckState(__LINE__, pPort, true /*fHotPlug*/, true /*fPresent*/, false /*fInUse*/);
+            tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_EMPTY | TSTPORT_SLTCTL_ENABLES, 2);
+            tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+            RTTESTI_CHECK(tstPdmTimersFire() == 1);
+            tstSlotCheckState(__LINE__, pPort, true /*fHotPlug*/, true /*fPresent*/, false /*fInUse*/);
             tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED | TSTPORT_SLTCTL_ENABLES, 2);
             tstSlotCheckState(__LINE__, pPort, true /*fHotPlug*/, true /*fPresent*/, true /*fInUse*/);
 
@@ -8916,15 +9251,40 @@ static bool tstSlotFuzzIsPresent(TSTSLOTFUZZ const *pFuzz, bool *pfInUse)
 
 
 /**
+ * Checks whether the root port has a device in its slot.  That is not what it
+ * tells the guest: a device which was put in is not there for a guest which has
+ * not taken note of the last one going, see tstPortSlotGoneAndBack().
+ *
+ * @returns true if the port has a device in its slot, false if not.
+ * @param   pDevInsPort         The device instance of the root port.
+ */
+static bool tstSlotPortHasDevice(PPDMDEVINS pDevInsPort)
+{
+    PDEVPCIBUSCC const pBusCC = PDMINS_2_DATA_CC(pDevInsPort, PDEVPCIBUSCC);
+    int const rcLock = pBusCC->pPciHlpR3->pfnLock(pDevInsPort, VERR_IGNORED);
+    bool const fPresent = pBusCC->HotPlugSlot.fPresent;
+    if (RT_SUCCESS(rcLock))
+        pBusCC->pPciHlpR3->pfnUnlock(pDevInsPort);
+    return fPresent;
+}
+
+
+/**
  * Waits for the thread of the passthrough device which watches what the host
- * wants to have taken the device out of the slot.
+ * wants to have taken the device out of the slot and to have told the root
+ * port.  The slot telling the guest of no card is no sign of that: it tells of
+ * none either while the guest was not told of the device yet.
  *
  * @param   pFuzz               What the test goes by.
+ * @param   fHeld               Whether the device is held on to after an error
+ *                              and stays open therefore.
  */
-static void tstSlotFuzzWaitForEmpty(TSTSLOTFUZZ const *pFuzz)
+static void tstSlotFuzzWaitForEmpty(TSTSLOTFUZZ const *pFuzz, bool fHeld)
 {
     uint64_t const msStart = RTTimeMilliTS();
-    while (   tstVfioKrnlDevGetOpenCount(pFuzz->pDev) != 0
+    while (   (   !fHeld
+               && tstVfioKrnlDevGetOpenCount(pFuzz->pDev) != 0)
+           || tstSlotPortHasDevice(pFuzz->pDevInsPort)
            || (tstPortCfgRead(TSTPORT_SLTSTA, 2) & VBOX_PCI_EXP_SLTSTA_PRES))
     {
         if (RTTimeMilliTS() - msStart >= RT_MS_10SEC)
@@ -8949,6 +9309,9 @@ static void tstSlotFuzzGuestSetup(void)
     tstPortCfgWrite(TSTPORT_LNKCTL, 0, 2);
     tstPortCfgWrite(TSTPORT_SLTCTL, TSTPORT_SLTCTL_OCCUPIED | TSTPORT_SLTCTL_ENABLES, 2);
     tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+    /* A device which was put in before the guest had taken note of the last one going is
+       there for it when the time is up which the root port gives it after that. */
+    tstPdmTimersFire();
     if (tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, VBOX_PCI_VENDOR_ID, 2) == TST_VENDOR_ID)
         tstSlotGuestEnableDevice();
 }
@@ -9020,14 +9383,21 @@ static bool tstSlotFuzzCheck(TSTSLOTFUZZ *pFuzz)
         pszWhat = "the number of open file descriptors";
     else if (tstVfioKrnlGetDmaMappedBytes() != pFuzz->cbDmaMapped)
         pszWhat = "the guest memory mapped for DMA";
-    else if (RT_BOOL(uSltSta & VBOX_PCI_EXP_SLTSTA_PRES) != fPresent)
+    else if (   RT_BOOL(uSltSta & VBOX_PCI_EXP_SLTSTA_PRES) != fPresent
+             && (   !fPresent
+                 || (   !tstPortGuestHasNotTakenNote(uSltSta)
+                     && tstPdmTimersGetSetCount() == 0)))
+        /* A device which is put in is not there for a guest which has not taken note of the last
+           one going, and not before the time is up which the root port gives it after that. */
         pszWhat = "what the slot tells the guest about a device being there";
     else if (fInUse != (fPresent && devpciR3HotPlugSlotIsLinkUp(pFuzz->pDevInsPort)))
         pszWhat = "the device being in use";
     else if (!fPresent && tstPdmGetMmio2MappedCount() != 0)
         pszWhat = "memory of an absent device being mapped into the guest";
-    else if (!fPresent && tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, VBOX_PCI_VENDOR_ID, 2) != UINT32_C(0xffff))
-        pszWhat = "the guest finding a function of an absent device";
+    else if (   (   !fPresent
+                 || !(uSltSta & VBOX_PCI_EXP_SLTSTA_PRES))
+             && tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, VBOX_PCI_VENDOR_ID, 2) != UINT32_C(0xffff))
+        pszWhat = "the guest finding a function of a device which is absent or which it was not told of";
     else if (tstVfioKrnlGetViolationCount() != 0)
         pszWhat = "requests to the kernel which are out of bounds";
     if (!pszWhat)
@@ -9114,6 +9484,9 @@ static void tstSlotFuzzWorker(uint32_t cMsHold)
         for (uint32_t iOp = 0; iOp < cOps; iOp++)
         {
             uint32_t const cErrorsBefore = RTTestIErrorCount();
+            /* Time passes: what the root port has a timer running for is due now and then. */
+            if (tstRndChance(10))
+                tstPdmTimersFire();
             bool           fInUse        = false;
             bool const     fPresent      = tstSlotFuzzIsPresent(&Fuzz, &fInUse);
             uint32_t const uOp           = tstRnd(0, 99);
@@ -9230,12 +9603,12 @@ static void tstSlotFuzzWorker(uint32_t cMsHold)
                     if (tstRndChance(cMsHold ? 30 : 70))
                     {
                         tstVfioKrnlDevRequest(Fuzz.pDev);
-                        tstSlotFuzzWaitForEmpty(&Fuzz);
+                        tstSlotFuzzWaitForEmpty(&Fuzz, false /*fHeld*/);
                     }
                     else if (!cMsHold)
                     {
                         tstVfioKrnlDevSignalError(Fuzz.pDev);
-                        tstSlotFuzzWaitForEmpty(&Fuzz);
+                        tstSlotFuzzWaitForEmpty(&Fuzz, false /*fHeld*/);
                     }
                     else
                     {
@@ -9248,7 +9621,7 @@ static void tstSlotFuzzWorker(uint32_t cMsHold)
                         }
                         tstVfioKrnlDevSignalError(Fuzz.pDev);
                         Fuzz.fErrorSinceAttach = true;
-                        RTTESTI_CHECK_MSG(tstSlotWaitForEmpty(RT_MS_10SEC), ("the device was not taken out of the slot after an error\n"));
+                        tstSlotFuzzWaitForEmpty(&Fuzz, true /*fHeld*/);
                     }
                     cTakenByHost++;
                 }
@@ -9264,7 +9637,7 @@ static void tstSlotFuzzWorker(uint32_t cMsHold)
                     tstVfioKrnlDevRemove(Fuzz.pDev);
                     if (fPresent)
                     {
-                        tstSlotFuzzWaitForEmpty(&Fuzz);
+                        tstSlotFuzzWaitForEmpty(&Fuzz, false /*fHeld*/);
                         cTakenByHost++;
                     }
                     fKrnlThere = false;
@@ -9906,6 +10279,7 @@ int main()
     tstPortRegisters();
     tstPortSlotEvents();
     tstPortSlotInsert();
+    tstPortSlotGoneAndBack();
     tstPortDevice();
     tstPortSavedState();
     tstSlotPower();
