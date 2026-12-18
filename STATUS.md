@@ -4839,6 +4839,18 @@ not built by themselves this time either, see the decision of
 and a build which fails names the file; if one of the merged heads
 fails in a way which does not, upstream's head is built then.
 
+The same merges exist without the change to the port as well since
+2026-12-18, as local branches: upstream's branch merged into the head
+of each merge request as it is (`scratch/rel7224-72` `74fd5a98`,
+`scratch/rel7224-72kvm` `f47e8c94`, `scratch/rel7224-v1` `e7ffebcb`).
+None has a conflict. With the change to the port merged on top, each
+of them gives the very tree of the merge which was made the other way
+round (`3ac1f36b`, `44d31378`, `dab7c2a3`), so the two orders end at
+the same sources, and run 484 is a run of what both end at for the
+7.2 line with the KVM backend. These branches are for the case which
+the decision of 2026-12-18 names, that the run with Windows does not
+come about; they are not pushed and not built.
+
 **For the 7.1 lines.** Upstream gave its 7.1 branch none of it. As with
 what the 7.2 line received before (see "The 7.1 line and what the 7.2
 line received after it"), the changes which have code on 7.1 are taken
@@ -6869,6 +6881,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-18 | Release 7.2.24 of upstream is merged on branches of their own first, the 7.2 line with the KVM backend before the others, and upstream's heads are not built by themselves unless a merged head fails in a way which does not name its cause. The 7.1 lines get those of its fourteen changes which have code there, read by a second reader before they are pushed anywhere | The changes are small and in files this work does not touch, and a build by itself is half an hour of the ten the week has; the line with the KVM backend is the one the simulation runs on. Upstream gave its 7.1 branch none of the changes; since 2026-11-20 the 7.1 lines here get what the 7.2 line gets and what has code there |
 | 2026-12-18 | The run with Windows for the change to the port is tried on two more days, 2026-12-19 and 2026-12-20, with three starts a day at most. If none of them gets a runner on which Windows runs at that depth, release 7.2.24 goes onto the branches of the merge requests without the change to the port, merged by itself and with a run of its own for each line, and the change to the port stays on its branches until a run with Windows has passed (provisional) | Six starts in a row got an AMD processor (runs 478 to 480, 482, 483 and 485), and which processor a run gets is not ours to choose. The merge of the release was put on top of the change to the port, which is right while that change is a day from its last run and wrong when it keeps the fixes of a release off the branches for longer. Those fixes are in files this work does not touch, and run 484 passed with both. The rule stays that the change to the port becomes part of a merge request only after the simulation with Windows has passed with it |
 | 2026-12-18 | The branch with the changes of release 7.2.24 for 7.1 is pushed, and its build with the testcases of the tree is the first run of 2026-12-19, before the runs for the merge of upstream and before the tries with Windows | These are the fixes of a release for a line which this work keeps, and nothing about them waits for the run with Windows, which is about another change. A run which needs no kind of processor comes before the tries with Windows in any case, see the decision of 2026-12-15 |
+| 2026-12-18 | The runs of 2026-12-19 are, in this order: the changes of release 7.2.24 on the branch for 7.1, the branch of request 402, then the tries with Windows, hours apart. The runs for the lines of this work with the release merged wait until it is known how the run with Windows ended | A run on a head which has the change to the port is worth nothing if the run with Windows shows that the change has to be altered, and the head without it is another tree. The two runs before it cannot lose their worth that way. Which of the two trees a line is run with is decided when the run with Windows has passed, or has not come about by the end of 2026-12-20; both are prepared as branches, see "Release 7.2.24 of upstream" |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
