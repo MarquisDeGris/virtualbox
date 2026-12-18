@@ -4866,10 +4866,15 @@ found nothing more in it.
 
 The two commits are on the branch `scratch/bp71-7224` (`6819a383`),
 pushed to the fork on 2026-12-18, and are not built and not run yet.
-Computed without a work tree, the
-first applies without a conflict to `pci-passthrough-hotplug-7.1` and
-`-7.1-kvm` and to their heads with the change to the port on top.
-The build and the testcases of the tree on that branch are the first
+On 2026-12-18 the two commits were also picked onto the head of
+`pci-passthrough-hotplug-7.1`, computed without a work tree: the
+branch `scratch/up7224-71` (`1a3a1793`), each commit with the changed
+lines of its original, and `scratch/up7224-71kvm` (`3fcc68d4`) is that
+branch merged into the line with the KVM backend. Neither has a
+conflict, and the change to the port (`scratch/slot-press-71` and
+`-71kvm`) merges onto each without one: the two sets of changes have
+no file in common. Both branches are local, not pushed and not built.
+The build and the testcases of the tree on `scratch/bp71-7224` are the first
 run of 2026-12-19; `backports-7.1` (merge request #3) is moved when
 they pass. The runs of the two branches of this work for 7.1 come
 after that, the tests and the simulation on the branch with the KVM
@@ -6602,6 +6607,13 @@ harness since WP5, saved states since the fourth part of WP6.
    an AMD processor three times on 2026-12-18 and was ended at its
    start (runs 482, 483 and 485), so no further run was started on
    that day. With the three starts of 2026-12-15 that is six in a row.
+   Two starts within a minute of each other got the same kind of
+   processor both times (runs 478 and 479, 482 and 483), so the tries
+   are hours apart from now on. The hour of the day tells little: of
+   the earlier runs whose logs name their processor, 123 had an Intel
+   one and 93 an AMD one (a start which was ended at once leaves no
+   log and is not among them), and the six starts were at hours of
+   the day at which earlier runs had got both.
    It is tried again on 2026-12-19 and 2026-12-20; see the decision of
    2026-12-18 for what follows if none of those runs. The ten parts
    with the Linux guest pass with the change, on the head which has
