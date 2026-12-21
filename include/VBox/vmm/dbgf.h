@@ -2872,6 +2872,83 @@ VMMR3DECL(int)      DBGFR3CoreWrite(PUVM pUVM, const char *pszFilename, bool fRe
 
 
 /** @defgroup grp_dbgf_plug_in      The DBGF Plug-in Interface
+ *
+ * A debugger plug-in is a shared library which DBGF loads into the process of
+ * a VM and which adds to what the debugger of that VM can tell.  The one
+ * which comes with VirtualBox, DbgPlugInDiggers
+ * (src/VBox/Debugger/DBGPlugInDiggers.cpp), has the guest OS diggers in it.
+ *
+ * @section sec_dbgf_plug_in_module     The module and its entry point
+ *
+ * The file is named DBGF_PLUG_IN_PREFIX, then the name of the plug-in, then
+ * the suffix which shared libraries have on the host.  The name is made of
+ * letters and digits, does not start with a digit and has at most 63
+ * characters.  On Linux, DbgPlugInDiggers.so is the plug-in "Diggers".
+ *
+ * The module exports one function, DbgPlugInEntry (DBGF_PLUG_IN_ENTRYPOINT),
+ * which is a FNDBGFPLUGIN.  DBGF calls it
+ *      - with DBGFPLUGINOP_INIT after it loaded the module for a VM.  The
+ *        argument is the version of the VirtualBox which loads it.  A
+ *        plug-in which was built for another one (VBOX_VERSION of
+ *        VBox/version.h) is to return VERR_VERSION_MISMATCH, as the
+ *        functions and structures it is handed are not kept the same from
+ *        one version to the next.  This is where the plug-in registers what
+ *        it has.  When it fails it takes back what it registered so far, and
+ *        the module is unloaded.
+ *      - with DBGFPLUGINOP_TERM before the module is unloaded.  The plug-in
+ *        deregisters all it registered, as its code and data are gone
+ *        afterwards.
+ *
+ * It returns VERR_NOT_SUPPORTED for an operation it does not know.
+ *
+ * A plug-in does not link with the VMM.  It calls the VMM through the table
+ * of functions which it is handed with each call, pVMM (VMMR3VTABLE): what is
+ * DBGFR3OSRegister() here is pVMM->pfnDBGFR3OSRegister() in a plug-in.
+ *
+ * @section sec_dbgf_plug_in_register   What a plug-in registers
+ *
+ *      - Info handlers, with DBGFR3InfoRegisterExternal() or
+ *        DBGFR3InfoRegisterExternalArgv(): a name, a description and a
+ *        function (FNDBGFHANDLEREXT or FNDBGFINFOARGVEXT) which is given the
+ *        arguments of the user and writes through the output helpers it is
+ *        handed (DBGFINFOHLP).  In the debugger console the command "info"
+ *        with the name runs the handler, the OS/2 digger's "info sas" for
+ *        one, and "info help" lists it with all the others.
+ *        This is the way for a plug-in to add something which is called by
+ *        a name.  DBGFR3InfoDeregisterExternal() takes a handler away again.
+ *      - Guest OS diggers, with DBGFR3OSRegister(): a DBGFOSREG each, which
+ *        see.  When the guest OS is to be detected (DBGFR3OSDetect(), the
+ *        command "detect" of the console), DBGF asks the diggers one after
+ *        the other whether the guest is theirs (pfnProbe) and goes on with
+ *        the first which says so (pfnInit, or pfnRefresh if it is the one in
+ *        use already).  A digger can register info handlers of its own while
+ *        it is the one in use, between pfnInit and pfnTerm, as the one for
+ *        OS/2 does (src/VBox/Debugger/DBGPlugInOS2.cpp).
+ *        DBGFR3OSDeregister() takes a digger away again.
+ *
+ * The commands of the debugger console themselves (DBGCCMD and
+ * DBGCRegisterCommands() of VBox/dbg.h) belong to the console and not to
+ * DBGF.  This interface has nothing for them, and none of the plug-ins in
+ * the tree adds one.
+ *
+ * @section sec_dbgf_plug_in_load       How a plug-in gets loaded
+ *
+ * The debugger console loads all plug-ins it finds in the directory with the
+ * architecture specific files of VirtualBox (RTPathAppPrivateArch()) when it
+ * attaches to a VM, and so do the stubs for GDB and KD, see
+ * DBGFR3PlugInLoadAll().  Other plug-ins
+ * are loaded with the command "loadplugin" of the console,
+ * DBGFR3PlugInLoad(), which takes the name of a plug-in or the path of its
+ * file.  A name is looked for in that directory first, then in
+ * the directories which the CFGM value /DBGF/PlugInPath lists, then in those
+ * of the environment variable VBOXDBG_PLUG_IN_PATH.  Both lists are separated
+ * by semicolons, on every host.  "unloadplugin" unloads a plug-in, and
+ * "info plugins" lists those which are loaded.
+ *
+ * In a hardened build a plug-in is loaded only after
+ * SUPR3HardenedVerifyPlugIn() passed its file: the file and each directory on
+ * the path to it are checked, and on Windows the file has to be signed.
+ *
  * @{
  */
 
