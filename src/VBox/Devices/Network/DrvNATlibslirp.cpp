@@ -1722,7 +1722,9 @@ static DECLCALLBACK(int) drvNATConstruct(PPDMDRVINS pDrvIns, PCFGMNODE pCfg, uin
 
     slirpCfg.vhostname = "vbox";
     slirpCfg.tftp_server_name = pThis->pszNextServer;
-    slirpCfg.tftp_path = pThis->pszTFTPPrefix;
+    /* An empty prefix disables TFTP as a missing one does (r175282 of the 7.2
+       branch, where this driver is DrvNAT.cpp). */
+    slirpCfg.tftp_path = pThis->pszTFTPPrefix && *pThis->pszTFTPPrefix ? pThis->pszTFTPPrefix : NULL;
     slirpCfg.bootfile = pThis->pszBootFile;
     slirpCfg.vdhcp_start = vdhcp_start;
     slirpCfg.vnameserver = vnameserver;

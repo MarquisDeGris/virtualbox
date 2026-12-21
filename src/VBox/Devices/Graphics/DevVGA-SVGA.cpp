@@ -3137,14 +3137,14 @@ static int vmsvgaR3DebugFifoAccess(PVM pVM, PVGASTATE pThis, RTGCPHYS GCPhys, bo
  * @param   pvBuf           What the guest is reading/writing.
  * @param   cbBuf           How much it's reading/writing.
  * @param   enmAccessType   The access type.
- * @param   enmOrigin       Who is making the access.
+ * @param   fOrigin         Who is making the access.
  * @param   pvUser          User argument.
  */
 static DECLCALLBACK(VBOXSTRICTRC)
 vmsvgaR3FifoAccessHandler(PVM pVM, PVMCPU pVCpu, RTGCPHYS GCPhys, void *pvPhys, void *pvBuf, size_t cbBuf,
-                          PGMACCESSTYPE enmAccessType, PGMACCESSORIGIN enmOrigin, void *pvUser)
+                          PGMACCESSTYPE enmAccessType, PGMACCESSORIGIN fOrigin, void *pvUser)
 {
-    NOREF(pVCpu); NOREF(pvPhys); NOREF(pvBuf); NOREF(cbBuf); NOREF(enmOrigin); NOREF(enmAccessType); NOREF(GCPhys);
+    NOREF(pVCpu); NOREF(pvPhys); NOREF(pvBuf); NOREF(cbBuf); NOREF(fOrigin); NOREF(enmAccessType); NOREF(GCPhys);
     PVGASTATE pThis = (PVGASTATE)pvUser;
     AssertPtr(pThis);
 
@@ -3194,17 +3194,17 @@ vmsvgaR3FifoAccessHandler(PVM pVM, PVMCPU pVCpu, RTGCPHYS GCPhys, void *pvPhys, 
  * @param   pvBuf           What the guest is reading/writing.
  * @param   cbBuf           How much it's reading/writing.
  * @param   enmAccessType   The access type.
- * @param   enmOrigin       Who is making the access.
+ * @param   fOrigin         Who is making the access.
  * @param   pvUser          User argument.
  */
 static DECLCALLBACK(VBOXSTRICTRC)
 vmsvgaR3GmrAccessHandler(PVM pVM, PVMCPU pVCpu, RTGCPHYS GCPhys, void *pvPhys, void *pvBuf, size_t cbBuf,
-                         PGMACCESSTYPE enmAccessType, PGMACCESSORIGIN enmOrigin, void *pvUser)
+                         PGMACCESSTYPE enmAccessType, PGMACCESSORIGIN fOrigin, void *pvUser)
 {
     PVGASTATE   pThis = (PVGASTATE)pvUser;
     Assert(pThis);
     PVMSVGAR3STATE pSVGAState = pThisCC->svga.pSvgaR3State;
-    NOREF(pVCpu); NOREF(pvPhys); NOREF(pvBuf); NOREF(cbBuf); NOREF(enmAccessType); NOREF(enmOrigin);
+    NOREF(pVCpu); NOREF(pvPhys); NOREF(pvBuf); NOREF(cbBuf); NOREF(enmAccessType); NOREF(fOrigin);
 
     Log(("vmsvgaR3GmrAccessHandler: GMR access to page %RGp\n", GCPhys));
 
@@ -4466,7 +4466,15 @@ static void vmsvgaR3FifoHandleExtCmd(PPDMDEVINS pDevIns, PVGASTATE pThis, PVGAST
             Log(("vmsvgaR3FifoLoop: VMSVGA_FIFO_EXTCMD_LOADSTATE.\n"));
             PVMSVGA_STATE_LOAD pLoadState = (PVMSVGA_STATE_LOAD)pThisCC->svga.pvFIFOExtCmdParam;
             AssertLogRelMsgBreak(RT_VALID_PTR(pLoadState), ("pLoadState=%p\n", pLoadState));
-            vmsvgaR3LoadExecFifo(pDevIns->pHlpR3, pThis, pThisCC, pLoadState->pSSM, pLoadState->uVersion, pLoadState->uPass);
+            int rc = vmsvgaR3LoadExecFifo(pDevIns->pHlpR3, pThis, pThisCC, pLoadState->pSSM,
+                                         pLoadState->uVersion, pLoadState->uPass);
+            if (RT_FAILURE(rc))
+            {
+                pDevIns->pHlpR3->pfnSSMSetLoadError(pLoadState->pSSM, rc, RT_SRC_POS,
+                                                  N_("Failed to load VMSVGA screen state"));
+                break;
+            }
+
 # ifdef VBOX_WITH_VMSVGA3D
             if (pThis->svga.f3DEnabled || pThis->svga.fVMSVGA2dGBO)
             {
@@ -6267,35 +6275,92 @@ static int vmsvgaR3LoadExecFifo(PCPDMDEVHLPR3 pHlp, PVGASTATE pThis, PVGASTATECC
 
             if (screen.idScreen < RT_ELEMENTS(pSVGAState->aScreens))
             {
+                /* Validate the screen extent before creating its output target. */
+                uint64_t const cPixels = (uint64_t)screen.cWidth * screen.cHeight;
+                AssertLogRelMsgReturn(   screen.cWidth > 0 && screen.cWidth <= pThis->svga.u32MaxWidth
+                                     && screen.cHeight > 0 && screen.cHeight <= pThis->svga.u32MaxHeight
+                                     && cPixels <= UINT32_MAX / 4,
+                                      ("Invalid screen size: %ux%u\n", screen.cWidth, screen.cHeight),
+                                      VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
+
+                uint32_t const cbScanline = screen.cWidth * 4;
+                if (screen.offVRAM == VMSVGA_VRAM_OFFSET_SCREEN_TARGET)
+                {
+                    /* Screen targets use a tightly packed heap buffer. */
+                    AssertLogRelMsgReturn(screen.cbPitch == cbScanline,
+                                          ("Invalid screen target pitch: %u, expected %u\n", screen.cbPitch, cbScanline),
+                                          VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
+                }
+                else
+                {
+                    AssertLogRelMsgReturn(   screen.offVRAM < pThis->vram_size
+                                         && screen.cbPitch >= cbScanline
+                                         && (uint64_t)screen.cbPitch * screen.cHeight <= pThis->vram_size - screen.offVRAM,
+                                          ("Invalid screen VRAM extent: offset=%#x, pitch=%u, height=%u, VRAM size=%#x\n",
+                                           screen.offVRAM, screen.cbPitch, screen.cHeight, pThis->vram_size),
+                                          VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
+                }
+
+                /* 7.1: what the state has of the content of the screen is read
+                   before the screen is taken, so a screen which is refused here
+                   is not left behind. */
+                uint32_t cbBitmap = 0;
+                if (uVersion >= VGA_SAVEDSTATE_VERSION_VMSVGA_DX)
+                {
+                    rc = pHlp->pfnSSMGetU32(pSSM, &cbBitmap); /* Size of screen bitmap. */
+                    AssertLogRelRCReturn(rc, rc);
+                }
+
+                void *pvBitmap = NULL;
+                if (cbBitmap)
+                {
+                    /* 7.1: a screen which has a bitmap is a screen target, whose lines
+                       follow each other without a gap, and what was saved is all of
+                       its lines.  A screen is not larger than the largest one (checked
+                       above, and the largest one in vmsvgaR3LoadExec), and the bitmap
+                       has room for the largest one.  (On 7.2 the saved size is compared
+                       with the size of the output buffer of the screen.) */
+                    AssertLogRelMsgReturn(   screen.cbPitch == cbScanline
+                                          && cbBitmap == cbScanline * screen.cHeight,
+                                          ("Invalid screen bitmap: saved size=%RU32, pitch=%u, width=%u, height=%u\n",
+                                           cbBitmap, screen.cbPitch, screen.cWidth, screen.cHeight),
+                                          VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
+
+#ifndef PERMANENT_SCREEN_BITMAP
+                    pvBitmap = RTMemAlloc(cbBitmap);
+#else
+                    pvBitmap = RTMemAllocZ(pThis->svga.u32MaxWidth * pThis->svga.u32MaxHeight * 4);
+#endif
+                    AssertPtrReturn(pvBitmap, VERR_NO_MEMORY);
+
+                    rc = pHlp->pfnSSMGetMem(pSSM, pvBitmap, cbBitmap);
+                    if (RT_FAILURE(rc))
+                        RTMemFree(pvBitmap);
+                    AssertLogRelRCReturn(rc, rc);
+#ifdef PERMANENT_SCREEN_BITMAP
+                    /* Older versions did not use VMSVGA_VRAM_OFFSET_SCREEN_TARGET to mark screen target
+                     * backed screens and offVRAM was 0 for such screens. However these versions always
+                     * stored pvScreenBitmap for them. Adjust the value.
+                     */
+                    if (screen.offVRAM == 0)
+                        screen.offVRAM = VMSVGA_VRAM_OFFSET_SCREEN_TARGET;
+#endif
+                }
+#ifdef PERMANENT_SCREEN_BITMAP
+                else
+                {
+                    /* 7.1: a screen target is shown from its bitmap, so one which
+                       comes without it is not taken. */
+                    AssertLogRelMsgReturn(screen.offVRAM != VMSVGA_VRAM_OFFSET_SCREEN_TARGET,
+                                          ("Screen target %u without a bitmap\n", screen.idScreen),
+                                          VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
+                }
+#endif
+
                 VMSVGASCREENOBJECT *pScreen = &pSVGAState->aScreens[screen.idScreen];
                 *pScreen = screen;
                 pScreen->fModified = true;
-
-                if (uVersion >= VGA_SAVEDSTATE_VERSION_VMSVGA_DX)
-                {
-                    uint32_t u32;
-                    pHlp->pfnSSMGetU32(pSSM, &u32); /* Size of screen bitmap. */
-                    AssertLogRelRCReturn(rc, rc);
-                    if (u32)
-                    {
-#ifndef PERMANENT_SCREEN_BITMAP
-                        pScreen->pvScreenBitmap = RTMemAlloc(u32);
-#else
-                        pScreen->pvScreenBitmap = RTMemAllocZ(pThis->svga.u32MaxWidth * pThis->svga.u32MaxHeight * 4);
-#endif
-                        AssertPtrReturn(pScreen->pvScreenBitmap, VERR_NO_MEMORY);
-
-                        pHlp->pfnSSMGetMem(pSSM, pScreen->pvScreenBitmap, u32);
-#ifdef PERMANENT_SCREEN_BITMAP
-                        /* Older versions did not use VMSVGA_VRAM_OFFSET_SCREEN_TARGET to mark screen target
-                         * backed screens and offVRAM was 0 for such screens. However these versions always
-                         * stored pvScreenBitmap for them. Adjust the value.
-                         */
-                        if (pScreen->offVRAM == 0)
-                            pScreen->offVRAM = VMSVGA_VRAM_OFFSET_SCREEN_TARGET;
-#endif
-                    }
-                }
+                pScreen->pvScreenBitmap = pvBitmap;
             }
             else
             {
@@ -6341,6 +6406,17 @@ int vmsvgaR3LoadExec(PPDMDEVINS pDevIns, PSSMHANDLE pSSM, uint32_t uVersion, uin
     /* Load our part of the VGAState */
     rc = pHlp->pfnSSMGetStructEx(pSSM, &pThis->svga, sizeof(pThis->svga), 0, g_aVGAStateSVGAFields, NULL);
     AssertRCReturn(rc, rc);
+
+    /* 7.1: The largest size of a screen comes with the state.  The constructor
+       makes it one which fits into the VRAM with four bytes for a pixel, and
+       the bitmap of a screen target is allocated with this size, so a state
+       has to keep to that. */
+    AssertLogRelMsgReturn(   pThis->svga.u32MaxWidth > 0
+                          && pThis->svga.u32MaxHeight > 0
+                          && (uint64_t)pThis->svga.u32MaxWidth * pThis->svga.u32MaxHeight <= pThis->vram_size / 4,
+                          ("Invalid maximum screen size: %ux%u, VRAM size=%#x\n",
+                           pThis->svga.u32MaxWidth, pThis->svga.u32MaxHeight, pThis->vram_size),
+                          VERR_SSM_DATA_UNIT_FORMAT_CHANGED);
 
     if (pThis->svga.fVMSVGA2dGBO)
     {
@@ -6517,7 +6593,7 @@ int vmsvgaR3LoadExec(PPDMDEVINS pDevIns, PSSMHANDLE pSSM, uint32_t uVersion, uin
     rc = vmsvgaR3RunExtCmdOnFifoThread(pDevIns, pThis, pThisCC, VMSVGA_FIFO_EXTCMD_LOADSTATE, &LoadState, RT_INDEFINITE_WAIT);
     AssertLogRelRCReturn(rc, rc);
 
-    return VINF_SUCCESS;
+    return pHlp->pfnSSMHandleGetStatus(pSSM);
 }
 
 /**

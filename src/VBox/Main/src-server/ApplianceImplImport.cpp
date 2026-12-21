@@ -381,7 +381,35 @@ HRESULT Appliance::interpret()
             /* The NVRAM file does not have a <vbox:Machine> entry so we only need to check the OVF details. */
             if (vsysThis.strNvramPath.isNotEmpty())
                 pNewDesc->i_addEntry(VirtualSystemDescriptionType_NVRAM, "", vsysThis.strNvramPath, vsysThis.strNvramPath);
-
+            if (vsysThis.pelmVBoxMachine)
+            {
+                /* Check if any of the serial ports is configured with mode raw file. */
+                settings::SerialPortsList const &llSerialPorts =
+                pNewDesc->m->pConfig->hardwareMachine.llSerialPorts;
+                for (settings::SerialPortsList::const_iterator port_it = llSerialPorts.begin();
+                        port_it != llSerialPorts.end();
+                    ++port_it)
+                {
+                    if (port_it->portMode == PortMode_RawFile)
+                    {
+                        i_addWarning(tr("Virtual appliance \"%s\" was configured with serial port(s) "
+                                        "with \"raw file\" mode. This setting will not be imported."), vsysThis.strName.c_str());
+                        break;
+                    }
+                }
+                /* Check if shared folders are configured. */
+                if (!pNewDesc->m->pConfig->hardwareMachine.llSharedFolders.empty())
+                {
+                    i_addWarning(tr("Virtual appliance \"%s\" was configured with machine shared folder(s) "
+                                     "This setting will not be imported."), vsysThis.strName.c_str());
+                }
+                  /* Check if a custom NVRAM file path is configured. */
+                if (pNewDesc->m->pConfig->hardwareMachine.nvramSettings.strNvramPath.isNotEmpty())
+                {
+                    i_addWarning(tr("Virtual appliance \"%s\" was configured with a custom NVRAM file path. "
+                                    "This setting will not be imported."), vsysThis.strName.c_str());
+                }
+            }
             /* Audio */
             Utf8Str strSoundCard;
             Utf8Str strSoundCardOrig;
@@ -1001,24 +1029,25 @@ RTVFSIOSTREAM Appliance::i_importOpenSourceFile(ImportStack &stack, Utf8Str cons
  * @param   hVfsIosSrc      The source I/O stream.
  * @param   rstrSrcLogNm    The name of the source for logging and error
  *                          messages.
+ * @param   fOverwrite      Whether an existing destination may be replaced.
  * @returns COM status code.
  * @throws Nothing (as the caller has VFS handles to release).
  */
 HRESULT Appliance::i_importCreateAndWriteDestinationFile(Utf8Str const &rstrDstPath, RTVFSIOSTREAM hVfsIosSrc,
-                                                         Utf8Str const &rstrSrcLogNm)
+                                                         Utf8Str const &rstrSrcLogNm, bool fOverwrite)
 {
     int vrc;
 
     /*
      * Create the output file, including necessary paths.
-     * Any existing file will be overwritten.
+     * Existing files are replaced only if explicitly permitted by the caller.
      */
     HRESULT hrc = VirtualBox::i_ensureFilePathExists(rstrDstPath, true /*fCreate*/);
     if (SUCCEEDED(hrc))
     {
         RTVFSIOSTREAM hVfsIosDst;
         vrc = RTVfsIoStrmOpenNormal(rstrDstPath.c_str(),
-                                    RTFILE_O_CREATE_REPLACE | RTFILE_O_WRITE | RTFILE_O_DENY_ALL,
+                                    (fOverwrite ? RTFILE_O_CREATE_REPLACE : RTFILE_O_CREATE) | RTFILE_O_WRITE | RTFILE_O_DENY_ALL,
                                     &hVfsIosDst);
         if (RT_SUCCESS(vrc))
         {
@@ -1051,10 +1080,11 @@ HRESULT Appliance::i_importCreateAndWriteDestinationFile(Utf8Str const &rstrDstP
  * @param   pszManifestEntry    The manifest entry of the source file.  This is
  *                              used when constructing our manifest using a pass
  *                              thru.
+ * @param   fOverwrite          Whether an existing destination may be replaced.
  * @throws HRESULT error status, error info set.
  */
 void Appliance::i_importCopyFile(ImportStack &stack, Utf8Str const &rstrSrcPath, Utf8Str const &rstrDstPath,
-                                 const char *pszManifestEntry)
+                                 const char *pszManifestEntry, bool fOverwrite)
 {
     /*
      * Open the file (throws error) and add a read ahead thread so we can do
@@ -1073,7 +1103,7 @@ void Appliance::i_importCopyFile(ImportStack &stack, Utf8Str const &rstrSrcPath,
     /*
      * Write the destination file (nothrow).
      */
-    HRESULT hrc = i_importCreateAndWriteDestinationFile(rstrDstPath, hVfsIosReadAhead, rstrSrcPath);
+    HRESULT hrc = i_importCreateAndWriteDestinationFile(rstrDstPath, hVfsIosReadAhead, rstrSrcPath, fOverwrite);
     RTVfsIoStrmRelease(hVfsIosReadAhead);
 
     /*
@@ -1975,7 +2005,7 @@ HRESULT Appliance::i_importCloudImpl(TaskCloud *pTask)
                             if (RT_FAILURE(vrc))
                                 throw  setErrorVrc(vrc, tr("Could not read the file '%s' (%Rrc)"), strAbsSrcPath.c_str(), vrc);
 
-                            Utf8StrFmt strAbsDstPath("%s%s%s", strMachineFolder.c_str(), RTPATH_SLASH_STR, pszName);
+                            Utf8StrFmt strAbsDstPath("%s%s%s", strMachineFolder.c_str(), RTPATH_SLASH_STR, RTPathFilename(pszName));
 
                             /* Simple logic - just try to get dir info, in case of absent try to create one.
                                No deep errors analysis */
@@ -4617,16 +4647,18 @@ void Appliance::i_importMachineGeneric(const ovf::VirtualSystem &vsysThis,
             strSrcFilePath.append(stack.strNvramPath);
         }
 
-        /* The basename of the destination filename needs to be the VM's name in
-         * order to match the VM's INvramStore::nonVolatileStorageFile attribute so
-         * that EFI can find it when booting the VM. */
+        /* Match Machine::i_getDefaultNVRAMFilename using the final settings
+         * basename.  The appliance's display name is not a safe filename. */
         Utf8Str strAbsDstPath;
-        Utf8Str strDstFilename = stack.strNameVBox;
+        Utf8Str strDstFilename = stack.strSettingsFilename;
+        strDstFilename.stripPath();
+        strDstFilename.stripSuffix();
         strDstFilename += ".nvram";
         int vrc = RTPathAbsExCxx(strAbsDstPath, stack.strMachineFolder, strDstFilename);
         AssertRCStmt(vrc, throw Global::vboxStatusCodeToCOM(vrc));
 
-        i_importCopyFile(stack, strSrcFilePath, strAbsDstPath, stack.strNvramPath.c_str());
+        /* Never replace a pre-existing NVRAM store. */
+        i_importCopyFile(stack, strSrcFilePath, strAbsDstPath, stack.strNvramPath.c_str(), false /*fOverwrite*/);
     }
 
     if (!stack.strAudioAdapter.isEmpty())
@@ -5572,17 +5604,18 @@ void Appliance::i_importVBoxMachine(ComObjPtr<VirtualSystemDescription> &vsdescT
             strSrcFilePath.append(RTPATH_SLASH_STR);
             strSrcFilePath.append(stack.strNvramPath);
         }
-
-        /* The basename of the destination filename needs to be the VM's name in
-         * order to match the VM's INvramStore::nonVolatileStorageFile attribute so
-         * that EFI can find it when booting the VM. */
+        /* Match Machine::i_getDefaultNVRAMFilename using the final settings
+         * basename.  The appliance's display name is not a safe filename. */
         Utf8Str strAbsDstPath;
-        Utf8Str strDstFilename = stack.strNameVBox;
+        Utf8Str strDstFilename = stack.strSettingsFilename;
+        strDstFilename.stripPath();
+        strDstFilename.stripSuffix();
         strDstFilename += ".nvram";
         int vrc = RTPathAbsExCxx(strAbsDstPath, stack.strMachineFolder, strDstFilename);
         AssertRCStmt(vrc, throw Global::vboxStatusCodeToCOM(vrc));
 
-        i_importCopyFile(stack, strSrcFilePath, strAbsDstPath, stack.strNvramPath.c_str());
+        /* Never replace a pre-existing NVRAM store. */
+        i_importCopyFile(stack, strSrcFilePath, strAbsDstPath, stack.strNvramPath.c_str(), false /*fOverwrite*/);
     }
 
     /* Floppy controller */
@@ -6107,6 +6140,11 @@ l_skipped:
     ComObjPtr<Machine> pNewMachine;
     hrc = pNewMachine.createObject();
     if (FAILED(hrc)) throw hrc;
+    config.sanitizeImportedSerialPorts();
+    config.sanitizeSharedFolderSettings();
+    config.sanitizeImportedNvramSettings();
+    if (!m->optListImport.contains(ImportOptions_KeepExtraData))
+        config.sanitizeImportedExtraData();
 
     // this magic constructor fills the new machine object with the MachineConfig
     // instance that we created from the vbox:Machine
