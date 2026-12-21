@@ -14,7 +14,7 @@ Updated: 2026-12-15
 | Notes and CI branch | `meta` (this branch, default branch of the fork) |
 | Merge request | [#1](https://github.com/MarquisDeGris/virtualbox/pull/1), inside this fork, marked ready for the hardware test: WP0 to WP7 |
 | Merge requests for the released lines | [#2](https://github.com/MarquisDeGris/virtualbox/pull/2): `pci-passthrough-hotplug-7.2-kvm` against `VBox-7.2`. [#3](https://github.com/MarquisDeGris/virtualbox/pull/3): `backports-7.1` against `VBox-7.1`, nothing of the passthrough work, what the 7.2 line received and 7.1 did not. [#4](https://github.com/MarquisDeGris/virtualbox/pull/4): `pci-passthrough-hotplug-7.1-kvm` against `VBox-7.1` |
-| Merge requests for requests of the upstream tracker | [#5](https://github.com/MarquisDeGris/virtualbox/pull/5): `feat/modifyvm-graphics-order` against `main`. [#6](https://github.com/MarquisDeGris/virtualbox/pull/6): `feat/doc-3d-object-memory` against `main`. [#8](https://github.com/MarquisDeGris/virtualbox/pull/8): `feat/nvram-firmware-setup` against `main`. [#9](https://github.com/MarquisDeGris/virtualbox/pull/9): `fix/doc-modifymedium-compact` against `main`, for a report and not a request. [#10](https://github.com/MarquisDeGris/virtualbox/pull/10): `feat/gim-kvm-clock-option` against `main`. [#11](https://github.com/MarquisDeGris/virtualbox/pull/11): `feat/autorun-x-terminal-emulator` against `main`. [#12](https://github.com/MarquisDeGris/virtualbox/pull/12): `feat/doc-log-time-stamps` against `main`. Nothing of the passthrough work in any of them. See "Requests from the tracker of upstream" |
+| Merge requests for requests of the upstream tracker | [#5](https://github.com/MarquisDeGris/virtualbox/pull/5): `feat/modifyvm-graphics-order` against `main`. [#6](https://github.com/MarquisDeGris/virtualbox/pull/6): `feat/doc-3d-object-memory` against `main`. [#8](https://github.com/MarquisDeGris/virtualbox/pull/8): `feat/nvram-firmware-setup` against `main`. [#9](https://github.com/MarquisDeGris/virtualbox/pull/9): `fix/doc-modifymedium-compact` against `main`, for a report and not a request. [#10](https://github.com/MarquisDeGris/virtualbox/pull/10): `feat/gim-kvm-clock-option` against `main`. [#11](https://github.com/MarquisDeGris/virtualbox/pull/11): `feat/autorun-x-terminal-emulator` against `main`. [#12](https://github.com/MarquisDeGris/virtualbox/pull/12): `feat/doc-log-time-stamps` against `main`. [#13](https://github.com/MarquisDeGris/virtualbox/pull/13): `feat/guestinfo-net-ipv6` against `main`, since 2026-12-21. Nothing of the passthrough work in any of them. See "Requests from the tracker of upstream" |
 | Issues in the tracker of upstream | [999](https://github.com/VirtualBox/virtualbox/issues/999): the work, since 2026-11-23. [1008](https://github.com/VirtualBox/virtualbox/issues/1008): two things read in the interrupt code of `main`, not tried. [1009](https://github.com/VirtualBox/virtualbox/issues/1009): two defects of Main, shown with `main` as it is, with the two commits which put them right. Both since 2026-11-26. [1012](https://github.com/VirtualBox/virtualbox/issues/1012): the timers of the KVM backend of `main`, which make a Linux guest without `kvm-clock` slow, shown with `main` as it is, since 2026-11-27. [1013](https://github.com/VirtualBox/virtualbox/issues/1013): what a VM with `ExposeVga` says on a host whose kernel gives no legacy VGA ranges away, shown with `main` as it is, since 2026-11-27. [1035](https://github.com/VirtualBox/virtualbox/issues/1035): where the EFI firmware puts BARs of 64 bits, against the window the ACPI tables give the root bus, and [1036](https://github.com/VirtualBox/virtualbox/issues/1036): the set-up of the PCI buses for BIOS firmware, which does not reach the bridges; both shown with `main` as it is, since 2026-12-06 |
 | Throwaway branches | `scratch/*` (tests against the unmodified device, used as evidence) |
 
@@ -4877,7 +4877,19 @@ second commit completes it, and the reader read that one as well and
 found nothing more in it.
 
 The two commits are on the branch `scratch/bp71-7224` (`6819a383`),
-pushed to the fork on 2026-12-18, and are not built and not run yet.
+pushed to the fork on 2026-12-18. No run was started on 2026-12-19 and
+2026-12-20. On 2026-12-21 the branch is built and the testcases of the
+tree pass with it (run 486). Ten of the eleven files are compiled,
+without a warning. The eleventh, `DevVGA-SVGA3d.cpp`, is not part of
+the build: the workflow configures a build without a user interface,
+and such a build has no 3D part of the graphics device. What changed
+in that file was read, by the one who wrote it and by the second
+reader, and nothing has compiled it so far. The workflow compiles the
+file alone from the next run on, where the build is without the 3D
+part, as a thing which is tried (meta `3c2ce01`; not run on a runner
+yet). `backports-7.1` (merge request #3) is at `6819a383` since
+2026-12-21, and its description tells of the two commits, of what was
+checked and of the file which was not compiled.
 On 2026-12-18 the two commits were also picked onto the head of
 `pci-passthrough-hotplug-7.1`, computed without a work tree: the
 branch `scratch/up7224-71` (`1a3a1793`), each commit with the changed
@@ -4885,12 +4897,14 @@ lines of its original, and `scratch/up7224-71kvm` (`3fcc68d4`) is that
 branch merged into the line with the KVM backend. Neither has a
 conflict, and the change to the port (`scratch/slot-press-71` and
 `-71kvm`) merges onto each without one: the two sets of changes have
-no file in common. Both branches are local, not pushed and not built.
-The build and the testcases of the tree on `scratch/bp71-7224` are the first
-run of 2026-12-19; `backports-7.1` (merge request #3) is moved when
-they pass. The runs of the two branches of this work for 7.1 come
-after that, the tests and the simulation on the branch with the KVM
-backend. What this does not make of 7.1 is
+no file in common. With the six commits of the change to the port
+picked on top, the two are `scratch/up7224p-71` (`01d2f4e2`) and, that
+merged into the line with the KVM backend, `scratch/up7224p-71kvm`
+(`fc1d485a`); their trees are the ones which merging
+`scratch/slot-press-71` and `-71kvm` gives. The four branches are
+local, not pushed and not built. The runs of the two branches of this
+work for 7.1 come next, the tests and the simulation on the branch
+with the KVM backend. What this does not make of 7.1 is
 said in the section about the 7.1 line: it is not the line which has
 what 7.2.24 has.
 
@@ -5283,7 +5297,7 @@ is for VMs without a card of their own.
 | 580 | the KVM interface for a guest without its clock | done, merge request [#10](https://github.com/MarquisDeGris/virtualbox/pull/10): a configuration value, `VBoxInternal/GIM/KVM/Clock`, see below. The manual says to leave the clock offered on a Linux host with KVM, for what the checks showed of the KVM backend of upstream |
 | 979 | the installer of the Guest Additions to find the terminal emulator of a Debian system, `x-terminal-emulator`, for desktops whose own the script does not know | done, merge request [#11](https://github.com/MarquisDeGris/virtualbox/pull/11): one entry in the list of the script, tried last; tried here with emulators which are made up, see below |
 | 390, 131 | time stamps in the logs, by which the time of day is meant | a text for the manual, merge request [#12](https://github.com/MarquisDeGris/virtualbox/pull/12): what the time in front of a line is, and how to have the time of day there with what the logger has, see below. A setting for it, or a date, is not in it |
-| 402 (reported as a bug) | the IPv6 addresses of a guest among its guest properties, where the IPv4 addresses are | written on 2026-12-15 for Linux guests, branch `feat/guestinfo-net-ipv6` of the fork (four commits on `main`, head `7e5959cb50`), read by a second reader in three rounds, **not built and not run yet**: the runs of these days go to the port and to the merge of upstream. The service of the Guest Additions reads `/proc/net/if_inet6` and writes `Net/<n>/V6/Count`, `V6/<m>/IP` and `V6/<m>/Prefix` with the first entry of an interface, the addresses which reach everywhere first and the link-local one last, none which the guest still checks for a second owner. An interface without an IPv4 address had no entry; it gets one if it has an address other than a link-local one, after all the others and in the order of the interface index. A VM has 256 guest properties at most, so there are limits: 8 addresses of an interface, 16 of the guest of which 8 can be link-local ones, 8 entries for interfaces without IPv4. A testcase of the host, `tstVMInfoIfInet6`, tries the reading of the kernel's text; the manual and the changelog tell of the properties. Open: the build and the testcase in a run, a try in a Linux guest with the Guest Additions, which the simulation does not have yet, the other guest systems, the merge request |
+| 402 (reported as a bug) | the IPv6 addresses of a guest among its guest properties, where the IPv4 addresses are | written on 2026-12-15 for Linux guests, branch `feat/guestinfo-net-ipv6` of the fork (four commits on `main`, head `7e5959cb50`), read by a second reader in three rounds, built and run on 2026-12-21 (run 487), merge request #13 of the fork since that day. The service of the Guest Additions reads `/proc/net/if_inet6` and writes `Net/<n>/V6/Count`, `V6/<m>/IP` and `V6/<m>/Prefix` with the first entry of an interface, the addresses which reach everywhere first and the link-local one last, none which the guest still checks for a second owner. An interface without an IPv4 address had no entry; it gets one if it has an address other than a link-local one, after all the others and in the order of the interface index. A VM has 256 guest properties at most, so there are limits: 8 addresses of an interface, 16 of the guest of which 8 can be link-local ones, 8 entries for interfaces without IPv4. A testcase of the host, `tstVMInfoIfInet6`, tries the reading of the kernel's text; the manual and the changelog tell of the properties. In run 487 the testcase passes with its four parts, one of which reads the file of the runner itself, and the two source files of the service which have the change compile for a Linux guest without a warning; the part which writes the properties is compiled and was not run anywhere. Open: a try in a Linux guest with the Guest Additions, which the simulation does not have, and the other guest systems |
 | 659 | a VM to end with a message on a host which uses five-level page tables, where it hangs today | looked at on 2026-12-15, not taken up: both reports are of AMD server processors, no runner is such a host with the execution engine the reports are about, and the lines of this work which are for use have the KVM backend |
 
 The tracker also has 20 open bugs about 3D. Nearly all need a graphics
@@ -6414,18 +6428,18 @@ harness since WP5, saved states since the fourth part of WP6.
    about (merge request #12).
    Request 402 (the IPv6 addresses of a guest among its guest
    properties) is written for Linux guests since 2026-12-15, on the
-   branch `feat/guestinfo-net-ipv6`: read by a second reader, not
-   built yet, see the table of the requests. Its build and its
-   testcase take a run when the runs for the port and for the merge
-   of upstream leave room for one. The workflow has the lines for it
-   since 2026-12-18, in the step with the testcases of the tree: on a
-   tree which has the testcase `tstVMInfoIfInet6` it is built and run
-   as one which is tried, with its output at the level which tells
-   the addresses it read, and the two files of the service which have
-   the code are compiled alone, tried as well. A tree without the
-   testcase does nothing of it. The lines are checked for their
-   syntax and gone through with stand-ins for the build tool, not run
-   on a runner.
+   branch `feat/guestinfo-net-ipv6`, and is merge request #13 since
+   2026-12-21: read by a second reader, built, and its testcase
+   passes (run 487), see the table of the requests. The workflow has
+   the lines for it since 2026-12-18, in the step with the testcases
+   of the tree: on a tree which has the testcase `tstVMInfoIfInet6`
+   it is built and run, with its output at the level which tells the
+   addresses it read, and the two files of the service which have the
+   code are compiled alone. A tree without the testcase does nothing
+   of it. Run 487 was the first with these lines, and both did what
+   they are for. No guest has run the service with the change: the
+   workflow builds no Guest Additions and the simulation has none in
+   its guests.
    What could follow, each small and to be tested without a graphics
    card: other requests about `VBoxManage` and about settings. The two
    large ones about 3D are not planned.
@@ -6573,11 +6587,12 @@ harness since WP5, saved states since the fourth part of WP6.
    development line with the tests there, the tests on the 7.2 line,
    and then the branches of the merge requests. For the 7.1 lines: two
    commits with the eleven of the fourteen changes which have code
-   there, written and read and not built (branch `scratch/bp71-7224`,
-   pushed on 2026-12-18, its tests the first run of 2026-12-19), which
-   go onto `backports-7.1` and onto the two
-   branches of this work for 7.1, with the tests and the simulation
-   there. Upstream's two heads are not built by themselves.
+   there, written and read, built and with the testcases of the tree
+   passing (run 486 of 2026-12-21; one of the eleven files is not part
+   of a build without a user interface and was not compiled). They are
+   on `backports-7.1` since that day and go onto the two branches of
+   this work for 7.1 next, with the tests and the simulation there.
+   Upstream's two heads are not built by themselves.
 12. From 2026-12-14, see "With Windows as the guest" under "The host
    going to sleep with a device in a VM": a device which is taken out
    by force and put in while the VM is paused leaves Windows without
@@ -6882,6 +6897,8 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-18 | The run with Windows for the change to the port is tried on two more days, 2026-12-19 and 2026-12-20, with three starts a day at most. If none of them gets a runner on which Windows runs at that depth, release 7.2.24 goes onto the branches of the merge requests without the change to the port, merged by itself and with a run of its own for each line, and the change to the port stays on its branches until a run with Windows has passed (provisional) | Six starts in a row got an AMD processor (runs 478 to 480, 482, 483 and 485), and which processor a run gets is not ours to choose. The merge of the release was put on top of the change to the port, which is right while that change is a day from its last run and wrong when it keeps the fixes of a release off the branches for longer. Those fixes are in files this work does not touch, and run 484 passed with both. The rule stays that the change to the port becomes part of a merge request only after the simulation with Windows has passed with it |
 | 2026-12-18 | The branch with the changes of release 7.2.24 for 7.1 is pushed, and its build with the testcases of the tree is the first run of 2026-12-19, before the runs for the merge of upstream and before the tries with Windows | These are the fixes of a release for a line which this work keeps, and nothing about them waits for the run with Windows, which is about another change. A run which needs no kind of processor comes before the tries with Windows in any case, see the decision of 2026-12-15 |
 | 2026-12-18 | The runs of 2026-12-19 are, in this order: the changes of release 7.2.24 on the branch for 7.1, the branch of request 402, then the tries with Windows, hours apart. The runs for the lines of this work with the release merged wait until it is known how the run with Windows ended | A run on a head which has the change to the port is worth nothing if the run with Windows shows that the change has to be altered, and the head without it is another tree. The two runs before it cannot lose their worth that way. Which of the two trees a line is run with is decided when the run with Windows has passed, or has not come about by the end of 2026-12-20; both are prepared as branches, see "Release 7.2.24 of upstream" |
+| 2026-12-21 | `backports-7.1` is moved to the head which has the changes of release 7.2.24, although one of its eleven files, `DevVGA-SVGA3d.cpp`, is compiled by no build of this workflow. The description of the merge request says so, and the workflow compiles that file alone from here on, tried, wherever the build is without the 3D part of the graphics device | The build without a user interface has no 3D part on any line, so no run before compiled that file either; what changed in it is a few lines, read by two. Keeping the ten other files off the branch for it would be the worse of the two |
+| 2026-12-21 | The testcase of request 402 and the compiling of the two files of the guest service count in the workflow, after one run in which they passed | As with the testcases before: a thing which is new is tried once and counts once it has passed |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -7320,6 +7337,8 @@ a virtual machine.
 | 482 and 483 | `scratch/slot-press-72kvm` @ `6f169830` | sim with the parts win and sleepwinhost, not strict | cancelled in their first seconds | Started on 2026-12-18 at 09:20 UTC, one after the other, each ended after about 20 seconds: each got a runner with an AMD processor. Nothing was built. Two of the three such starts a day allows; the third try was put after run 484, which needs no kind of processor |
 | 484 | `scratch/up7224-72kvm` @ `44d31378` | sim, not strict | passed | 133 minutes, Intel Xeon 6975P-C. Upstream's release 7.2.24 merged into the 7.2 line with the KVM backend and the change to the port, on a branch of its own before the branches of the merge requests are moved: the ten parts with the Linux guest. The build tells of itself as 7.2.25, the testcase passes, 76 tests of 76, no testcase of the tree which counts fails, and of the 584 checks of the simulation 581 pass, none fails, 3 are left out where the emulated port has lost the width of its link (`plughost`, `mfplughost`, `swplughost`). By part: runner 54, simhost 99, mfhost 71, barhost 15, vgahost 14, errhost 97, mferrhost 52, plughost 81, mfplughost 60, swplughost 41. Every check of run 481 is there with the same result. The run was started without naming parts and reckoned as an hour; a run of the ten parts takes two hours and a quarter (runs 417 and 452 did), and the script for the budget reckons so since |
 | 485 | `scratch/slot-press-72kvm` @ `6f169830` | sim with the parts win and sleepwinhost, not strict | cancelled in its first seconds | Started on 2026-12-18 at 11:51 UTC, after run 484 had ended, and ended after 17 seconds: an AMD processor again. The third such start of the day, after which the budget lets no run start on that day. Nothing was built |
+| 486 | `scratch/bp71-7224` @ `6819a383` | tests | passed | 11 minutes, AMD EPYC 9V45. The eleven changes of release 7.2.24 which have code on 7.1, and the commit which completes the part for VMSVGA, on top of `backports-7.1`: the tree builds, ten of the eleven files are compiled, without a warning, and the seventeen testcases of the tree which the workflow runs pass, `tstRTInlineAsm` as a whole among them on this runner. `DevVGA-SVGA3d.cpp` is not part of a build without a user interface and was not compiled. `backports-7.1` is at this head since. The first run since 2026-12-18; nothing was started on the two days between |
+| 487 | `feat/guestinfo-net-ipv6` @ `7e5959cb` | tests | passed | 5 minutes, AMD EPYC 9V74. Request 402, the IPv6 addresses of a Linux guest among its guest properties, and the first run with the lines of the workflow for it (meta `cb2d2ba`): `tstVMInfoIfInet6` is built and passes with its four parts; the one which reads `/proc/net/if_inet6` of the runner finds the loopback address, which is not told, and one link-local address. The two files of the guest service which have the change compile for a Linux guest, without a warning. The testcases of the tree which this tree has pass. Merge request #13 since |
 
 
 Since 2026-12-12 GitHub refuses to start a run of the workflow, with
