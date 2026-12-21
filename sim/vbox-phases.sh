@@ -844,13 +844,16 @@ phase_dmioem()
         power_off
     else
         stage "$what" ok
-        if grep -a -q 'DmiOEMString' "$SIM_WORK/startvm.out" "$VMDIR/Logs/VBox.log" 2> /dev/null; then
+        # The log has the names anyway, as it has all of the configuration, so
+        # it is the words of the error which are looked for.
+        if grep -a -q 'DmiOEMString8.* or they are too long' "$SIM_WORK/startvm.out" "$VMDIR/Logs/VBox.log" 2> /dev/null; then
             stage "it names the values it is about" ok
         else
             stage "it names the values it is about" FAILED
             diag
         fi
     fi
+    keep_logs -toolong
     settle
     # The phases after this one get the VM as it was.
     for n in 1 2 3 4 5 6 7 8; do
