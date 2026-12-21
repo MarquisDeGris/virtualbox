@@ -997,6 +997,49 @@ int FwCommonPlantDMITable(PPDMDEVINS pDevIns, uint8_t *pTable, unsigned cbMax, P
         DMI_READ_CFG_STR_DEF(u8Tmp, "DmiOEMVBoxVer", szTmp);
         RTStrPrintf(szTmp, sizeof(szTmp), "vboxRev_%u", RTBldCfgRevision());
         DMI_READ_CFG_STR_DEF(u8Tmp, "DmiOEMVBoxRev", szTmp);
+
+        /* The strings of the user, DmiOEMString1 to DmiOEMString8: those which are set
+           follow the two above in the order of their numbers, as they are.  A guest
+           finds them with the rest of the table; systemd takes credentials from such
+           strings, to name one user of them.  The default data has none.  The
+           structure stays within what the SMBIOS header gives as the size of the
+           largest one. */
+        int rcOemStr = VINF_SUCCESS;
+        if (!fForceDefault)
+            for (unsigned iOemStr = 1; iOemStr <= 8 && RT_SUCCESS(rcOemStr); iOemStr++)
+            {
+                char szName[24];
+                RTStrPrintf(szName, sizeof(szName), "DmiOEMString%u", iOemStr);
+                rcOemStr = pHlp->pfnCFGMQueryStringDef(pCfg, szName, szBuf, sizeof(szBuf), "");
+                if (   RT_SUCCESS(rcOemStr)
+                    && szBuf[0])
+                {
+                    size_t const cbStr = strlen(szBuf) + 1;
+                    if (   (size_t)(pszStr + cbStr + 1 - (char *)pOEMStrings) > VBOX_SMBIOS_MAXSS
+                        || (size_t)(pszStr + cbStr - (char *)pTable) + 8 > cbMax) /* as DMI_CHECK_SIZE has it */
+                        rcOemStr = VERR_TOO_MUCH_DATA;
+                    else
+                    {
+                        pszStr = (char *)mempcpy(pszStr, szBuf, cbStr);
+                        iStrNr++;
+                    }
+                }
+            }
+        if (RT_FAILURE(rcOemStr))
+        {
+            if (fHideErrors)
+            {
+                LogRel(("Configuration error: One of \"DmiOEMString1\" to \"DmiOEMString8\" is not a string or they are "
+                        "too long (%Rrc) -- using default DMI data!\n", rcOemStr));
+                continue;
+            }
+            return PDMDevHlpVMSetError(pDevIns, rcOemStr, RT_SRC_POS,
+                                       N_("Configuration error: One of \"DmiOEMString1\" to \"DmiOEMString8\" is not a string, "
+                                          "or they are too long: the OEM strings have %u bytes together, and all DMI data "
+                                          "of the VM has %u"), (unsigned)VBOX_SMBIOS_MAXSS, cbMax);
+        }
+        /* As many as there are: the two above are not there when they are set to be empty. */
+        pOEMStrings->u8Count = (uint8_t)(iStrNr - 1);
         DMI_TERM_STRUCT;
 
         /*************************************

@@ -118,6 +118,12 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>BIOS, EFI: Added up to eight DMI OEM strings (type 11) which the
+          user sets, DmiOEMString1 to DmiOEMString8, for guests which take
+          settings from such strings</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
