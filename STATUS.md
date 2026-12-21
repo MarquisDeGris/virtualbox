@@ -6,7 +6,7 @@ Updated: 2026-12-15
 
 | Item | Value |
 |------|-------|
-| Upstream base | `main` @ `86d19210`, merged on 2026-12-11; `b6bea721` until then. For the 7.2 line `VBox-7.2` @ `3ae61806`, merged the same day (`edfe7955` until then); for the 7.1 line `VBox-7.1` @ `e307f442`, where upstream left it. Upstream is 21 commits further on `main` (`9bdaee97`) and 21 on `VBox-7.2` (`a6196b10`, with its release 7.2.24 of 2026-12-15). They are merged on branches of their own for the 7.2 lines since 2026-12-18 and not on the branches of the merge requests yet, see "What upstream has since 2026-12-12, not merged" and "Release 7.2.24 of upstream" |
+| Upstream base | `main` @ `86d19210`, merged on 2026-12-11; `b6bea721` until then. For the 7.2 line `VBox-7.2` @ `3ae61806`, merged the same day (`edfe7955` until then); for the 7.1 line `VBox-7.1` @ `e307f442`, where upstream left it. Upstream is 21 commits further on `main` (`9bdaee97`) and 21 on `VBox-7.2` (`a6196b10`, with its release 7.2.24 of 2026-12-15). The release is merged on the branch of the merge request for 7.2 with the KVM backend since 2026-12-21 (`44d31378`), and on branches of their own for the other lines, whose runs come next, see "What upstream has since 2026-12-12, not merged" and "Release 7.2.24 of upstream" |
 | Branch of the merge request | `pci-passthrough-hotplug-v1` @ `26cb501a`: 59 commits of this work (the last of them `d3c17b14`), and upstream's `main` merged on top on 2026-12-11, see "What upstream has since October, merged". The last six of the 59 are of 2026-12-05 and came of two readers going through the whole device before the hardware test, see "A reading of the whole device for security". The one before them is of 2026-12-04: once a VM is powered off nobody is told or asked about the slot and nothing is asked of an EMT, and the destructor waits for the watcher thread for as long as it takes, see "The end of a VM, and a device which goes at that moment". The one before it is of 2026-11-28 and in the testcase only: its random test of the slot runs a second time, with a device held on to after an error. The two before it are of 2026-11-27: a device the host reported an error of is held on to until the host has reset it, where it was let go of at once, and a device which was pulled is told by a register the host passes on to it. The one before them is of the same day: a device which has lost its addresses on the host, as a reset of its bus can leave it, is refused when it is opened, with words for what gets them back. For the three see "A drive which Windows does not start after an error the host takes for fatal". The two before them are of the same day: a kernel which gives no legacy VGA ranges for a device is told as that, and the testcase has a graphics device with these ranges in the slot, see "A graphics card with its legacy VGA ranges in the slot". The two before them are of 2026-11-26 and in Main, which is code of upstream: the VM process ends and VirtualBox knows that the VM is off when a frontend is told to end with a device of the host in the VM, see "Who waits for whom, in Main and in the root port". The five before them are of 2026-11-25 and came of a second reading of four commits and of the reading of what came of that, see "A second reader for four later commits": the PCI lock where a function goes away for the guest and the lock of the slot where a live state is refused, each with a test, and what the log and some comments say. The one before them is in the testcase only, which waits for the slot to be told that it is empty, see "A check of the testcase which came too early". The one before it has the device not ask a function which is out of service, in since 2026-11-24, see "VMs with the sanitizers". The one before it is INTx, in since 2026-11-22, see "INTx (WP8)". The two before that are for hosts with KVM and not about the device (a timer notification which was missed, level-triggered interrupts after a saved state was loaded), in since 2026-11-19, see runs 227 to 233 |
 | Branch the runs were made on | `scratch/timer-wakeup` @ `f563e7f8`, the commit which is the head of the merge request; before the two commits `scratch/quiet-reset` @ `dd43ddf3` |
 | Branches for the maintenance lines | `pci-passthrough-hotplug-7.2` and `-7.1`: the work on those lines, built and tested, without an execution engine for it. `pci-passthrough-hotplug-7.2-kvm` and `-7.1-kvm`: the same with the KVM backend of Cyberus Technology, on which the simulation runs the device. See "The maintenance branches" |
@@ -4830,10 +4830,15 @@ pass, and of the 584 checks of the simulation 581 pass, none fails and
 link (the decision of 2026-11-24). Every check which run 481 made on
 the head without the merge is among them with the same result. So
 nothing of what the simulation looks at changed with the release, on
-this line. The development line and the testcases of the tree on the
-7.2 line come next, as the budget for runs allows; the branches of the
-merge requests are moved after that. The fork's copies of upstream's
-two branches stay where they are until then. Upstream's two heads are
+this line. On 2026-12-21, after the run with Windows for the change to
+the port had passed (run 488, on the tree which the first of the two
+merges gives), `pci-passthrough-hotplug-7.2-kvm` was moved to
+`44d31378` and the fork's copy of `VBox-7.2` to upstream's head. The
+parts with Windows have not run on the head with the release merged.
+The development line and the testcases of the tree on the 7.2 line
+come next, as the budget for runs allows; those branches of merge
+requests are moved after that, and the fork's copy of `main` with the
+development line. Upstream's two heads are
 not built by themselves this time either, see the decision of
 2026-12-18: the changes are small, in files this work does not touch,
 and a build which fails names the file; if one of the merged heads
@@ -4847,9 +4852,10 @@ None has a conflict. With the change to the port merged on top, each
 of them gives the very tree of the merge which was made the other way
 round (`3ac1f36b`, `44d31378`, `dab7c2a3`), so the two orders end at
 the same sources, and run 484 is a run of what both end at for the
-7.2 line with the KVM backend. These branches are for the case which
+7.2 line with the KVM backend. These branches were for the case which
 the decision of 2026-12-18 names, that the run with Windows does not
-come about; they are not pushed and not built.
+come about. It did on 2026-12-21, so they are not needed; they are
+not pushed and not built.
 
 **For the 7.1 lines.** Upstream gave its 7.1 branch none of it. As with
 what the 7.2 line received before (see "The 7.1 line and what the 7.2
@@ -4901,10 +4907,11 @@ no file in common. With the six commits of the change to the port
 picked on top, the two are `scratch/up7224p-71` (`01d2f4e2`) and, that
 merged into the line with the KVM backend, `scratch/up7224p-71kvm`
 (`fc1d485a`); their trees are the ones which merging
-`scratch/slot-press-71` and `-71kvm` gives. The four branches are
-local, not pushed and not built. The runs of the two branches of this
-work for 7.1 come next, the tests and the simulation on the branch
-with the KVM backend. What this does not make of 7.1 is
+`scratch/slot-press-71` and `-71kvm` gives. The two with the change to
+the port are pushed since 2026-12-21, the two without it are local;
+none of the four is built. The runs of the two which are pushed come
+next, the tests and the simulation on the branch with the KVM backend.
+What this does not make of 7.1 is
 said in the section about the 7.1 line: it is not the line which has
 what 7.2.24 has.
 
@@ -5060,8 +5067,8 @@ controller the driver set up again is told from one Windows took anew.
 Where a reading goes wrong it is asked a second time, and after each
 round the part prints the slot and the device as the device model has
 them, read from the outside. Run 476, on the branch for 7.2 with the
-KVM backend and an Intel processor: 122 checks pass and 5 fail, all
-five in the second round; none is left out.
+KVM backend and an Intel processor: 122 checks pass and 5 fail, one in
+the first round and four in the second; none is left out.
 
 - The device stays in, and the host resets it under the VM which
   `VBoxSVC` paused for the sleep. Windows runs on. The first read after
@@ -5097,13 +5104,16 @@ the device back to Windows then. In the other parts with Windows a
 device which is put into the slot of a running VM is taken, also after
 one was taken away by force, with more time between the two than
 here. What is looked at next is the port telling a guest of the two
-things one after the other, see item 12 of "Next".
+things one after the other, see item 12 of "Next". With that port
+Windows has its device after the same steps (run 488, see below).
 
 **The port tells of one thing after the other (2026-12-14).** The root
 port with the slot is changed for that, on a branch of its own
 (`scratch/slot-holdback-72kvm` @ `79efc00c`, three commits on the branch
-for 7.2 with the KVM backend). The branches of the merge requests do
-not have it yet.
+for 7.2 with the KVM backend). The branch of the merge request for 7.2
+with the KVM backend has it since 2026-12-21, with the three commits
+which are told of further down; the other branches of merge requests
+do not have it yet.
 
 - A device which is put into the slot is kept from a guest which was
   told that the last one went, or that the link changed, and has not
@@ -5160,11 +5170,49 @@ without a warning in the files which were changed, and the testcase
 passes, 76 tests of 76, among them the new one and the three random
 tests (400000 operations on the port, 40000 on the slot twice).
 
-Not run: the simulation with this port. Whether Windows and Linux take
-the device after it was taken out and put in under a paused VM is not
-known yet. That is the next run the budget allows, with the part
-`sleepwinhost` and the phase `hostsleep`. Until it has passed,
-[INSTALL.md](INSTALL.md), section 7, stays as it is.
+The simulation with this port, on the branch which has the three
+commits told of below on top (`scratch/slot-press-72kvm` @ `6f169830`).
+With the Linux guest the phases `hostreset` and `hostsleep` pass as
+before (run 481, the part `errhost`, 2026-12-18), and so do the ten
+parts with the Linux guest on the head which has release 7.2.24 merged
+as well (run 484).
+
+With Windows the part `sleepwinhost` ran on 2026-12-21 (run 488, an
+Intel processor, 33 minutes; six starts before it had got an AMD
+processor and were ended). It has the checks of run 476: 125 pass and
+1 fails, none is left out, where run 476 had 5 failing.
+
+- The device out and in by a script of the host, with the VM paused by
+  `VBoxSVC`: the four checks which failed in run 476 pass. Read from
+  the outside while the VM was still paused, with the device taken out
+  by force, reset and put in, the slot told of one thing: the presence
+  of a device changed and the link changed, no device in the slot, the
+  link down, and no press of the button. The device in it did not
+  decode its memory. After the VM ran again the script in the guest
+  told of the device gone and then of a device there, 37 seconds after
+  the VM ran again. Windows has the controller from a new arrival
+  (11:14:53 by its clock, where the one before was from 11:08:16), with
+  its NVMe driver and without a problem, and the first read from the
+  drive gives what is on it. Read from the outside then: a device in
+  the slot, the link up, the device decoding its memory at an address
+  inside what the port passes on. `showvminfo` tells
+  `hotplug,present,inuse`, the log of the VM has no line about a reset
+  or a register write which failed, and Windows runs on and shuts down
+  when it is told to.
+- The device staying in and reset under the paused VM goes as in run
+  476: the first read after it fails with the I/O error, the second is
+  right, and Windows has the controller from the arrival it had. That
+  first read is the one check which fails. It is what the NVMe driver
+  of Windows does about a controller which was reset under it, and the
+  port has no part in it.
+
+So a script of the host around a sleep leaves Windows with its device
+as well, in the simulation, with this port. The change is part of the
+merge request for 7.2 with the KVM backend since 2026-12-21, and
+[INSTALL.md](INSTALL.md), section 7, and part L of
+[HWTEST.md](HWTEST.md) tell of it since that day, and of what a build
+from before does. Not shown by this: what the driver of a graphics
+card does when its card comes back this way, and a sleep itself.
 
 One small thing was left from the reading: a press of the button which
 the port drops still started the ten seconds in which the passthrough
@@ -5191,8 +5239,9 @@ reading found one thing which was there before the change: the
 passthrough device read the clock before the time of its last press,
 so that of two threads which press at the same moment the one which
 the other overtook took the other's press for one of long ago and
-pressed again. It reads the time of the last press first now. None of
-the three commits is built or run. Nothing in the test reaches the
+pressed again. It reads the time of the last press first now. The
+three commits are built and the testcase passes with them (run 481),
+and the runs of the simulation above are on them. Nothing in the test reaches the
 passthrough device putting the time back, which takes a device changed
 between its look at the link and the press.
 
@@ -6583,9 +6632,17 @@ harness since WP5, saved states since the fourth part of WP6.
    made on branches of their own (`scratch/up7224-72` and `-72kvm`,
    2026-12-18), and the simulation passes on the one with the KVM
    backend (run 484: 581 of 584 checks pass, none fails, 3 are left out
-   as before). To do as the budget for runs allows: the merge into the
-   development line with the tests there, the tests on the 7.2 line,
-   and then the branches of the merge requests. For the 7.1 lines: two
+   as before). The branch of the merge request for that line is at
+   that head (`44d31378`) since 2026-12-21, after the run with Windows
+   for the change to the port (run 488), and the fork's copy of
+   `VBox-7.2` is at upstream's head. To do as the budget for runs
+   allows, three runs on a day: the tests on the 7.2 line
+   (`scratch/up7224-72`), the merge into the development line with the
+   tests there (`scratch/up7224-v1`), the tests on the 7.1 line and the
+   simulation on the 7.1 line with the KVM backend
+   (`scratch/up7224p-71` and `-71kvm`); the four branches are pushed
+   since 2026-12-21. Then the branches of those merge requests, and
+   the fork's copy of `main`. For the 7.1 lines: two
    commits with the eleven of the fourteen changes which have code
    there, written and read, built and with the testcases of the tree
    passing (run 486 of 2026-12-21; one of the eleven files is not part
@@ -6604,18 +6661,19 @@ harness since WP5, saved states since the fourth part of WP6.
    button which the guest has not taken note of, and a device which is
    put in while the guest has not taken note of the last one going is
    shown to the guest two seconds after it has. The testcase passes
-   with it (run 477, branch `scratch/slot-holdback-72kvm`). Open, in
-   this order and as the budget for runs allows: the part
-   `sleepwinhost` once more and the phase `hostsleep` with the Linux
-   guest, which goes through the same code; the same change on the
-   other lines; the branches of the merge requests; INSTALL.md,
-   section 7, and part L of HWTEST.md, which tell of this way as one
-   which does not work with Windows. The small thing left from the
-   reading, a press which the port drops starting the ten seconds in
-   which the passthrough device does not press again, is written as
-   three commits on top (`scratch/slot-press-72kvm` @ `6f169830d6`),
-   read by two readers, not built and not run. The run with the
-   simulation takes that branch:
+   with it (run 477, branch `scratch/slot-holdback-72kvm`). What was
+   open after that, in this order: the part `sleepwinhost` once more
+   and the phase `hostsleep` with the Linux guest, which goes through
+   the same code; the same change on the other lines; the branches of
+   the merge requests; INSTALL.md, section 7, and part L of HWTEST.md,
+   which told of this way as one which does not work with Windows. Of
+   it the runs, the branch for 7.2 with the KVM backend and the two
+   texts are done on 2026-12-21, see the end of this item. The small
+   thing left from the reading, a press which the port drops starting
+   the ten seconds in which the passthrough device does not press
+   again, is written as three commits on top
+   (`scratch/slot-press-72kvm` @ `6f169830d6`), read by two readers.
+   The run with the simulation takes that branch:
    every flavor but `baseline` builds the testcase and runs it before
    anything else, so one run shows both. It was planned as one run with
    the parts `win`, `sleepwinhost` and `errhost`, about an hour with
@@ -6641,17 +6699,26 @@ harness since WP5, saved states since the fourth part of WP6.
    one and 93 an AMD one (a start which was ended at once leaves no
    log and is not among them), and the six starts were at hours of
    the day at which earlier runs had got both.
-   It is tried again on 2026-12-19 and 2026-12-20; see the decision of
-   2026-12-18 for what follows if none of those runs. The ten parts
-   with the Linux guest pass with the change, on the head which has
-   release 7.2.24 merged as well (run 484). The six commits are picked
-   onto the four other
-   lines
-   as local branches (2026-12-14): no conflict, and the same change on
-   each, since the port and its test differ between the lines in
-   nothing the change touches. None of them is built or pushed, and
-   none becomes the branch of a merge request before the simulation
-   has passed.
+   No run was started on 2026-12-19 and 2026-12-20. The first start of
+   2026-12-21 got a runner with an Intel processor (run 488): Windows
+   has its device after it was taken out by force and put in under the
+   paused VM, as one which came anew, and reads from it. 125 checks
+   pass and 1 fails: the first read after the host reset the device
+   under the VM, which failed in run 476 as well and is the driver of
+   Windows telling a program of an error once. The ten parts with the
+   Linux guest pass with the change, on the head which has release
+   7.2.24 merged as well (run 484). So the change is part of the merge
+   request for 7.2 with the KVM backend since 2026-12-21
+   (`pci-passthrough-hotplug-7.2-kvm` @ `44d31378`, with release
+   7.2.24), and INSTALL.md, section 7, and part L of HWTEST.md tell of
+   it. The six commits are picked onto the four other lines as
+   branches (2026-12-14 and 2026-12-18): no conflict, and the same
+   change on each, since the port and its test differ between the
+   lines in nothing the change touches. Open: a run for each of them,
+   then the branches of their merge requests, see item 11; and a build
+   for machines with real hardware of the new head of the 7.2 line
+   with the KVM backend, as run 468 made one of the head before, with
+   a run which fetches it as run 469 did.
 
 ## Decisions
 
@@ -6899,6 +6966,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-18 | The runs of 2026-12-19 are, in this order: the changes of release 7.2.24 on the branch for 7.1, the branch of request 402, then the tries with Windows, hours apart. The runs for the lines of this work with the release merged wait until it is known how the run with Windows ended | A run on a head which has the change to the port is worth nothing if the run with Windows shows that the change has to be altered, and the head without it is another tree. The two runs before it cannot lose their worth that way. Which of the two trees a line is run with is decided when the run with Windows has passed, or has not come about by the end of 2026-12-20; both are prepared as branches, see "Release 7.2.24 of upstream" |
 | 2026-12-21 | `backports-7.1` is moved to the head which has the changes of release 7.2.24, although one of its eleven files, `DevVGA-SVGA3d.cpp`, is compiled by no build of this workflow. The description of the merge request says so, and the workflow compiles that file alone from here on, tried, wherever the build is without the 3D part of the graphics device | The build without a user interface has no 3D part on any line, so no run before compiled that file either; what changed in it is a few lines, read by two. Keeping the ten other files off the branch for it would be the worse of the two |
 | 2026-12-21 | The testcase of request 402 and the compiling of the two files of the guest service count in the workflow, after one run in which they passed | As with the testcases before: a thing which is new is tried once and counts once it has passed |
+| 2026-12-21 | The change to the port becomes part of the merge request for 7.2 with the KVM backend, together with release 7.2.24 (`44d31378`), without a run of the parts with Windows on the head which has the release merged. The other lines get both after a run each, and a build for machines with real hardware of the new head follows those runs | Run 488 has the parts with Windows on the tree which the first of the two merges gives, and run 484 the ten parts with the Linux guest on the head itself; the release changes no file of this work. The bound of 2026-12-20 was reckoned with six starts, which did not come about as no run was started on those two days, and the first start after it got a runner on which Windows runs at that depth. Of the three runs a day has, the lines which have no run with the change come before a second run of the line which has two |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -7330,7 +7398,7 @@ a virtual machine.
 | 473 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the part errhost, not strict | passed | 31 minutes, AMD EPYC 9V74. The first run with the phase `hostreset` (scripts of meta `edc7985`): the host resets the device while the guest uses it, which is what a sleep of the host does to a device. All 122 checks pass, none is left out: 48 on the runner and 74 in `errhost`, 25 of them the new phase. The NVMe driver of the guest sets its controller up again a good minute after the reset, and the read which was under way comes back right; the device goes out of the slot and in again around a reset, once with the guest asked and once with the VM paused. See "The host going to sleep with a device in a VM" |
 | 474 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the part errhost, not strict | passed | 31 minutes, Intel Xeon 6975P-C. The first run with the phase `hostsleep` (scripts of meta `ed3629e`): `VBoxSVC` is told on a system bus which is started for it what the login manager tells before a sleep of the host and after it. All 145 checks pass, none is left out: 48 on the runner and 97 in `errhost`, 23 of them the new phase. `VBoxSVC` pauses the VM by itself and lets it run again, a resume by hand is refused in between, the guest gets over a reset of the device under the paused VM, and the device is taken out of the VM which is paused for the host and put in before it runs again. See "The host going to sleep with a device in a VM" |
 | 475 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the parts win and sleepwinhost, not strict | passed | 20 minutes, AMD EPYC 7763. The first run after the stop by GitHub, and it tells nothing of Windows: its runner has a processor on which the parts with Windows where the device is are left out. What it shows is that a run which has nothing else to do with an installed Windows does not install one there (meta `6ee3e2f`, here for the first time): "Windows is installed: skipped", which is forty minutes less. The 48 checks on the runner pass, 2 are told as skipped. A run which is about such a part is cancelled in its first minute from here on when its runner has an AMD processor |
-| 476 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the parts win and sleepwinhost, not strict | passed (5 checks of the simulation fail) | 38 minutes, Intel Xeon 6975P-C. The first run of the part `sleepwinhost` (scripts of meta `fd90e6b`): Windows with the drive in the slot and a host which tells of its sleep. 122 checks pass, 5 fail, none is left out. With the device reset under the VM which is paused for the host, Windows runs on: one read fails with an I/O error, the next is right, and the controller is the one Windows had. With the device taken out by force and put in while the VM is paused, Windows ends without the device and with the slot switched off, which is the five checks. Windows is installed in five and a half minutes on this runner. See "The host going to sleep with a device in a VM" |
+| 476 | `pci-passthrough-hotplug-7.2-kvm` @ `73fdaf95` | sim with the parts win and sleepwinhost, not strict | passed (5 checks of the simulation fail) | 38 minutes, Intel Xeon 6975P-C. The first run of the part `sleepwinhost` (scripts of meta `fd90e6b`): Windows with the drive in the slot and a host which tells of its sleep. 122 checks pass, 5 fail, none is left out. With the device reset under the VM which is paused for the host, Windows runs on: one read fails with an I/O error, the next is right, and the controller is the one Windows had. With the device taken out by force and put in while the VM is paused, Windows ends without the device and with the slot switched off, which is four of the five checks; the fifth is the read which fails. Windows is installed in five and a half minutes on this runner. See "The host going to sleep with a device in a VM" |
 | 477 | `scratch/slot-holdback-72kvm` @ `79efc00c` | tests | passed | 16 minutes, AMD EPYC 7763. The root port which tells a guest of a device gone and of a device put in one after the other, see "The port tells of one thing after the other" under "The host going to sleep with a device in a VM": the device modules and the testcase build without a warning in the files which were changed, and the testcase passes, 76 tests of 76, with the new `tstPortSlotGoneAndBack` and the three random tests. The simulation with this port has not run. The third and last run of 2026-12-14 by the budget |
 | 478 to 480 | `scratch/slot-press-72kvm` @ `6f169830` | sim with the parts win, sleepwinhost and errhost, not strict | cancelled in their first seconds | Started on 2026-12-15 at 04:53, 04:54 and 05:52 UTC, each ended after about 15 seconds: each got a runner with an AMD processor, on which the part with Windows where the device is is left out. Nothing was built. After the third the budget let no run start on that day, see the decision of 2026-12-15 |
 | 481 | `scratch/slot-press-72kvm` @ `6f169830` | sim with the part errhost, not strict | passed | 32 minutes, Intel Xeon 6975P-C. The three commits on top of the port which tells of one thing after the other (a press which the port drops does not start the ten seconds in which the passthrough device does not press again), built for the first time: the testcase passes, 76 tests of 76, and all 145 checks of the simulation pass, 48 of the part `runner` and 97 of the part `errhost`, which has the phases `hostreset` and `hostsleep` with the Linux guest. The first run since 2026-12-15; nothing was started on the two days between |
@@ -7339,6 +7407,7 @@ a virtual machine.
 | 485 | `scratch/slot-press-72kvm` @ `6f169830` | sim with the parts win and sleepwinhost, not strict | cancelled in its first seconds | Started on 2026-12-18 at 11:51 UTC, after run 484 had ended, and ended after 17 seconds: an AMD processor again. The third such start of the day, after which the budget lets no run start on that day. Nothing was built |
 | 486 | `scratch/bp71-7224` @ `6819a383` | tests | passed | 11 minutes, AMD EPYC 9V45. The eleven changes of release 7.2.24 which have code on 7.1, and the commit which completes the part for VMSVGA, on top of `backports-7.1`: the tree builds, ten of the eleven files are compiled, without a warning, and the seventeen testcases of the tree which the workflow runs pass, `tstRTInlineAsm` as a whole among them on this runner. `DevVGA-SVGA3d.cpp` is not part of a build without a user interface and was not compiled. `backports-7.1` is at this head since. The first run since 2026-12-18; nothing was started on the two days between |
 | 487 | `feat/guestinfo-net-ipv6` @ `7e5959cb` | tests | passed | 5 minutes, AMD EPYC 9V74. Request 402, the IPv6 addresses of a Linux guest among its guest properties, and the first run with the lines of the workflow for it (meta `cb2d2ba`): `tstVMInfoIfInet6` is built and passes with its four parts; the one which reads `/proc/net/if_inet6` of the runner finds the loopback address, which is not told, and one link-local address. The two files of the guest service which have the change compile for a Linux guest, without a warning. The testcases of the tree which this tree has pass. Merge request #13 since |
+| 488 | `scratch/slot-press-72kvm` @ `6f169830` | sim with the parts win and sleepwinhost, not strict | passed (1 check of the simulation fails) | 33 minutes, Intel Xeon 6973P-C. The run with Windows for the root port which tells of one thing after the other, at the seventh start. The testcase passes, 76 tests of 76. Of the 126 checks 125 pass and 1 fails, none is left out: 85 on the runner, those with Windows there among them, and 41 of the part `sleepwinhost`, which had 5 failing in run 476. With the device taken out by force and put in while the VM is paused for the host, Windows has the device as one which came anew and reads from it at the first try, and the four checks of that pass. The one which fails is the first read after the host reset the device under the paused VM, an I/O error to the program in the guest as in run 476; the second read is right. See "The port tells of one thing after the other". `pci-passthrough-hotplug-7.2-kvm` was moved to `44d31378` after this run. The third and last run of 2026-12-21 by the budget |
 
 
 Since 2026-12-12 GitHub refuses to start a run of the workflow, with

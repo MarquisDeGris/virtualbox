@@ -484,16 +484,19 @@ neither of them tried with a sleep:
    and before the VMs run on, so it can put the device in with
    `plugpci` then; the guest finds its device gone and one plugged in
    when it runs again. That order was tried in the simulation, with a
-   reset of the device in the place of the sleep. With a Linux guest it
-   works. **With a Windows guest it does not**: Windows (Server 2025)
-   did not have the device afterwards. It finds the slot telling of a
-   pressed button, of a device gone and of a device there all at once
-   when it runs again, and switches the slot off with the device in it.
-   For a Windows guest give the first command before the host is told
-   to sleep, by hand or by what sends the host to sleep, or take the
-   second way. Whether `unplugpci` and `plugpci` once more, with the VM
-   running, give the device back to a Windows which has let go of it
-   this way was not tried. A
+   reset of the device in the place of the sleep, with a Linux guest
+   and with Windows (Server 2025). Both have the device afterwards, as
+   one which was plugged in, and read from it. With Windows that takes
+   the root port as `pci-passthrough-hotplug-7.2-kvm` has it since
+   2026-12-21: it tells the guest of the device which went first, and
+   of the one which came only when the guest has taken note of that.
+   The other branches get the same port next. **With the port as it
+   was before, a Windows guest does not have the device afterwards**:
+   it finds the slot telling of a pressed button, of a device gone and
+   of a device there all at once when it runs again, and switches the
+   slot off with the device in it. With such a build give the first
+   command for a Windows guest before the host is told to sleep, by
+   hand or by what sends the host to sleep, or take the second way. A
    script of the host runs as root, and VirtualBox knows the VMs of
    the user who started them only: the script has to call `VBoxManage`
    as that user.
