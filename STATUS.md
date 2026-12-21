@@ -6,8 +6,8 @@ Updated: 2026-12-15
 
 | Item | Value |
 |------|-------|
-| Upstream base | `main` @ `86d19210`, merged on 2026-12-11; `b6bea721` until then. For the 7.2 line `VBox-7.2` @ `3ae61806`, merged the same day (`edfe7955` until then); for the 7.1 line `VBox-7.1` @ `e307f442`, where upstream left it. Upstream is 21 commits further on `main` (`9bdaee97`) and 21 on `VBox-7.2` (`a6196b10`, with its release 7.2.24 of 2026-12-15). The release is merged on the branch of the merge request for 7.2 with the KVM backend since 2026-12-21 (`44d31378`), and on branches of their own for the other lines, whose runs come next, see "What upstream has since 2026-12-12, not merged" and "Release 7.2.24 of upstream" |
-| Branch of the merge request | `pci-passthrough-hotplug-v1` @ `26cb501a`: 59 commits of this work (the last of them `d3c17b14`), and upstream's `main` merged on top on 2026-12-11, see "What upstream has since October, merged". The last six of the 59 are of 2026-12-05 and came of two readers going through the whole device before the hardware test, see "A reading of the whole device for security". The one before them is of 2026-12-04: once a VM is powered off nobody is told or asked about the slot and nothing is asked of an EMT, and the destructor waits for the watcher thread for as long as it takes, see "The end of a VM, and a device which goes at that moment". The one before it is of 2026-11-28 and in the testcase only: its random test of the slot runs a second time, with a device held on to after an error. The two before it are of 2026-11-27: a device the host reported an error of is held on to until the host has reset it, where it was let go of at once, and a device which was pulled is told by a register the host passes on to it. The one before them is of the same day: a device which has lost its addresses on the host, as a reset of its bus can leave it, is refused when it is opened, with words for what gets them back. For the three see "A drive which Windows does not start after an error the host takes for fatal". The two before them are of the same day: a kernel which gives no legacy VGA ranges for a device is told as that, and the testcase has a graphics device with these ranges in the slot, see "A graphics card with its legacy VGA ranges in the slot". The two before them are of 2026-11-26 and in Main, which is code of upstream: the VM process ends and VirtualBox knows that the VM is off when a frontend is told to end with a device of the host in the VM, see "Who waits for whom, in Main and in the root port". The five before them are of 2026-11-25 and came of a second reading of four commits and of the reading of what came of that, see "A second reader for four later commits": the PCI lock where a function goes away for the guest and the lock of the slot where a live state is refused, each with a test, and what the log and some comments say. The one before them is in the testcase only, which waits for the slot to be told that it is empty, see "A check of the testcase which came too early". The one before it has the device not ask a function which is out of service, in since 2026-11-24, see "VMs with the sanitizers". The one before it is INTx, in since 2026-11-22, see "INTx (WP8)". The two before that are for hosts with KVM and not about the device (a timer notification which was missed, level-triggered interrupts after a saved state was loaded), in since 2026-11-19, see runs 227 to 233 |
+| Upstream base | `main` @ `9bdaee97`, merged on 2026-12-21 (`86d19210` from 2026-12-11 until then). For the 7.2 line `VBox-7.2` @ `a6196b10`, which is upstream's release 7.2.24 of 2026-12-15, merged on 2026-12-21 (`3ae61806` until then); for the 7.1 line `VBox-7.1` @ `e307f442`, where upstream left it, with the changes of the release which have code there picked on top. The branches have all of it since 2026-12-21, the one for 7.1 with the KVM backend excepted, which waits for its run of the simulation, see "What upstream has since 2026-12-12, not merged" and "Release 7.2.24 of upstream" |
+| Branch of the merge request | `pci-passthrough-hotplug-v1` @ `dab7c2a3`: 65 commits of this work (the last of them `3bd46195`), and upstream's `main` merged on top, on 2026-12-11 and on 2026-12-21, see "What upstream has since October, merged" and "Release 7.2.24 of upstream". The last six of the 65 are of 2026-12-14 and about the root port, which tells the guest of one thing after the other and shows a device only when the guest has taken note of the last one going, see "The port tells of one thing after the other" under "The host going to sleep with a device in a VM". The six before them are of 2026-12-05 and came of two readers going through the whole device before the hardware test, see "A reading of the whole device for security". The one before them is of 2026-12-04: once a VM is powered off nobody is told or asked about the slot and nothing is asked of an EMT, and the destructor waits for the watcher thread for as long as it takes, see "The end of a VM, and a device which goes at that moment". The one before it is of 2026-11-28 and in the testcase only: its random test of the slot runs a second time, with a device held on to after an error. The two before it are of 2026-11-27: a device the host reported an error of is held on to until the host has reset it, where it was let go of at once, and a device which was pulled is told by a register the host passes on to it. The one before them is of the same day: a device which has lost its addresses on the host, as a reset of its bus can leave it, is refused when it is opened, with words for what gets them back. For the three see "A drive which Windows does not start after an error the host takes for fatal". The two before them are of the same day: a kernel which gives no legacy VGA ranges for a device is told as that, and the testcase has a graphics device with these ranges in the slot, see "A graphics card with its legacy VGA ranges in the slot". The two before them are of 2026-11-26 and in Main, which is code of upstream: the VM process ends and VirtualBox knows that the VM is off when a frontend is told to end with a device of the host in the VM, see "Who waits for whom, in Main and in the root port". The five before them are of 2026-11-25 and came of a second reading of four commits and of the reading of what came of that, see "A second reader for four later commits": the PCI lock where a function goes away for the guest and the lock of the slot where a live state is refused, each with a test, and what the log and some comments say. The one before them is in the testcase only, which waits for the slot to be told that it is empty, see "A check of the testcase which came too early". The one before it has the device not ask a function which is out of service, in since 2026-11-24, see "VMs with the sanitizers". The one before it is INTx, in since 2026-11-22, see "INTx (WP8)". The two before that are for hosts with KVM and not about the device (a timer notification which was missed, level-triggered interrupts after a saved state was loaded), in since 2026-11-19, see runs 227 to 233 |
 | Branch the runs were made on | `scratch/timer-wakeup` @ `f563e7f8`, the commit which is the head of the merge request; before the two commits `scratch/quiet-reset` @ `dd43ddf3` |
 | Branches for the maintenance lines | `pci-passthrough-hotplug-7.2` and `-7.1`: the work on those lines, built and tested, without an execution engine for it. `pci-passthrough-hotplug-7.2-kvm` and `-7.1-kvm`: the same with the KVM backend of Cyberus Technology, on which the simulation runs the device. See "The maintenance branches" |
 | Old code branch | `pci-passthrough-hotplug` @ `c5cc9847`, no longer moved |
@@ -4767,15 +4767,13 @@ The OpenSSL of the tree is not what a build on a Linux host uses:
 here changes by the new testcase only, and what a newer OpenSSL is
 worth to a host comes with the packages of its distribution.
 
-Nothing of it is merged. A merge of upstream is a step of its own with
-its own runs (decision of 2026-12-11), and GitHub starts no runs since
-2026-12-12, see the note under "CI runs". When it does again, the order
-is the one of 2026-12-11: the fork's copies of the two branches are
-moved to upstream's heads and built as they are, the heads of the merge
-requests with the merge are built and run on branches of their own, and
-the branches are moved then. The lines for 7.1 take nothing of it:
-upstream gave its 7.1 branch none of it, and it is a library a Linux
-build does not use.
+Nothing of it was merged then. A merge of upstream is a step of its own
+with its own runs (decision of 2026-12-11), and GitHub started no runs
+from 2026-12-12 to 2026-12-14, see the note under "CI runs". It is
+merged together with release 7.2.24, on all branches but the one for
+7.1 with the KVM backend since 2026-12-21, see the next section. The
+lines for 7.1 take nothing of it: upstream gave its 7.1 branch none of
+it, and it is a library a Linux build does not use.
 
 ### Release 7.2.24 of upstream (2026-12-18)
 
@@ -4835,10 +4833,19 @@ the port had passed (run 488, on the tree which the first of the two
 merges gives), `pci-passthrough-hotplug-7.2-kvm` was moved to
 `44d31378` and the fork's copy of `VBox-7.2` to upstream's head. The
 parts with Windows have not run on the head with the release merged.
-The development line and the testcases of the tree on the 7.2 line
-come next, as the budget for runs allows; those branches of merge
-requests are moved after that, and the fork's copy of `main` with the
-development line. Upstream's two heads are
+The same day the other merged heads were built, each with the testcase
+of the device and the testcases of the tree: the 7.2 line (run 490,
+`scratch/up7224-72` @ `3ac1f36b`, built from nothing, as the fork's
+copy of `VBox-7.2` had moved), the development line (run 491,
+`scratch/up7224-v1` @ `dab7c2a3`) and the 7.1 line (run 489, see
+below). All three pass, the testcase of the device with its 76 tests,
+without a warning for the files of this work. After that
+`pci-passthrough-hotplug-7.2` was moved to `3ac1f36b`,
+`pci-passthrough-hotplug-v1` to `dab7c2a3` and the fork's copy of
+`main` to upstream's head (`9bdaee97`). The simulation has not run on
+the development line with the release merged or with the change to the
+port: its last run there is run 452. One with some of its parts comes
+next. Upstream's two heads are
 not built by themselves this time either, see the decision of
 2026-12-18: the changes are small, in files this work does not touch,
 and a build which fails names the file; if one of the merged heads
@@ -4890,12 +4897,14 @@ without a warning. The eleventh, `DevVGA-SVGA3d.cpp`, is not part of
 the build: the workflow configures a build without a user interface,
 and such a build has no 3D part of the graphics device. What changed
 in that file was read, by the one who wrote it and by the second
-reader, and nothing has compiled it so far. The workflow compiles the
-file alone from the next run on, where the build is without the 3D
-part, as a thing which is tried (meta `3c2ce01`; not run on a runner
-yet). `backports-7.1` (merge request #3) is at `6819a383` since
-2026-12-21, and its description tells of the two commits, of what was
-checked and of the file which was not compiled.
+reader, and no run had compiled it when the branch was moved. The
+workflow compiles the file alone since, where the build is without the
+3D part, as a thing which is tried (meta `3c2ce01`). Run 489 of
+2026-12-21 is the first with it on the 7.1 line, on a tree which has
+the file as `backports-7.1` has it: it compiles, without a warning
+which names it. `backports-7.1` (merge request #3) is at `6819a383`
+since 2026-12-21, and its description tells of the two commits and of
+what was checked.
 On 2026-12-18 the two commits were also picked onto the head of
 `pci-passthrough-hotplug-7.1`, computed without a work tree: the
 branch `scratch/up7224-71` (`1a3a1793`), each commit with the changed
@@ -4908,9 +4917,14 @@ picked on top, the two are `scratch/up7224p-71` (`01d2f4e2`) and, that
 merged into the line with the KVM backend, `scratch/up7224p-71kvm`
 (`fc1d485a`); their trees are the ones which merging
 `scratch/slot-press-71` and `-71kvm` gives. The two with the change to
-the port are pushed since 2026-12-21, the two without it are local;
-none of the four is built. The runs of the two which are pushed come
-next, the tests and the simulation on the branch with the KVM backend.
+the port are pushed since 2026-12-21, the two without it are local and
+not built. The first of the two which are pushed was built the same
+day (run 489): the testcase of the device passes with its 76 tests,
+the testcases of the tree pass as in run 486, there is no warning for
+the files of this work, and `pci-passthrough-hotplug-7.1` is at that
+head (`01d2f4e2`) since. The branch with the KVM backend is moved
+after a run of the simulation on `scratch/up7224p-71kvm`, which comes
+next.
 What this does not make of 7.1 is
 said in the section about the 7.1 line: it is not the line which has
 what 7.2.24 has.
@@ -5211,8 +5225,13 @@ as well, in the simulation, with this port. The change is part of the
 merge request for 7.2 with the KVM backend since 2026-12-21, and
 [INSTALL.md](INSTALL.md), section 7, and part L of
 [HWTEST.md](HWTEST.md) tell of it since that day, and of what a build
-from before does. Not shown by this: what the driver of a graphics
-card does when its card comes back this way, and a sleep itself.
+from before does. The branches of the development line, of 7.2 and of
+7.1 have the change since the same day, each after a run in which the
+tree builds and the testcase passes with the tests of the change (runs
+489 to 491); the simulation with the change has run on the 7.2 line
+with the KVM backend only. Not shown by this: what the driver of a
+graphics card does when its card comes back this way, and a sleep
+itself.
 
 One small thing was left from the reading: a press of the button which
 the port drops still started the ten seconds in which the passthrough
@@ -6635,21 +6654,21 @@ harness since WP5, saved states since the fourth part of WP6.
    as before). The branch of the merge request for that line is at
    that head (`44d31378`) since 2026-12-21, after the run with Windows
    for the change to the port (run 488), and the fork's copy of
-   `VBox-7.2` is at upstream's head. To do as the budget for runs
-   allows, three runs on a day: the tests on the 7.2 line
-   (`scratch/up7224-72`), the merge into the development line with the
-   tests there (`scratch/up7224-v1`), the tests on the 7.1 line and the
-   simulation on the 7.1 line with the KVM backend
-   (`scratch/up7224p-71` and `-71kvm`); the four branches are pushed
-   since 2026-12-21. Then the branches of those merge requests, and
-   the fork's copy of `main`. For the 7.1 lines: two
-   commits with the eleven of the fourteen changes which have code
-   there, written and read, built and with the testcases of the tree
-   passing (run 486 of 2026-12-21; one of the eleven files is not part
-   of a build without a user interface and was not compiled). They are
-   on `backports-7.1` since that day and go onto the two branches of
-   this work for 7.1 next, with the tests and the simulation there.
-   Upstream's two heads are not built by themselves.
+   `VBox-7.2` is at upstream's head. The three other merged heads were
+   built the same day and their testcases pass (runs 489 to 491), and
+   the branches are moved: `pci-passthrough-hotplug-v1` @ `dab7c2a3`,
+   `-7.2` @ `3ac1f36b`, `-7.1` @ `01d2f4e2`, and the fork's copy of
+   `main` is at upstream's head. For the 7.1 lines: two commits with
+   the eleven of the fourteen changes which have code there, written
+   and read, built and with the testcases of the tree passing (run 486
+   of 2026-12-21); the one file of the eleven which is not part of a
+   build without a user interface compiles when it is compiled alone
+   (run 489). They are on `backports-7.1` and on
+   `pci-passthrough-hotplug-7.1`. Open: the simulation on the 7.1 line
+   with the KVM backend (`scratch/up7224p-71kvm`), after which that
+   branch is moved, and a run of the simulation on the development
+   line, which has had none with the release or with the change to the
+   port. Upstream's two heads are not built by themselves.
 12. From 2026-12-14, see "With Windows as the guest" under "The host
    going to sleep with a device in a VM": a device which is taken out
    by force and put in while the VM is paused leaves Windows without
@@ -6714,11 +6733,14 @@ harness since WP5, saved states since the fourth part of WP6.
    it. The six commits are picked onto the four other lines as
    branches (2026-12-14 and 2026-12-18): no conflict, and the same
    change on each, since the port and its test differ between the
-   lines in nothing the change touches. Open: a run for each of them,
-   then the branches of their merge requests, see item 11; and a build
-   for machines with real hardware of the new head of the 7.2 line
-   with the KVM backend, as run 468 made one of the head before, with
-   a run which fetches it as run 469 did.
+   lines in nothing the change touches. Three of the four are built,
+   the testcase passes on each with its 76 tests, and their branches
+   are moved (runs 489 to 491 of 2026-12-21, see item 11). Open: the
+   7.1 line with the KVM backend, after a run of the simulation; a run
+   of the simulation on the development line; and a build for machines
+   with real hardware of the new head of the 7.2 line with the KVM
+   backend, as run 468 made one of the head before, with a run which
+   fetches it as run 469 did.
 
 ## Decisions
 
@@ -6967,6 +6989,8 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-21 | `backports-7.1` is moved to the head which has the changes of release 7.2.24, although one of its eleven files, `DevVGA-SVGA3d.cpp`, is compiled by no build of this workflow. The description of the merge request says so, and the workflow compiles that file alone from here on, tried, wherever the build is without the 3D part of the graphics device | The build without a user interface has no 3D part on any line, so no run before compiled that file either; what changed in it is a few lines, read by two. Keeping the ten other files off the branch for it would be the worse of the two |
 | 2026-12-21 | The testcase of request 402 and the compiling of the two files of the guest service count in the workflow, after one run in which they passed | As with the testcases before: a thing which is new is tried once and counts once it has passed |
 | 2026-12-21 | The change to the port becomes part of the merge request for 7.2 with the KVM backend, together with release 7.2.24 (`44d31378`), without a run of the parts with Windows on the head which has the release merged. The other lines get both after a run each, and a build for machines with real hardware of the new head follows those runs | Run 488 has the parts with Windows on the tree which the first of the two merges gives, and run 484 the ten parts with the Linux guest on the head itself; the release changes no file of this work. The bound of 2026-12-20 was reckoned with six starts, which did not come about as no run was started on those two days, and the first start after it got a runner on which Windows runs at that depth. Of the three runs a day has, the lines which have no run with the change come before a second run of the line which has two |
+| 2026-12-21 | The branches of the development line, of 7.2 and of 7.1 take release 7.2.24 and the change to the port after a run of the tests each (runs 489 to 491), without a run of the simulation on them; the branch for 7.1 with the KVM backend waits for a run of the simulation | It is the change and the merge which went through the simulation on the 7.2 line with the KVM backend (runs 481, 484 and 488), and the port and its test are the same on every line. The line for 7.1 with the KVM backend is the one on which the simulation runs the device for 7.1, so that is what it is moved by; a run of the simulation on the development line follows as well |
+| 2026-12-21 | The runs of a day are six at most, where they were three. The ten runner hours in seven days stay, and so do the three starts ended at their start after which no run starts on a day | The hours are what the use of the fork is counted by. The count of a day was a second brake of mine, and it made the plan of one day take three, with the build for the hardware test waiting behind the runs of the lines. The six of the first day were used, and the seventh run waited for the next day |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -7408,6 +7432,9 @@ a virtual machine.
 | 486 | `scratch/bp71-7224` @ `6819a383` | tests | passed | 11 minutes, AMD EPYC 9V45. The eleven changes of release 7.2.24 which have code on 7.1, and the commit which completes the part for VMSVGA, on top of `backports-7.1`: the tree builds, ten of the eleven files are compiled, without a warning, and the seventeen testcases of the tree which the workflow runs pass, `tstRTInlineAsm` as a whole among them on this runner. `DevVGA-SVGA3d.cpp` is not part of a build without a user interface and was not compiled. `backports-7.1` is at this head since. The first run since 2026-12-18; nothing was started on the two days between |
 | 487 | `feat/guestinfo-net-ipv6` @ `7e5959cb` | tests | passed | 5 minutes, AMD EPYC 9V74. Request 402, the IPv6 addresses of a Linux guest among its guest properties, and the first run with the lines of the workflow for it (meta `cb2d2ba`): `tstVMInfoIfInet6` is built and passes with its four parts; the one which reads `/proc/net/if_inet6` of the runner finds the loopback address, which is not told, and one link-local address. The two files of the guest service which have the change compile for a Linux guest, without a warning. The testcases of the tree which this tree has pass. Merge request #13 since |
 | 488 | `scratch/slot-press-72kvm` @ `6f169830` | sim with the parts win and sleepwinhost, not strict | passed (1 check of the simulation fails) | 33 minutes, Intel Xeon 6973P-C. The run with Windows for the root port which tells of one thing after the other, at the seventh start. The testcase passes, 76 tests of 76. Of the 126 checks 125 pass and 1 fails, none is left out: 85 on the runner, those with Windows there among them, and 41 of the part `sleepwinhost`, which had 5 failing in run 476. With the device taken out by force and put in while the VM is paused for the host, Windows has the device as one which came anew and reads from it at the first try, and the four checks of that pass. The one which fails is the first read after the host reset the device under the paused VM, an I/O error to the program in the guest as in run 476; the second read is right. See "The port tells of one thing after the other". `pci-passthrough-hotplug-7.2-kvm` was moved to `44d31378` after this run. The third and last run of 2026-12-21 by the budget |
+| 489 | `scratch/up7224p-71` @ `01d2f4e2` | tests | passed | 16 minutes, Intel Xeon Platinum 8370C. The 7.1 line with the eleven changes of release 7.2.24 which have code there and with the six commits of the change to the port: it builds, the testcase of the device passes with its 76, the testcases of the tree pass as in run 486, no warning for the files of this work. The first run with the lines of meta `3c2ce01`: `DevVGA-SVGA3d.cpp`, which a build without a user interface leaves out, compiles when it is compiled alone with the 3D part switched on, without a warning which names it (a thing which is tried). `pci-passthrough-hotplug-7.1` was moved to this head after it |
+| 490 | `scratch/up7224-72` @ `3ac1f36b` | tests | passed | 12 minutes, AMD EPYC 9V45. The 7.2 line with upstream's release 7.2.24 merged and with the change to the port, built from nothing as the fork's copy of `VBox-7.2` had moved: 76 pass, the testcases of the tree which count pass, no warning for the files of this work, and the one file of the 3D part compiles alone. `pci-passthrough-hotplug-7.2` was moved to this head after it |
+| 491 | `scratch/up7224-v1` @ `dab7c2a3` | tests | passed | 16 minutes, Intel Xeon Platinum 8573C. The development line with upstream's `main` of 2026-12-15 merged and with the change to the port: 76 pass, the testcases of the tree which count pass (`tstRTInlineAsm` as a whole reports an error and does not count, as on runners before, and its part "Math" passes), no warning for the files of this work, the one file of the 3D part compiles alone. `pci-passthrough-hotplug-v1` and the fork's copy of `main` were moved after it |
 
 
 Since 2026-12-12 GitHub refuses to start a run of the workflow, with

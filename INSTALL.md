@@ -487,10 +487,11 @@ neither of them tried with a sleep:
    reset of the device in the place of the sleep, with a Linux guest
    and with Windows (Server 2025). Both have the device afterwards, as
    one which was plugged in, and read from it. With Windows that takes
-   the root port as `pci-passthrough-hotplug-7.2-kvm` has it since
-   2026-12-21: it tells the guest of the device which went first, and
-   of the one which came only when the guest has taken note of that.
-   The other branches get the same port next. **With the port as it
+   the root port as the branches have it since 2026-12-21
+   (`pci-passthrough-hotplug-7.2-kvm`, `-7.2`, `-7.1` and `-v1`; the
+   one for 7.1 with the KVM backend gets it next): it tells the guest
+   of the device which went first, and of the one which came only when
+   the guest has taken note of that. **With the port as it
    was before, a Windows guest does not have the device afterwards**:
    it finds the slot telling of a pressed button, of a device gone and
    of a device there all at once when it runs again, and switches the
