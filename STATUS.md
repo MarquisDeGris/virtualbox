@@ -5371,7 +5371,7 @@ is for VMs without a card of their own.
 | 390, 131 | time stamps in the logs, by which the time of day is meant | a text for the manual, merge request [#12](https://github.com/MarquisDeGris/virtualbox/pull/12): what the time in front of a line is, and how to have the time of day there with what the logger has, see below. A setting for it, or a date, is not in it |
 | 402 (reported as a bug) | the IPv6 addresses of a guest among its guest properties, where the IPv4 addresses are | written on 2026-12-15 for Linux guests, branch `feat/guestinfo-net-ipv6` of the fork (four commits on `main`, head `7e5959cb50`), read by a second reader in three rounds, built and run on 2026-12-21 (run 487), merge request #13 of the fork since that day. The service of the Guest Additions reads `/proc/net/if_inet6` and writes `Net/<n>/V6/Count`, `V6/<m>/IP` and `V6/<m>/Prefix` with the first entry of an interface, the addresses which reach everywhere first and the link-local one last, none which the guest still checks for a second owner. An interface without an IPv4 address had no entry; it gets one if it has an address other than a link-local one, after all the others and in the order of the interface index. A VM has 256 guest properties at most, so there are limits: 8 addresses of an interface, 16 of the guest of which 8 can be link-local ones, 8 entries for interfaces without IPv4. A testcase of the host, `tstVMInfoIfInet6`, tries the reading of the kernel's text; the manual and the changelog tell of the properties. In run 487 the testcase passes with its four parts, one of which reads the file of the runner itself, and the two source files of the service which have the change compile for a Linux guest without a warning; the part which writes the properties is compiled and was not run anywhere. Open: a try in a Linux guest with the Guest Additions, which the simulation does not have, and the other guest systems |
 | 659 | a VM to end with a message on a host which uses five-level page tables, where it hangs today | looked at on 2026-12-15, not taken up: both reports are of AMD server processors, no runner is such a host with the execution engine the reports are about, and the lines of this work which are for use have the KVM backend |
-| 1057 (a bug report of another reporter) | the emulated HDA sound device changes a few bytes of the memory of a Linux guest with 32 GB while a desktop session runs | the cause was read from the source on 2026-12-21 and written to the report as a comment; the change is the branch `fix/hda-position-buffer-upper-half` of the fork, one commit on `main` (`ff481343`). Not built and not run, no merge request yet, see below |
+| 1057 (a bug report of another reporter) | the emulated HDA sound device changes a few bytes of the memory of a Linux guest with 32 GB while a desktop session runs | the cause was read from the source on 2026-12-21 and written to the report as a comment. The reporter had it there already, and upstream has an open pull request with the same change (1031, for issue 896): the comment was cut down to what it adds. The branch `fix/hda-position-buffer-upper-half` of the fork (`ff481343`) has the same change. Not built and not run, see below |
 | 1055 (a bug report of another reporter, 3D) | a Windows guest with VBoxSVGA 3D gets the same values each time from Direct3D timestamp queries which it uses again | the cause was read from the device and from the driver of the Guest Additions on 2026-12-21 and written to the report as a comment; the change is the branch `fix/vmsvga-timestamp-query-reuse` of the fork, one commit on `main` (`8123f865`). Not built and not run, no merge request yet, see below |
 
 The tracker also has 20 open bugs about 3D. Nearly all need a graphics
@@ -5787,6 +5787,38 @@ It says what was read, how the `VBox.log` of the VM tells (the two lines
 `HDA: DP base (upper) set:` and `HDA: DP base (lower) set:`), the change,
 and that nothing of it was run. A merge request in the fork comes after
 a run which builds the branch.
+
+**What was overlooked, and put right the same afternoon.** Only the
+text of the report had been read, not its comments. The reporter had
+written the same cause, the reason for offset 32 and the same change
+there on 2026-12-18, three days earlier. The change is also upstream's
+open pull request 1031 of 2026-12-03, made for issue 896 (sound which
+stalls in a Linux guest with more than 4 GB), and a comment of
+2026-12-08 on that issue has the cause as well. So the comment repeated
+what was there. It was cut down at 14:03 UTC to what it adds, with a
+line which says so:
+
+- how a `VBox.log` tells, as above;
+- why the writes go on after the driver has said `Invalid position
+  buffer, using LPIB read method instead`: the driver reads elsewhere
+  from then on and does not take back the bit which switches the buffer
+  on, and the device writes for as long as that bit is set;
+- that the way around it which the reporter named as not tested,
+  `position_fix=1` for `snd_hda_intel`, holds by the source of the
+  driver: `azx_bus_init()` sets `use_posbuf` only if a direction does
+  not read LPIB, and without it neither `snd_hdac_bus_init_chip()` nor
+  `snd_hdac_stream_setup()` writes the two registers (read in Linux
+  `master` on that day, `sound/hda/common/controller.c`,
+  `sound/hda/controllers/intel.c`, `sound/hda/core/`).
+
+The branch of the fork has the change of pull request 1031 in other
+words. It stays until upstream has merged that request, and goes with
+the next sync after that. The rule from this: before anything is
+written to a report of upstream, its comments are read and the open
+pull requests and issues are searched for the function and the file
+(the search of GitHub, `search/issues?q=repo:VirtualBox/virtualbox+…`).
+For report 1055 that search finds nothing but the report, and its only
+comment is the one of this work.
 
 A phase of the simulation is written for it and has not run yet,
 `hdapos` in the part on the runner. The guest, which has no sound
