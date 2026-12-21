@@ -361,6 +361,32 @@ static const char *g_pszTstHostAddressFun0 = NULL;
 /** Whether tstFixtureSetup() sets things up for the legacy interface: the fake
  * kernel has a container and a group only, and the device is told about the group. */
 static bool     g_fTstLegacy          = false;
+/** What tstFixtureSetup() and tstPortFixtureSetupEx() have the fake kernel tell of
+ * the parameter allow_unsafe_interrupts of its module vfio_iommu_type1: -1 for no
+ * such file, 0 for off, 1 for on, and more, see tstVfioKrnlSetUnsafeInterrupts(). */
+static int      g_iTstUnsafeIrqsType1 = 0;
+/** The same of its module iommufd. */
+static int      g_iTstUnsafeIrqsIommufd = 0;
+/** Whether tstFixtureSetup() and tstPortFixtureSetupEx() have the fake kernel be
+ * a host without interrupt remapping for the functions. */
+static bool     g_fTstNoIrqRemapping  = false;
+/** Whether they have iommufd serve the container of the legacy interface of the
+ * fake kernel whatever modules that has, see tstVfioKrnlSetContainerIommufd(). */
+static bool     g_fTstContainerIommufd = false;
+/** Whether they have the parameter of the module vfio_iommu_type1 of the fake
+ * kernel go on while the VM is built, see
+ * tstVfioKrnlSetUnsafeInterruptsOnAtSetContainer(). */
+static bool     g_fTstUnsafeIrqsOnAtSetContainer = false;
+/** Whether they have the parameter of the module iommufd of the fake kernel go
+ * on at the moment a function is handed out, see
+ * tstVfioKrnlSetUnsafeInterruptsOnAtHandOut(). */
+static bool     g_fTstUnsafeIrqsOnAtHandOut = false;
+/** What tstVfioKrnlGetStrayIoctlCount() gave when tstFixtureTeardown() had
+ * destroyed the devices of the VM, before the fake kernel went. */
+static uint32_t g_cTstStrayIoctlsAtTeardown = 0;
+/** Whether tstFixtureSetup() configures the passthrough device to take a device
+ * from a host which is set to hand out devices without interrupt remapping. */
+static bool     g_fTstAllowUnsafeIrqs = false;
 
 
 /** The device instance of the passthrough device of the VM set up by tstFixtureSetup(). */
@@ -387,6 +413,11 @@ static int tstFixtureSetup(PCTSTVFIODEVCFG paModels, uint32_t cModels, PTSTVFIOD
     if (RT_FAILURE(rc))
         return rc;
     tstVfioKrnlSetLegacy(g_fTstLegacy);
+    tstVfioKrnlSetUnsafeInterrupts(g_iTstUnsafeIrqsType1, g_iTstUnsafeIrqsIommufd);
+    tstVfioKrnlSetNoIrqRemapping(g_fTstNoIrqRemapping);
+    tstVfioKrnlSetContainerIommufd(g_fTstContainerIommufd);
+    tstVfioKrnlSetUnsafeInterruptsOnAtSetContainer(g_fTstUnsafeIrqsOnAtSetContainer);
+    tstVfioKrnlSetUnsafeInterruptsOnAtHandOut(g_fTstUnsafeIrqsOnAtHandOut);
     if (g_cTstFailIoasMapSkip != UINT32_MAX)
         tstVfioKrnlFailIoctl(g_fTstLegacy ? VFIO_IOMMU_MAP_DMA : IOMMU_IOAS_MAP, g_cTstFailIoasMapSkip, ENOMEM);
     for (uint32_t i = 0; i < cModels; i++)
@@ -422,6 +453,8 @@ static int tstFixtureSetup(PCTSTVFIODEVCFG paModels, uint32_t cModels, PTSTVFIOD
     pCfg = tstCfgNodeCreate(pCfgInst, "Config");
     if (g_fTstLegacy)
         RTTESTI_CHECK_RC(tstCfgSetString(pCfg, "VfioGroupPath", TSTVFIO_GROUP_NODE), VINF_SUCCESS);
+    if (g_fTstAllowUnsafeIrqs)
+        RTTESTI_CHECK_RC(tstCfgSetInteger(pCfg, "AllowUnsafeInterrupts", 1), VINF_SUCCESS);
     if (g_cMsTstErrorHold != UINT32_MAX)
         RTTESTI_CHECK_RC(tstCfgSetInteger(pCfg, "ErrorHoldMs", g_cMsTstErrorHold), VINF_SUCCESS);
     if (g_cMsTstErrorHoldMax)
@@ -457,6 +490,7 @@ static int tstFixtureSetup(PCTSTVFIODEVCFG paModels, uint32_t cModels, PTSTVFIOD
 static void tstFixtureTeardown(void)
 {
     tstPdmTerm();
+    g_cTstStrayIoctlsAtTeardown = tstVfioKrnlGetStrayIoctlCount();
     RTTESTI_CHECK_MSG(tstPdmGetIrqsWhileDestroyingCount() == 0,
                       ("%u interrupt(s) raised while the devices of the VM were being destroyed\n",
                        tstPdmGetIrqsWhileDestroyingCount()));
@@ -1146,6 +1180,346 @@ static void tstUnsuitableDevices(void)
         RTTESTI_CHECK_MSG(*tstPdmGetLastError() != '\0', ("variant %u: no VM error was set\n", iVariant));
         RTTESTI_CHECK_MSG(tstVfioKrnlGetDmaMappedBytes() == 0,
                           ("variant %u: %RU64 bytes mapped for DMA\n", iVariant, tstVfioKrnlGetDmaMappedBytes()));
+        tstFixtureTeardown();
+    }
+}
+
+
+/**
+ * A host which is set to hand out devices without interrupt remapping: no
+ * device is taken from it, unless the configuration asks for it, and the same
+ * goes for a host of which that cannot be told.  What tells is the parameter
+ * of the kernel module which serves the interface in use, and with the legacy
+ * interface the one of iommufd as well where the kernel has that module.
+ *
+ * This goes through every combination of the interface, of what the two
+ * modules have for the parameter, of a host with and without interrupt
+ * remapping, and of a device which is configured to go on and one which is
+ * not.  The fake kernel does what the kernel does: without interrupt remapping
+ * it refuses unless the parameter of the module in use is on when that module
+ * looks.
+ */
+static void tstUnsafeInterrupts(void)
+{
+    RTTestISub("Host set to hand out devices without interrupt remapping");
+
+    static const char s_szType1[]   = "/sys/module/vfio_iommu_type1/parameters/allow_unsafe_interrupts";
+    static const char s_szIommufd[] = "/sys/module/iommufd/parameters/allow_unsafe_interrupts";
+
+    for (unsigned iVariant = 0; iVariant < 2 * 2 * 2 * 3 * 3; iVariant++)
+    {
+        bool const fLegacy  = RT_BOOL(iVariant & 1);
+        bool const fNoRemap = RT_BOOL(iVariant & 2);
+        bool const fAllow   = RT_BOOL(iVariant & 4);
+        int  const iType1   = (int)((iVariant >> 3) % 3) - 1; /* -1 for no such file, 0 for off, 1 for on */
+        int  const iIommufd = (int)((iVariant >> 3) / 3) - 1;
+        char szWhat[128];
+        RTStrPrintf(szWhat, sizeof(szWhat), "variant %u (legacy=%d type1=%d iommufd=%d no-remapping=%d allow=%d)",
+                    iVariant, fLegacy, iType1, iIommufd, fNoRemap, fAllow);
+
+        /* Whether it is the module vfio_iommu_type1 which serves the interface, and so
+           the one the kernel goes by. */
+        bool const fType1 = fLegacy && iType1 != -1;
+
+        TSTVFIODEVCFG Model;
+        tstModelInitDefault(&Model);
+        PTSTVFIODEV pDev = NULL;
+        g_fTstLegacy            = fLegacy;
+        g_iTstUnsafeIrqsType1   = iType1;
+        g_iTstUnsafeIrqsIommufd = iIommufd;
+        g_fTstNoIrqRemapping    = fNoRemap;
+        g_fTstAllowUnsafeIrqs   = fAllow;
+        int rc = tstFixtureSetup(&Model, 1, &pDev, NULL);
+        g_fTstLegacy            = false;
+        g_iTstUnsafeIrqsType1   = 0;
+        g_iTstUnsafeIrqsIommufd = 0;
+        g_fTstNoIrqRemapping    = false;
+        g_fTstAllowUnsafeIrqs   = false;
+        if (!pDev)
+        {
+            RTTestIFailed("%s: no fake kernel: %Rrc", szWhat, rc);
+            tstFixtureTeardown();
+            break;
+        }
+        uint32_t const cUnsafe = tstVfioKrnlGetUnsafeHandOutCount();
+        uint32_t const cOpened = tstVfioKrnlDevGetOpenTotal(pDev);
+
+        /* Whatever the rest is: a device without interrupt remapping gets into a VM
+           only where the configuration of the VM says so. */
+        RTTESTI_CHECK_MSG(!cUnsafe || fAllow,
+                          ("%s: a device without interrupt remapping was handed out %u time(s)\n", szWhat, cUnsafe));
+
+        if (!fAllow && fType1 && iType1 != 0)
+        {
+            /* The parameter of the module vfio_iommu_type1 is on: the device model
+               refuses and names the file, before the group gets its IOMMU. */
+            RTTESTI_CHECK_MSG(rc == VERR_PERMISSION_DENIED, ("%s: %Rrc - %s\n", szWhat, rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(RTStrStr(tstPdmGetLastError(), s_szType1) != NULL,
+                              ("%s: the VM error does not name the file: %s\n", szWhat, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(cOpened == 0, ("%s: the device was opened %u time(s)\n", szWhat, cOpened));
+            RTTESTI_CHECK_MSG(tstVfioKrnlGetIommuSetCount() == 0, ("%s: the group got its IOMMU\n", szWhat));
+        }
+        else if (fType1 && fNoRemap && iType1 != 1)
+        {
+            /* The device model goes on and the module vfio_iommu_type1 refuses the
+               group, which is not told as the refusal of the device model. */
+            RTTESTI_CHECK_MSG(RT_FAILURE(rc) && rc != VERR_PERMISSION_DENIED,
+                              ("%s: %Rrc - %s\n", szWhat, rc, tstPdmGetLastError()));
+        }
+        else if (!fAllow && (fType1 ? iIommufd == 1 : iIommufd != 0))
+        {
+            /* The parameter of iommufd is on, or it cannot be told where it is iommufd
+               which serves the interface: the device model refuses and names the file,
+               before it asks the kernel for the device.  It looks at that parameter with
+               the other module there as well, as the container may be one of iommufd. */
+            RTTESTI_CHECK_MSG(rc == VERR_PERMISSION_DENIED, ("%s: %Rrc - %s\n", szWhat, rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(RTStrStr(tstPdmGetLastError(), s_szIommufd) != NULL,
+                              ("%s: the VM error does not name the file: %s\n", szWhat, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(cOpened == 0, ("%s: the device was opened %u time(s)\n", szWhat, cOpened));
+        }
+        else if (!fType1 && fNoRemap && iIommufd != 1)
+        {
+            /* The device model goes on and iommufd refuses the device. */
+            RTTESTI_CHECK_MSG(RT_FAILURE(rc) && rc != VERR_PERMISSION_DENIED,
+                              ("%s: %Rrc - %s\n", szWhat, rc, tstPdmGetLastError()));
+        }
+        else
+        {
+            RTTESTI_CHECK_MSG(RT_SUCCESS(rc), ("%s: %Rrc - %s\n", szWhat, rc, tstPdmGetLastError()));
+            if (RT_SUCCESS(rc))
+                RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenCount(pDev) == 1, ("%s: the device is not open\n", szWhat));
+            RTTESTI_CHECK_MSG(RT_BOOL(cUnsafe) == fNoRemap,
+                              ("%s: handed out without interrupt remapping %u time(s)\n", szWhat, cUnsafe));
+        }
+        tstFixtureTeardown();
+    }
+
+    /*
+     * A file which is there and cannot be opened, and one which has something
+     * else than the kernel writes: the module is there, and what it is set to
+     * cannot be told.  With the legacy interface and the module
+     * vfio_iommu_type1 that is the file of that module, or the one of iommufd
+     * with the other one off.
+     */
+    for (unsigned iVariant = 0; iVariant < 2 * 2 * 2 * 2; iVariant++)
+    {
+        bool const fLegacy    = RT_BOOL(iVariant & 1);
+        bool const fAllow     = RT_BOOL(iVariant & 2);
+        int  const iState     = iVariant & 4 ? 3 : 2;
+        bool const fType1File = fLegacy && !(iVariant & 8);
+        if (!fLegacy && (iVariant & 8))
+            continue;
+
+        TSTVFIODEVCFG Model;
+        tstModelInitDefault(&Model);
+        PTSTVFIODEV pDev = NULL;
+        g_fTstLegacy            = fLegacy;
+        g_iTstUnsafeIrqsType1   = fType1File ? iState : 0;
+        g_iTstUnsafeIrqsIommufd = fType1File ? 0 : iState;
+        g_fTstAllowUnsafeIrqs   = fAllow;
+        int rc = tstFixtureSetup(&Model, 1, &pDev, NULL);
+        g_fTstLegacy            = false;
+        g_iTstUnsafeIrqsType1   = 0;
+        g_iTstUnsafeIrqsIommufd = 0;
+        g_fTstAllowUnsafeIrqs   = false;
+        if (!pDev)
+        {
+            RTTestIFailed("unreadable, variant %u: no fake kernel: %Rrc", iVariant, rc);
+            tstFixtureTeardown();
+            break;
+        }
+        if (!fAllow)
+        {
+            RTTESTI_CHECK_MSG(rc == VERR_PERMISSION_DENIED,
+                              ("unreadable, variant %u: %Rrc - %s\n", iVariant, rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(RTStrStr(tstPdmGetLastError(), fType1File ? s_szType1 : s_szIommufd) != NULL,
+                              ("unreadable, variant %u: the VM error does not name the file: %s\n",
+                               iVariant, tstPdmGetLastError()));
+            if (iState == 3)
+                RTTESTI_CHECK_MSG(RTStrStr(tstPdmGetLastError(), "neither Y nor N") != NULL,
+                                  ("unreadable, variant %u: not the message for a file with something else in it: %s\n",
+                                   iVariant, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == 0,
+                              ("unreadable, variant %u: the device was opened\n", iVariant));
+            if (fType1File)
+                RTTESTI_CHECK_MSG(tstVfioKrnlGetIommuSetCount() == 0,
+                                  ("unreadable, variant %u: the group got its IOMMU\n", iVariant));
+        }
+        else
+            RTTESTI_CHECK_MSG(RT_SUCCESS(rc), ("unreadable, variant %u: %Rrc - %s\n", iVariant, rc, tstPdmGetLastError()));
+        tstFixtureTeardown();
+    }
+
+    /*
+     * A container of the legacy interface which iommufd serves on a kernel that
+     * has the module vfio_iommu_type1 as well, which is what a container gives
+     * that is not the kernel's own node for the interface, on a host without
+     * interrupt remapping.  The parameter of the other module is off and tells
+     * nothing: it is the one of iommufd which the kernel goes by, each time a
+     * function is handed out.
+     */
+    for (unsigned iVariant = 0; iVariant < 2 * 2; iVariant++)
+    {
+        bool const fAllow = RT_BOOL(iVariant & 1);
+        bool const fOn    = RT_BOOL(iVariant & 2);
+
+        TSTVFIODEVCFG Model;
+        tstModelInitDefault(&Model);
+        PTSTVFIODEV pDev = NULL;
+        g_fTstLegacy            = true;
+        g_fTstContainerIommufd  = true;
+        g_fTstNoIrqRemapping    = true;
+        g_iTstUnsafeIrqsIommufd = fOn ? 1 : 0;
+        g_fTstAllowUnsafeIrqs   = fAllow;
+        int rc = tstFixtureSetup(&Model, 1, &pDev, NULL);
+        g_fTstLegacy            = false;
+        g_fTstContainerIommufd  = false;
+        g_fTstNoIrqRemapping    = false;
+        g_iTstUnsafeIrqsIommufd = 0;
+        g_fTstAllowUnsafeIrqs   = false;
+        if (!pDev)
+        {
+            RTTestIFailed("container of iommufd, variant %u: no fake kernel: %Rrc", iVariant, rc);
+            tstFixtureTeardown();
+            break;
+        }
+        uint32_t const cUnsafe = tstVfioKrnlGetUnsafeHandOutCount();
+        if (fOn && !fAllow)
+        {
+            RTTESTI_CHECK_MSG(rc == VERR_PERMISSION_DENIED,
+                              ("container of iommufd, variant %u: %Rrc - %s\n", iVariant, rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(RTStrStr(tstPdmGetLastError(), s_szIommufd) != NULL,
+                              ("container of iommufd, variant %u: the VM error does not name the file: %s\n",
+                               iVariant, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == 0,
+                              ("container of iommufd, variant %u: the device was opened\n", iVariant));
+            RTTESTI_CHECK_MSG(cUnsafe == 0,
+                              ("container of iommufd, variant %u: handed out without interrupt remapping\n", iVariant));
+        }
+        else if (!fOn)
+        {
+            /* The kernel refuses, with whatever the configuration says. */
+            RTTESTI_CHECK_MSG(RT_FAILURE(rc) && rc != VERR_PERMISSION_DENIED,
+                              ("container of iommufd, variant %u: %Rrc - %s\n", iVariant, rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(cUnsafe == 0,
+                              ("container of iommufd, variant %u: handed out without interrupt remapping\n", iVariant));
+        }
+        else
+        {
+            RTTESTI_CHECK_MSG(RT_SUCCESS(rc),
+                              ("container of iommufd, variant %u: %Rrc - %s\n", iVariant, rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(cUnsafe != 0,
+                              ("container of iommufd, variant %u: not handed out without interrupt remapping\n", iVariant));
+        }
+        tstFixtureTeardown();
+    }
+
+    /*
+     * The parameter of the module vfio_iommu_type1 goes on while the VM is
+     * built, after the device model has looked at it and before the kernel
+     * does, on a host without interrupt remapping.  The kernel gives the group
+     * its IOMMU, the device model looks once more and refuses.
+     */
+    for (unsigned iVariant = 0; iVariant < 2; iVariant++)
+    {
+        bool const fAllow = RT_BOOL(iVariant & 1);
+
+        TSTVFIODEVCFG Model;
+        tstModelInitDefault(&Model);
+        PTSTVFIODEV pDev = NULL;
+        g_fTstLegacy                     = true;
+        g_fTstNoIrqRemapping             = true;
+        g_fTstUnsafeIrqsOnAtSetContainer = true;
+        g_fTstAllowUnsafeIrqs            = fAllow;
+        int rc = tstFixtureSetup(&Model, 1, &pDev, NULL);
+        g_fTstLegacy                     = false;
+        g_fTstNoIrqRemapping             = false;
+        g_fTstUnsafeIrqsOnAtSetContainer = false;
+        g_fTstAllowUnsafeIrqs            = false;
+        if (!pDev)
+        {
+            RTTestIFailed("parameter goes on meanwhile, variant %u: no fake kernel: %Rrc", iVariant, rc);
+            tstFixtureTeardown();
+            break;
+        }
+        uint32_t const cUnsafe = tstVfioKrnlGetUnsafeHandOutCount();
+        if (!fAllow)
+        {
+            RTTESTI_CHECK_MSG(rc == VERR_PERMISSION_DENIED,
+                              ("parameter goes on meanwhile: %Rrc - %s\n", rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(RTStrStr(tstPdmGetLastError(), s_szType1) != NULL,
+                              ("parameter goes on meanwhile: the VM error does not name the file: %s\n", tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(tstVfioKrnlGetIommuSetCount() == 1, ("parameter goes on meanwhile: the group got no IOMMU\n"));
+            RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == 0, ("parameter goes on meanwhile: the device was opened\n"));
+            RTTESTI_CHECK_MSG(cUnsafe == 0, ("parameter goes on meanwhile: handed out without interrupt remapping\n"));
+        }
+        else
+        {
+            RTTESTI_CHECK_MSG(RT_SUCCESS(rc), ("parameter goes on meanwhile, allowed: %Rrc - %s\n", rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(cUnsafe != 0,
+                              ("parameter goes on meanwhile, allowed: not handed out without interrupt remapping\n"));
+        }
+        tstFixtureTeardown();
+    }
+
+    /*
+     * The same with the parameter of iommufd, which the kernel goes by each time
+     * a function is bound or handed out: it goes on after the device model has
+     * looked at it and before the kernel does.  The kernel hands the function
+     * out, the device model looks once more and gives it back.  With the
+     * IOMMUFD, and with the legacy interface on a kernel without the module
+     * vfio_iommu_type1.
+     */
+    for (unsigned iVariant = 0; iVariant < 2 * 2; iVariant++)
+    {
+        bool const fLegacy = RT_BOOL(iVariant & 1);
+        bool const fAllow  = RT_BOOL(iVariant & 2);
+
+        TSTVFIODEVCFG Model;
+        tstModelInitDefault(&Model);
+        PTSTVFIODEV pDev = NULL;
+        g_fTstLegacy                = fLegacy;
+        g_iTstUnsafeIrqsType1       = fLegacy ? -1 : 0;
+        g_fTstNoIrqRemapping        = true;
+        g_fTstUnsafeIrqsOnAtHandOut = true;
+        g_fTstAllowUnsafeIrqs       = fAllow;
+        int rc = tstFixtureSetup(&Model, 1, &pDev, NULL);
+        g_fTstLegacy                = false;
+        g_iTstUnsafeIrqsType1       = 0;
+        g_fTstNoIrqRemapping        = false;
+        g_fTstUnsafeIrqsOnAtHandOut = false;
+        g_fTstAllowUnsafeIrqs       = false;
+        if (!pDev)
+        {
+            RTTestIFailed("late parameter of iommufd, variant %u: no fake kernel: %Rrc", iVariant, rc);
+            tstFixtureTeardown();
+            break;
+        }
+        if (!fAllow)
+        {
+            RTTESTI_CHECK_MSG(rc == VERR_PERMISSION_DENIED,
+                              ("late parameter of iommufd, variant %u: %Rrc - %s\n", iVariant, rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(RTStrStr(tstPdmGetLastError(), s_szIommufd) != NULL,
+                              ("late parameter of iommufd, variant %u: the VM error does not name the file: %s\n",
+                               iVariant, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenCount(pDev) == 0,
+                              ("late parameter of iommufd, variant %u: the device is still open\n", iVariant));
+            /* The kernel did hand it out, once, and without interrupt remapping. */
+            RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == 1,
+                              ("late parameter of iommufd, variant %u: the device was opened %u times\n",
+                               iVariant, tstVfioKrnlDevGetOpenTotal(pDev)));
+            RTTESTI_CHECK_MSG(tstVfioKrnlGetUnsafeHandOutCount() == 1,
+                              ("late parameter of iommufd, variant %u: handed out without interrupt remapping %u times\n",
+                               iVariant, tstVfioKrnlGetUnsafeHandOutCount()));
+        }
+        else
+        {
+            RTTESTI_CHECK_MSG(RT_SUCCESS(rc),
+                              ("late parameter of iommufd, variant %u: %Rrc - %s\n", iVariant, rc, tstPdmGetLastError()));
+            RTTESTI_CHECK_MSG(tstVfioKrnlGetUnsafeHandOutCount() != 0,
+                              ("late parameter of iommufd, variant %u: not handed out without interrupt remapping\n",
+                               iVariant));
+        }
         tstFixtureTeardown();
     }
 }
@@ -4096,6 +4470,11 @@ static int tstPortFixtureSetupEx(const char *pszPortType, bool fHotPlug, PCTSTVF
     if (RT_FAILURE(rc))
         return rc;
     tstVfioKrnlSetLegacy(g_fTstLegacy);
+    tstVfioKrnlSetUnsafeInterrupts(g_iTstUnsafeIrqsType1, g_iTstUnsafeIrqsIommufd);
+    tstVfioKrnlSetNoIrqRemapping(g_fTstNoIrqRemapping);
+    tstVfioKrnlSetContainerIommufd(g_fTstContainerIommufd);
+    tstVfioKrnlSetUnsafeInterruptsOnAtSetContainer(g_fTstUnsafeIrqsOnAtSetContainer);
+    tstVfioKrnlSetUnsafeInterruptsOnAtHandOut(g_fTstUnsafeIrqsOnAtHandOut);
     for (uint32_t i = 0; i < cModels; i++)
     {
         rc = tstVfioKrnlDevAdd(&paModels[i], &papDevs[i]);
@@ -6537,6 +6916,338 @@ static void tstSlotStartEmpty(void)
         RTTESTI_CHECK_RC(tstVfioKrnlDevReplace(pDev, &s_Model), VINF_SUCCESS);
         RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VINF_SUCCESS);
         tstSlotCheckDeviceArrived(__LINE__, pDevInsPort, pDev);
+    }
+    tstFixtureTeardown();
+}
+
+
+/**
+ * A host which is set to hand out devices without interrupt remapping, and the
+ * hot-plug capable slot with the IOMMUFD, where the kernel looks each time a
+ * function is opened: no device is put into the slot while the host is set
+ * like that or while that cannot be told, be it when the VM starts or while
+ * the VM runs, and the slot takes the device when the host is no longer set
+ * like that.
+ */
+static void tstSlotUnsafeInterrupts(void)
+{
+    RTTestISub("Hot-plug slot: host set to hand out devices without interrupt remapping");
+
+    static TSTVFIODEVCFG s_Model; /* Too big for the stack. */
+    tstModelInitDefault(&s_Model);
+
+    /*
+     * The VM runs with the device and the device is taken out.  Then the host
+     * gets the parameter set: the device is not put in until that is off again.
+     */
+    PCIVFIOFUNLAYOUT Layout;
+    RT_ZERO(Layout);
+    PTSTVFIODEV pDev        = NULL;
+    PPDMDEVINS  pDevInsPort = NULL;
+    PPDMDEVINS  pDevInsDev  = NULL;
+    int rc = tstSlotFixtureSetup(&s_Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    if (RT_SUCCESS(rc))
+    {
+        RTTESTI_CHECK_RC(tstDevQueryLayout(pDevInsDev, 0, &Layout), VINF_SUCCESS);
+        RTTESTI_CHECK(tstVfioKrnlDevGetOpenCount(pDev) == 1);
+        RTTESTI_CHECK_RC(tstDevSlotDetach(pDevInsDev, 0 /*cMsWait*/, true /*fForce*/), VINF_SUCCESS);
+        tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+        RTTESTI_CHECK(tstVfioKrnlDevGetOpenCount(pDev) == 0);
+        uint32_t const cFdsEmpty = tstVfioKrnlGetOpenFdCount();
+        uint32_t const cOpened   = tstVfioKrnlDevGetOpenTotal(pDev);
+
+        /* The fake kernel is a host without interrupt remapping from here on, which
+           hands the device out without it if it is asked to. */
+        tstVfioKrnlSetNoIrqRemapping(true);
+        tstVfioKrnlSetUnsafeInterrupts(0, 1);
+        RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VERR_PERMISSION_DENIED);
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == cOpened, ("the device was opened\n"));
+        RTTESTI_CHECK_MSG(tstVfioKrnlGetUnsafeHandOutCount() == 0, ("a device without interrupt remapping was handed out\n"));
+        RTTESTI_CHECK_MSG(tstVfioKrnlGetOpenFdCount() == cFdsEmpty,
+                          ("%u file descriptors, %u with the slot empty\n", tstVfioKrnlGetOpenFdCount(), cFdsEmpty));
+        RTTESTI_CHECK(!(tstPortCfgRead(TSTPORT_SLTSTA, 2) & VBOX_PCI_EXP_SLTSTA_PRES));
+        RTTESTI_CHECK(tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, VBOX_PCI_VENDOR_ID, 2) == 0xffff);
+
+        /* Nor while it cannot be told what the host is set to. */
+        tstVfioKrnlSetNoIrqRemapping(false);
+        tstVfioKrnlSetUnsafeInterrupts(0, -1);
+        RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VERR_PERMISSION_DENIED);
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == cOpened, ("the device was opened\n"));
+        RTTESTI_CHECK_MSG(tstVfioKrnlGetOpenFdCount() == cFdsEmpty,
+                          ("%u file descriptors, %u with the slot empty\n", tstVfioKrnlGetOpenFdCount(), cFdsEmpty));
+        RTTESTI_CHECK(!(tstPortCfgRead(TSTPORT_SLTSTA, 2) & VBOX_PCI_EXP_SLTSTA_PRES));
+
+        tstVfioKrnlSetUnsafeInterrupts(0, 0);
+        RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VINF_SUCCESS);
+        tstSlotCheckDeviceArrived(__LINE__, pDevInsPort, pDev);
+        RTTESTI_CHECK(tstVfioKrnlGetViolationCount() == 0);
+    }
+    tstFixtureTeardown();
+    if (RT_FAILURE(rc))
+        return;
+
+    /*
+     * A VM which is started on a host without interrupt remapping which has the
+     * parameter set, with what it was built from for the device in its
+     * configuration: it starts with the slot empty, as it does without the
+     * device, and the device is not opened.
+     */
+    pDev = NULL;
+    g_paTstLayouts          = &Layout;
+    g_iTstUnsafeIrqsIommufd = 1;
+    g_fTstNoIrqRemapping    = true;
+    rc = tstSlotFixtureSetup(&s_Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    g_paTstLayouts          = NULL;
+    g_iTstUnsafeIrqsIommufd = 0;
+    g_fTstNoIrqRemapping    = false;
+    if (RT_SUCCESS(rc))
+    {
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == 0, ("the device was opened\n"));
+        RTTESTI_CHECK_MSG(tstVfioKrnlGetUnsafeHandOutCount() == 0, ("a device without interrupt remapping was handed out\n"));
+        RTTESTI_CHECK(!(tstPortCfgRead(TSTPORT_SLTSTA, 2) & VBOX_PCI_EXP_SLTSTA_PRES));
+        RTTESTI_CHECK(!devpciR3HotPlugSlotIsLinkUp(pDevInsPort));
+        RTTESTI_CHECK(tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, VBOX_PCI_VENDOR_ID, 2) == 0xffff);
+        uint32_t const cFdsEmpty = tstVfioKrnlGetOpenFdCount();
+
+        RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VERR_PERMISSION_DENIED);
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == 0, ("the device was opened\n"));
+        RTTESTI_CHECK_MSG(tstVfioKrnlGetUnsafeHandOutCount() == 0, ("a device without interrupt remapping was handed out\n"));
+        RTTESTI_CHECK_MSG(tstVfioKrnlGetOpenFdCount() == cFdsEmpty,
+                          ("%u file descriptors, %u with the slot empty\n", tstVfioKrnlGetOpenFdCount(), cFdsEmpty));
+
+        /* The parameter is switched off on that host: the device model goes on, the
+           kernel refuses, and the slot stays empty. */
+        tstVfioKrnlSetUnsafeInterrupts(0, 0);
+        int const rcAttach = tstDevSlotAttach(pDevInsDev);
+        RTTESTI_CHECK_MSG(RT_FAILURE(rcAttach) && rcAttach != VERR_PERMISSION_DENIED, ("%Rrc\n", rcAttach));
+        RTTESTI_CHECK(tstVfioKrnlGetUnsafeHandOutCount() == 0);
+        RTTESTI_CHECK(tstVfioKrnlDevGetOpenCount(pDev) == 0);
+        RTTESTI_CHECK_MSG(tstVfioKrnlGetOpenFdCount() == cFdsEmpty,
+                          ("%u file descriptors, %u with the slot empty\n", tstVfioKrnlGetOpenFdCount(), cFdsEmpty));
+        RTTESTI_CHECK(!(tstPortCfgRead(TSTPORT_SLTSTA, 2) & VBOX_PCI_EXP_SLTSTA_PRES));
+
+        /* A host with interrupt remapping which is not set like that: the device is put
+           in, and the guest finds and uses it. */
+        tstVfioKrnlSetNoIrqRemapping(false);
+        RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VINF_SUCCESS);
+        tstSlotCheckDeviceArrived(__LINE__, pDevInsPort, pDev);
+        tstSlotCheckMsi(__LINE__, pDev);
+        RTTESTI_CHECK(tstVfioKrnlGetUnsafeHandOutCount() == 0);
+        RTTESTI_CHECK(tstVfioKrnlGetViolationCount() == 0);
+    }
+    tstFixtureTeardown();
+
+    /*
+     * A configuration like that, on a host with the parameter set, behind a port
+     * which has no hot-plug capable slot: that VM cannot start without the
+     * device, and it says that the device was not taken, which is another thing
+     * than a device which isn't there.
+     */
+    pDev = NULL;
+    g_paTstLayouts          = &Layout;
+    g_iTstUnsafeIrqsIommufd = 1;
+    rc = tstPortFixtureSetupEx("RootCmplxRootPort", false /*fHotPlug*/, &s_Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    g_paTstLayouts          = NULL;
+    g_iTstUnsafeIrqsIommufd = 0;
+    RTTESTI_CHECK_MSG(rc == VERR_PERMISSION_DENIED, ("%Rrc - %s\n", rc, tstPdmGetLastError()));
+    RTTESTI_CHECK_MSG(RTStrStr(tstPdmGetLastError(), "is not taken from this host") != NULL,
+                      ("the VM error is: %s\n", tstPdmGetLastError()));
+    if (pDev)
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == 0, ("the device was opened\n"));
+    tstFixtureTeardown();
+
+    /*
+     * The parameter goes on after the device model has looked at it and before
+     * the kernel does, on a host without interrupt remapping: the kernel hands
+     * the device out, the device model looks once more and gives it back.  The
+     * slot stays empty, and the function has nothing of the device left when
+     * the VM goes: no request is made on the file which keeps its place.
+     *
+     * What the VM does as it goes is measured against a VM whose device was
+     * refused before the kernel was asked for it.
+     */
+    uint32_t cStrayRefusedBefore = 0;
+    for (unsigned iVariant = 0; iVariant < 2; iVariant++)
+    {
+        bool const fLate = iVariant == 1;
+
+        pDev = NULL;
+        rc = tstSlotFixtureSetup(&s_Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+        if (RT_FAILURE(rc))
+        {
+            tstFixtureTeardown();
+            break;
+        }
+        RTTESTI_CHECK_RC(tstDevSlotDetach(pDevInsDev, 0 /*cMsWait*/, true /*fForce*/), VINF_SUCCESS);
+        tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+        uint32_t const cFdsEmpty = tstVfioKrnlGetOpenFdCount();
+        uint32_t const cOpened   = tstVfioKrnlDevGetOpenTotal(pDev);
+
+        tstVfioKrnlSetNoIrqRemapping(true);
+        if (fLate)
+            tstVfioKrnlSetUnsafeInterruptsOnAtHandOut(true);
+        else
+            tstVfioKrnlSetUnsafeInterrupts(0, 1);
+        RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VERR_PERMISSION_DENIED);
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == cOpened + (fLate ? 1 : 0),
+                          ("variant %u: the device was opened %u times\n",
+                           iVariant, tstVfioKrnlDevGetOpenTotal(pDev) - cOpened));
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenCount(pDev) == 0, ("variant %u: the device is still open\n", iVariant));
+        RTTESTI_CHECK_MSG(tstVfioKrnlGetOpenFdCount() == cFdsEmpty,
+                          ("variant %u: %u file descriptors, %u with the slot empty\n",
+                           iVariant, tstVfioKrnlGetOpenFdCount(), cFdsEmpty));
+        RTTESTI_CHECK(!(tstPortCfgRead(TSTPORT_SLTSTA, 2) & VBOX_PCI_EXP_SLTSTA_PRES));
+        RTTESTI_CHECK(tstPdmPciCfgRead(TSTPORT_SEC_BUS, 0, VBOX_PCI_VENDOR_ID, 2) == 0xffff);
+
+        uint32_t const cStrayBefore = tstVfioKrnlGetStrayIoctlCount();
+        tstFixtureTeardown();
+        uint32_t const cStray = g_cTstStrayIoctlsAtTeardown - cStrayBefore;
+        if (!fLate)
+            cStrayRefusedBefore = cStray;
+        else
+            RTTESTI_CHECK_MSG(cStray == cStrayRefusedBefore,
+                              ("%u request(s) on the file which keeps the place of the device as the VM went, %u in a VM "
+                               "whose device the kernel was not asked for\n", cStray, cStrayRefusedBefore));
+    }
+}
+
+
+/**
+ * The same with the legacy interface and the kernel module vfio_iommu_type1,
+ * which looks for interrupt remapping once, when the group gets its IOMMU as
+ * the VM is built, and not again when a function is opened later.  So a VM
+ * does not start on a host which is set to hand out devices without interrupt
+ * remapping, also not a VM which could start with its slot empty, and what the
+ * parameter of that module becomes later changes nothing for a VM which runs.
+ * The parameter of iommufd does, as it may be iommufd which serves the
+ * container, and it is where the kernel has no module vfio_iommu_type1.
+ */
+static void tstSlotUnsafeInterruptsLegacy(void)
+{
+    RTTestISub("Hot-plug slot: host set to hand out devices without interrupt remapping, legacy interface");
+
+    static TSTVFIODEVCFG s_Model; /* Too big for the stack. */
+    tstModelInitDefault(&s_Model);
+
+    /*
+     * The VM is started with the device on a host which has interrupt remapping
+     * and the parameters off, and the device is taken out.  With the parameter
+     * of iommufd on it is not put in.  With the one of vfio_iommu_type1 on it
+     * is put in all the same, as the kernel has looked and the group is as it
+     * was.
+     */
+    PCIVFIOFUNLAYOUT Layout;
+    RT_ZERO(Layout);
+    PTSTVFIODEV pDev        = NULL;
+    PPDMDEVINS  pDevInsPort = NULL;
+    PPDMDEVINS  pDevInsDev  = NULL;
+    g_fTstLegacy = true;
+    int rc = tstSlotFixtureSetup(&s_Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    g_fTstLegacy = false;
+    if (RT_SUCCESS(rc))
+    {
+        RTTESTI_CHECK_RC(tstDevQueryLayout(pDevInsDev, 0, &Layout), VINF_SUCCESS);
+        RTTESTI_CHECK(tstVfioKrnlGetIommuSetCount() == 1);
+        RTTESTI_CHECK_RC(tstDevSlotDetach(pDevInsDev, 0 /*cMsWait*/, true /*fForce*/), VINF_SUCCESS);
+        tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+        RTTESTI_CHECK(tstVfioKrnlDevGetOpenCount(pDev) == 0);
+        uint32_t const cOpened = tstVfioKrnlDevGetOpenTotal(pDev);
+
+        tstVfioKrnlSetUnsafeInterrupts(0, 1);
+        RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VERR_PERMISSION_DENIED);
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == cOpened, ("the device was opened\n"));
+        RTTESTI_CHECK(!(tstPortCfgRead(TSTPORT_SLTSTA, 2) & VBOX_PCI_EXP_SLTSTA_PRES));
+
+        tstVfioKrnlSetUnsafeInterrupts(1, 0);
+        RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VINF_SUCCESS);
+        tstSlotCheckDeviceArrived(__LINE__, pDevInsPort, pDev);
+        RTTESTI_CHECK(tstVfioKrnlGetIommuSetCount() == 1);
+        RTTESTI_CHECK(tstVfioKrnlGetUnsafeHandOutCount() == 0);
+        RTTESTI_CHECK(tstVfioKrnlGetViolationCount() == 0);
+    }
+    tstFixtureTeardown();
+    if (RT_FAILURE(rc))
+        return;
+
+    /*
+     * A VM with what it was built from for the device in its configuration, on
+     * a host without interrupt remapping which has the parameter set.  It does
+     * not start, where it would start with its slot empty if the device were
+     * only refused when it is opened: the group would have got its IOMMU with
+     * the kernel not looking, for a function to be handed out at any time
+     * after that, whatever the parameter is by then.
+     */
+    static const char s_szType1[] = "/sys/module/vfio_iommu_type1/parameters/allow_unsafe_interrupts";
+    pDev = NULL;
+    g_paTstLayouts        = &Layout;
+    g_fTstLegacy          = true;
+    g_fTstNoIrqRemapping  = true;
+    g_iTstUnsafeIrqsType1 = 1;
+    rc = tstPortFixtureSetupEx("RootCmplxRootPort", true /*fHotPlug*/, &s_Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    g_paTstLayouts        = NULL;
+    g_fTstLegacy          = false;
+    g_fTstNoIrqRemapping  = false;
+    g_iTstUnsafeIrqsType1 = 0;
+    RTTESTI_CHECK_MSG(rc == VERR_PERMISSION_DENIED, ("%Rrc - %s\n", rc, tstPdmGetLastError()));
+    RTTESTI_CHECK_MSG(RTStrStr(tstPdmGetLastError(), s_szType1) != NULL,
+                      ("the VM error does not name the file: %s\n", tstPdmGetLastError()));
+    RTTESTI_CHECK_MSG(tstVfioKrnlGetIommuSetCount() == 0, ("the group got its IOMMU\n"));
+    RTTESTI_CHECK(tstVfioKrnlGetUnsafeHandOutCount() == 0);
+    if (pDev)
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == 0, ("the device was opened\n"));
+    tstFixtureTeardown();
+
+    /*
+     * The same host with the parameter off: the device model goes on, the
+     * kernel refuses the group, and the VM does not start either.
+     */
+    pDev = NULL;
+    g_paTstLayouts        = &Layout;
+    g_fTstLegacy          = true;
+    g_fTstNoIrqRemapping  = true;
+    rc = tstPortFixtureSetupEx("RootCmplxRootPort", true /*fHotPlug*/, &s_Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    g_paTstLayouts        = NULL;
+    g_fTstLegacy          = false;
+    g_fTstNoIrqRemapping  = false;
+    RTTESTI_CHECK_MSG(RT_FAILURE(rc) && rc != VERR_PERMISSION_DENIED, ("%Rrc - %s\n", rc, tstPdmGetLastError()));
+    RTTESTI_CHECK(tstVfioKrnlGetUnsafeHandOutCount() == 0);
+    if (pDev)
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == 0, ("the device was opened\n"));
+    tstFixtureTeardown();
+
+    /*
+     * A kernel without the module vfio_iommu_type1, where iommufd serves the
+     * container and looks each time a function is handed out: as with the
+     * IOMMUFD, the VM runs and no device is put into its slot while the host is
+     * set to hand out devices without interrupt remapping.
+     */
+    pDev = NULL;
+    g_fTstLegacy          = true;
+    g_iTstUnsafeIrqsType1 = -1;
+    rc = tstSlotFixtureSetup(&s_Model, 1, &pDev, &pDevInsPort, &pDevInsDev);
+    g_fTstLegacy          = false;
+    g_iTstUnsafeIrqsType1 = 0;
+    if (RT_SUCCESS(rc))
+    {
+        RTTESTI_CHECK_RC(tstDevSlotDetach(pDevInsDev, 0 /*cMsWait*/, true /*fForce*/), VINF_SUCCESS);
+        tstPortCfgWrite(TSTPORT_SLTSTA, tstPortCfgRead(TSTPORT_SLTSTA, 2), 2);
+        RTTESTI_CHECK(tstVfioKrnlDevGetOpenCount(pDev) == 0);
+        uint32_t const cOpened = tstVfioKrnlDevGetOpenTotal(pDev);
+
+        /* The fake kernel is a host without interrupt remapping from here on, which
+           hands the device out without it if it is asked to. */
+        tstVfioKrnlSetNoIrqRemapping(true);
+        tstVfioKrnlSetUnsafeInterrupts(-1, 1);
+        RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VERR_PERMISSION_DENIED);
+        RTTESTI_CHECK_MSG(tstVfioKrnlDevGetOpenTotal(pDev) == cOpened, ("the device was opened\n"));
+        RTTESTI_CHECK_MSG(tstVfioKrnlGetUnsafeHandOutCount() == 0, ("a device without interrupt remapping was handed out\n"));
+        RTTESTI_CHECK(!(tstPortCfgRead(TSTPORT_SLTSTA, 2) & VBOX_PCI_EXP_SLTSTA_PRES));
+
+        tstVfioKrnlSetNoIrqRemapping(false);
+        tstVfioKrnlSetUnsafeInterrupts(-1, 0);
+        RTTESTI_CHECK_RC(tstDevSlotAttach(pDevInsDev), VINF_SUCCESS);
+        tstSlotCheckDeviceArrived(__LINE__, pDevInsPort, pDev);
+        RTTESTI_CHECK(tstVfioKrnlGetViolationCount() == 0);
     }
     tstFixtureTeardown();
 }
@@ -10257,6 +10968,7 @@ int main()
     tstFdsNotInherited();
     tstInterceptMmio();
     tstUnsuitableDevices();
+    tstUnsafeInterrupts();
     tstHostAddress();
     tstHostAddressOrder();
     tstCmdRegOrder();
@@ -10291,6 +11003,8 @@ int main()
     tstSlotAttachErrorMeanwhile();
     tstSlotIrqLeftOver();
     tstSlotStartEmpty();
+    tstSlotUnsafeInterrupts();
+    tstSlotUnsafeInterruptsLegacy();
     tstSlotVga();
     tstSlotLostAddresses();
     tstErrorHold();
