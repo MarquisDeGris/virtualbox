@@ -651,6 +651,21 @@ jobs:
               grep -n -E "$errpat" build-svga3d.log | head -40 || true
               tail -n 8 build-svga3d.log
             fi
+            # The file which takes the DX commands of a guest and is the same
+            # for every backend, compiled alone in the same way, with the
+            # switch of that part given as well.  Here since 2026-12-21 for a
+            # change to it (timestamp queries); tried.
+            if [ -e src/VBox/Devices/Graphics/DevVGA-SVGA3d-dx.cpp ]; then
+              if ( time kmk -C src/VBox/Devices -j"$(nproc)" KBUILD_TYPE=release VBOX_WITH_VMSVGA3D=1 VBOX_WITH_VMSVGA3D_DX=1 \
+                     "$obj/DevVGA-SVGA3d-dx.o" ) > build-svga3d-dx.log 2>&1; then
+                echo "GRAPHICS 3D: DevVGA-SVGA3d-dx.cpp compiles (tried)"
+                grep -n -E 'DevVGA-SVGA3d-dx\.cpp.*warning' build-svga3d-dx.log | head -20 || true
+              else
+                echo "GRAPHICS 3D: DevVGA-SVGA3d-dx.cpp was not compiled (tried, does not count)"
+                grep -n -E "$errpat" build-svga3d-dx.log | head -40 || true
+                tail -n 8 build-svga3d-dx.log
+              fi
+            fi
           fi
           rm -rf "$work"
 
