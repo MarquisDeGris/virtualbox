@@ -66,6 +66,26 @@
         <p>Ensure the filters you need immediately are selected in the list. Selected filters will
           be attached automatically when the VM starts.</p>
       </li></ol>
+    <section id="section_usb_port_count">
+      <title>Number of USB Ports</title>
+      <p>Each USB device of a VM takes one port of a virtual USB controller. That holds for a device of the host
+        which is passed to the guest, and also for a device which <ph conkeyref="vbox-conkeyref-phrases/product-name"/>
+        emulates, such as the USB tablet. When no port is free, one more device cannot be attached, and the error is
+          <codeph>VERR_PDM_NO_USB_PORTS</codeph>. </p>
+      <p>The xHCI controller has 8 ports for USB 1.1 and USB 2.0 devices and 6 ports for USB 3.0 devices. The OHCI
+        controller and the EHCI controller have 12 ports each. </p>
+      <p>A VM which needs more can be given more, while it is powered off and has no saved state. For the xHCI
+        controller: </p>
+      <pre xml:space="preserve">$ VBoxManage setextradata <varname>VM-name</varname> \
+"VBoxInternal/Devices/usb-xhci/0/Config/USB2Ports" 16
+$ VBoxManage setextradata <varname>VM-name</varname> \
+"VBoxInternal/Devices/usb-xhci/0/Config/USB3Ports" 8</pre>
+      <p>The two numbers can be up to 32 together, and neither can be 0. For the OHCI controller and the EHCI
+        controller the value is <codeph>Ports</codeph> of the device <codeph>usb-ohci</codeph> or
+          <codeph>usb-ehci</codeph>, from 1 to 15. </p>
+      <p>Not every guest takes any number of ports. The 14 ports of the xHCI controller are what guests with macOS
+        cope with, which are known not to handle more than 15 ports of that controller. </p>
+    </section>
                </body>
                
             </topic>
