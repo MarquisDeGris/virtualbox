@@ -5367,6 +5367,7 @@ is for VMs without a card of their own.
 | 390, 131 | time stamps in the logs, by which the time of day is meant | a text for the manual, merge request [#12](https://github.com/MarquisDeGris/virtualbox/pull/12): what the time in front of a line is, and how to have the time of day there with what the logger has, see below. A setting for it, or a date, is not in it |
 | 402 (reported as a bug) | the IPv6 addresses of a guest among its guest properties, where the IPv4 addresses are | written on 2026-12-15 for Linux guests, branch `feat/guestinfo-net-ipv6` of the fork (four commits on `main`, head `7e5959cb50`), read by a second reader in three rounds, built and run on 2026-12-21 (run 487), merge request #13 of the fork since that day. The service of the Guest Additions reads `/proc/net/if_inet6` and writes `Net/<n>/V6/Count`, `V6/<m>/IP` and `V6/<m>/Prefix` with the first entry of an interface, the addresses which reach everywhere first and the link-local one last, none which the guest still checks for a second owner. An interface without an IPv4 address had no entry; it gets one if it has an address other than a link-local one, after all the others and in the order of the interface index. A VM has 256 guest properties at most, so there are limits: 8 addresses of an interface, 16 of the guest of which 8 can be link-local ones, 8 entries for interfaces without IPv4. A testcase of the host, `tstVMInfoIfInet6`, tries the reading of the kernel's text; the manual and the changelog tell of the properties. In run 487 the testcase passes with its four parts, one of which reads the file of the runner itself, and the two source files of the service which have the change compile for a Linux guest without a warning; the part which writes the properties is compiled and was not run anywhere. Open: a try in a Linux guest with the Guest Additions, which the simulation does not have, and the other guest systems |
 | 659 | a VM to end with a message on a host which uses five-level page tables, where it hangs today | looked at on 2026-12-15, not taken up: both reports are of AMD server processors, no runner is such a host with the execution engine the reports are about, and the lines of this work which are for use have the KVM backend |
+| 1057 (a bug report of another reporter) | the emulated HDA sound device changes a few bytes of the memory of a Linux guest with 32 GB while a desktop session runs | the cause was read from the source on 2026-12-21 and written to the report as a comment; the change is the branch `fix/hda-position-buffer-upper-half` of the fork, one commit on `main` (`ff481343`). Not built and not run, no merge request yet, see below |
 
 The tracker also has 20 open bugs about 3D. Nearly all need a graphics
 card and a certain host to be seen, which the runners do not have.
@@ -5745,6 +5746,56 @@ came, none of them for this work: a Windows guest which stops on a
 Windows host with the engine of that host (1044), and two of one
 reporter about NAT with Windows 11 on a Mac with an ARM processor (1045
 and 1046).
+
+**Report 1057** (`fix/hda-position-buffer-upper-half` @ `ff481343`, one
+commit on `main` @ `9bdaee97`). Not a request: a report of another
+reporter, of 2026-12-17, with careful measurements. A Linux guest with
+32 GB of memory and the emulated HDA sound device gets one to three
+bytes changed at offset 32 to 35 of some pages while a desktop session
+runs, seen in large files which are copied; not with AC97, not without a
+desktop session. It was read on 2026-12-21, while a reader had the
+change of that day, and the cause is in the source:
+
+- `hdaRegWriteBase()` in `src/VBox/Devices/Audio/DevHda.cpp` sets the
+  whole address of the DMA position buffer from the lower register when
+  DPLBASE is written, so the upper half which DPUBASE had set is gone.
+  `main`, `VBox-7.2` and `VBox-7.1` have the same line.
+- The Linux driver writes DPLBASE and DPUBASE when the controller is set
+  up, and DPLBASE once more, with the bit which switches the buffer on,
+  when a stream is set up (`snd_hdac_bus_init_chip()` and
+  `snd_hdac_stream_setup()`, read in the source of Linux on that day).
+- From then on the device writes the position of every running stream to
+  the address without its upper half, four bytes at eight times the
+  number of the stream. The first output stream is number 4: offset 32.
+  A guest with little memory has the buffer below 4 GB, where nothing is
+  lost.
+
+The commit builds the address from both registers, as the two places
+which load a saved state do, and has an entry for the change log. It is
+**not built and not run**: the simulation has no guest with a sound
+driver. A device writing into another page of the same guest is nothing
+a guest could not do to itself, so this was taken for a defect and not
+for a matter for the security contact, and the comment went to the
+public report:
+<https://github.com/VirtualBox/virtualbox/issues/1057#issuecomment-7913684548>.
+It says what was read, how the `VBox.log` of the VM tells (the two lines
+`HDA: DP base (upper) set:` and `HDA: DP base (lower) set:`), the change,
+and that nothing of it was run. A merge request in the fork comes after
+a run which builds the branch.
+
+A phase of the simulation is written for it and has not run yet,
+`hdapos` in the part on the runner. The guest, which has no sound
+driver, writes the registers itself the way that driver does, with an
+address above 4 GB and no stream running: the lower register, the upper
+one, and the lower one again with the bit which switches the buffer on
+(`sim/guest-init`, through `/dev/mem`). The log of the VM has what the
+device took the address for after each write, and the phase looks at
+the line after the third. It runs on a tree which has the change, told
+by its source, and where a run asks for it by name (`hdapos` among the
+parts), which shows what a tree without the change does and does not
+count there. The scripts were gone through on 2026-12-21 with stand-ins
+for VirtualBox and with log lines as the source has them, in seven
+cases.
 
 ### The 7.1 line and what the 7.2 line received after it (2026-11-20)
 
@@ -6991,6 +7042,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-21 | The change to the port becomes part of the merge request for 7.2 with the KVM backend, together with release 7.2.24 (`44d31378`), without a run of the parts with Windows on the head which has the release merged. The other lines get both after a run each, and a build for machines with real hardware of the new head follows those runs | Run 488 has the parts with Windows on the tree which the first of the two merges gives, and run 484 the ten parts with the Linux guest on the head itself; the release changes no file of this work. The bound of 2026-12-20 was reckoned with six starts, which did not come about as no run was started on those two days, and the first start after it got a runner on which Windows runs at that depth. Of the three runs a day has, the lines which have no run with the change come before a second run of the line which has two |
 | 2026-12-21 | The branches of the development line, of 7.2 and of 7.1 take release 7.2.24 and the change to the port after a run of the tests each (runs 489 to 491), without a run of the simulation on them; the branch for 7.1 with the KVM backend waits for a run of the simulation | It is the change and the merge which went through the simulation on the 7.2 line with the KVM backend (runs 481, 484 and 488), and the port and its test are the same on every line. The line for 7.1 with the KVM backend is the one on which the simulation runs the device for 7.1, so that is what it is moved by; a run of the simulation on the development line follows as well |
 | 2026-12-21 | The runs of a day are six at most, where they were three. The ten runner hours in seven days stay, and so do the three starts ended at their start after which no run starts on a day | The hours are what the use of the fork is counted by. The count of a day was a second brake of mine, and it made the plan of one day take three, with the build for the hardware test waiting behind the runs of the lines. The six of the first day were used, and the seventh run waited for the next day |
+| 2026-12-21 | The cause of report 1057 of the tracker of upstream (HDA sound, bytes changed in a guest) is written to that report as a comment, and the change is a branch of the fork. It is a report of somebody else and nothing of this work, the cause was found by reading while a reader had other work, and nothing of it was run here; the comment says so | It is a defect which loses data of users and whose cause is one line; the people who maintain the device get it with the least work for them this way. It is not a matter for the security contact: the device writes into the memory of the guest which programmed it, and the report with its measurements is public already. The user's word of 2026-12-06 and 2026-12-18 covers reporting what is found, without asking first |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |

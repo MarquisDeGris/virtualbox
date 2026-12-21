@@ -752,6 +752,56 @@ phase_nat()
     run modifyvm "$VM" --nic1 none
 }
 
+# The HDA sound device and the address of its DMA position buffer (report 1057
+# of the tracker of upstream).  A guest hands the address over in two
+# registers, and the sound driver of Linux writes the lower one a second time
+# when it sets a stream up, to switch the buffer on.  A device which takes the
+# whole address from that write has lost the upper half, and writes the
+# positions of its streams into another page of a guest whose buffer is above
+# 4 GB.  The guest here writes the registers itself, as that driver does, with
+# an address above 4 GB and no stream running (guest-init), and the log of the
+# VM has what the device took the address for.  A tree without the change for
+# it is told by its source (SIM_HDA_UPPER is no): what the device does there is
+# told and not counted.
+phase_hdapos()
+{
+    local log="$VMDIR/Logs/VBox.log" last
+    local what="the HDA device keeps the upper half of the address of its position buffer when the lower register is written again"
+    PHASE=hdapos
+    reset_vm
+    if ! run modifyvm "$VM" --audio-enabled on --audio-controller hda --audio-driver null; then
+        stage "a VM with the HDA sound device boots the guest" FAILED "the VM does not take the settings"
+        run modifyvm "$VM" --audio-enabled off
+        return
+    fi
+    if boot "a VM with the HDA sound device boots the guest"; then
+        wait_serial 'GUEST: HDA (done|.*no access|.*left alone)' 60
+        serial_show 'GUEST: HDA' 6
+        grep -a 'HDA: DP base' "$log" | tail -n 8 | awk '{ print "    | " substr($0, 1, 160) }'
+        if ! serial_has 'GUEST: HDA done'; then
+            stage "guest: writes the registers for the position buffer of the HDA device" FAILED
+        else
+            stage "guest: writes the registers for the position buffer of the HDA device" ok
+            # The write which matters: the lower register again, after the upper one got its 1.
+            last=$(awk '/HDA: DP base \(upper\) set: (0x)?0*100001000/ { up = 1; next }
+                        up && /HDA: DP base \(lower\) set:/ { print; exit }' "$log")
+            if echo "$last" | grep -q -E 'set: (0x)?0*100001000[[:space:]]*$'; then
+                stage "$what" ok
+            elif [ "${SIM_HDA_UPPER:-no}" = yes ]; then
+                stage "$what" FAILED "$(echo "$last" | awk '{ print substr($0, 1, 100) }')"
+                diag
+            else
+                echo "    this tree does not have the change for it: the device took the address for $(echo "$last" | awk '{ print $NF }') (tried, does not count)"
+                stage "$what" skipped "a tree without the change for it, what it does is told above"
+            fi
+        fi
+        guest_goes_on "the guest keeps running"
+    fi
+    end_phase
+    settle
+    run modifyvm "$VM" --audio-enabled off
+}
+
 # The VM as an appliance: exported, imported again, and the guest booted from
 # what was imported.  Nothing of the passthrough work is in this.  It is here
 # for what the branches for 7.1 took over from 7.2 in the import: a serial
@@ -2437,6 +2487,48 @@ phase_hostplug()
     bind_dev
 }
 
+# The host set to hand out devices without interrupt remapping, with the slot
+# empty and the device bound to vfio-pci: plugpci is refused and says which
+# setting is in the way, the log of the VM names the file, and the slot stays
+# empty.  The setting is put back at once, and nothing is passed through
+# meanwhile.  A build whose device does not look at the setting is told by a
+# word the device has since, and the check is left out there.
+unsafe_refused()
+{
+    local what="plugpci on a host which is set to hand out devices without interrupt remapping is refused"
+    local par=${UNSAFE_PAR:-/sys/module/iommufd/parameters/allow_unsafe_interrupts} out rc
+    if ! grep -a -q 'AllowUnsafeInterrupts' "$VBOX_BIN/VBoxDD.so" 2> /dev/null; then
+        stage "$what" skipped "the device of this build does not look at that setting"
+        return
+    fi
+    if [ ! -w "$par" ] || [ "$(cat "$par")" != N ]; then
+        stage "$what" skipped "the kernel of this machine has no such setting which could be set"
+        return
+    fi
+    echo Y > "$par"
+    echo "+ VBoxManage controlvm $VM plugpci $HOSTADDR, with $par set"
+    out=$(VBM_TIMEOUT=180 vbm controlvm "$VM" plugpci "$HOSTADDR" 2>&1)
+    rc=$?
+    echo N > "$par"
+    echo "$out" | awk '{ print "    " substr($0, 1, 700) }'
+    if [ "$rc" = 0 ]; then
+        stage "$what" FAILED "it went through"
+        return
+    fi
+    stage "$what" ok
+    if echo "$out" | grep -q 'allow_unsafe_interrupts'; then
+        stage "it says which setting of the host is in the way" ok
+    else
+        stage "it says which setting of the host is in the way" FAILED
+    fi
+    if grep -a -q 'VFIO#.*allow_unsafe_interrupts' "$VMDIR/Logs/VBox.log" 2> /dev/null; then
+        stage "the log of the VM names the file of that setting" ok
+    else
+        stage "the log of the VM names the file of that setting" FAILED
+    fi
+    check_pcistate hotplug,absent,unused
+}
+
 # The VM starts without the device and gets it later; its state is saved
 # while the slot is empty.
 phase_startempty()
@@ -2468,6 +2560,7 @@ phase_startempty()
 
         echo "+ binding $HOSTADDR to vfio-pci again"
         bind_dev || echo "    binding failed"
+        unsafe_refused
         serial_mark
         if run controlvm "$VM" plugpci "$HOSTADDR"; then
             stage "plugpci puts the device into the VM which started without it" ok
@@ -4027,6 +4120,7 @@ if setup; then
             devtime)     phase_devtime ;;
             endpaused)   phase_endpaused ;;
             logtime)     phase_logtime ;;
+            hdapos)      phase_hdapos ;;
             vganone)     phase_vganone ;;
             fwwindow)    phase_fwwindow ;;
             biosbus)     phase_biosbus ;;

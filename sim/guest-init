@@ -130,6 +130,43 @@ EOF
 }
 net_try
 
+# The HDA sound device, where the VM has one and no driver has it (the phase
+# "hdapos" of the simulation).  The two registers which hand the address of the
+# DMA position buffer to the device are written the way the sound driver of
+# Linux writes them: the lower one, the upper one, and when a stream is set up
+# the lower one again, with the bit which switches the buffer on.  The address
+# is above 4 GB.  The log of the VM tells what the device took it for.  No
+# stream is started, so the device writes nothing there, and the registers are
+# put back.
+hda_try()
+{
+    for hd in /sys/bus/pci/devices/*; do
+        [ "$(cat "$hd/class" 2> /dev/null)" = 0x040300 ] || continue
+        if [ -e "$hd/driver" ]; then
+            say "HDA ${hd##*/} has a driver, left alone"
+            return 0
+        fi
+        hbase=$(awk 'NR == 1 { print $1 }' "$hd/resource")
+        echo 1 > "$hd/enable" 2> /dev/null
+        # Out of reset first: the device takes no other write before.
+        if ! devmem $((hbase + 0x08)) 32 1 > /tmp/devmem.log 2>&1; then
+            say "HDA ${hd##*/} at $hbase: no access to its registers: $(tr '\n' ' ' < /tmp/devmem.log | awk '{ print substr($0, 1, 120) }')"
+            return 0
+        fi
+        say "HDA ${hd##*/} at $hbase: GCTL $(devmem $((hbase + 0x08)) 32 2>&1)"
+        devmem $((hbase + 0x70)) 32 0x00001000
+        devmem $((hbase + 0x74)) 32 0x00000001
+        devmem $((hbase + 0x70)) 32 0x00001001
+        say "HDA DPLBASE $(devmem $((hbase + 0x70)) 32 2>&1) DPUBASE $(devmem $((hbase + 0x74)) 32 2>&1)"
+        devmem $((hbase + 0x70)) 32 0
+        devmem $((hbase + 0x74)) 32 0
+        devmem $((hbase + 0x08)) 32 0
+        say "HDA done"
+        return 0
+    done
+}
+hda_try
+
 # The drive: whatever has the class of an NVMe controller.
 finddev()
 {

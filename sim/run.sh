@@ -632,6 +632,15 @@ runner_phases="$runner_phases devtime"
 # asked for by name, see phase_biosbus.  Before the phase which is to be the
 # last one.
 has_part biosbus && runner_phases="$runner_phases biosbus"
+# The HDA sound device and the address of its position buffer, see
+# phase_hdapos: on a tree which has the change for it, told by its source, and
+# where it is asked for by name, which shows what a tree without it does.
+hda_upper=no
+grep -q -s 'The upper half stays what DPUBASE has' "$WS/src/VBox/Devices/Audio/DevHda.cpp" && hda_upper=yes
+echo "the HDA device of the tree keeps the upper half of the address of its position buffer: $hda_upper"
+if [ "$hda_upper" = yes ] || has_part hdapos; then
+    runner_phases="$runner_phases hdapos"
+fi
 # Where the firmware puts a region of four gigabytes: asked for by name, see
 # phase_fwwindow.  The device for it is the sample device of the tree with
 # large BARs, which is built with the testcases of the devices.
@@ -673,7 +682,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases
