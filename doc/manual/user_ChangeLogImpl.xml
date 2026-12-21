@@ -118,6 +118,14 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Linux Guest Additions: Added the IPv6 addresses of the network
+          interfaces of a guest to its guest properties, next to the IPv4
+          addresses below /VirtualBox/GuestInfo/Net/, and an entry there for
+          an interface which has IPv6 addresses only, which can make
+          /VirtualBox/GuestInfo/Net/Count higher than before</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
