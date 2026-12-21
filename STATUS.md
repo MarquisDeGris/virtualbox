@@ -1775,6 +1775,16 @@ which of the two there is. Run 420 has the line for the emulated card of the par
 on it: pme aer`, which is a root port with error reporting and without
 containment, as the port of the simulation is.
 
+Since 2026-12-21 (version 4) it also has whether the machine uses
+interrupt remapping and what the three settings are which make the
+kernel go on without the protection (`allow_unsafe_interrupts` of the
+two modules, and the mode of VFIO without an IOMMU), where the kernel
+has them: the device is to refuse a host which has the first set, see
+the row of that day in Decisions, and the inventory tells before the
+test whether a machine is such a host. The new lines were tried with
+files standing in for `/proc/interrupts` and `/sys/module`; no run has
+had them yet.
+
 Since version 3 of the same day the inventory also tells how many
 bits of physical address the processor has (`cpu-address-bits`), by
 which the firmware of a VM sets memory aside for a port with an empty

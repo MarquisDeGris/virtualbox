@@ -9,7 +9,7 @@
 #   sh hw/inventory.sh            writes hw-out/inventory.txt and shows it
 #
 # See hw/README.md.
-VERSION=3
+VERSION=4
 here=$(cd "$(dirname "$0")" && pwd)
 # A test of the scripts themselves puts the result elsewhere.
 out=${HW_OUT:-$here/../hw-out}
@@ -49,6 +49,22 @@ first() { sed -n '1p' "$1" 2> /dev/null; }
     kv iommu-groups "$(ls /sys/kernel/iommu_groups 2> /dev/null | wc -l)"
     kv iommu-on-kernel-command-line "$(tr ' ' '\n' < /proc/cmdline | grep -E '^(intel_iommu|amd_iommu|iommu)=' | tr '\n' ' ')"
     if [ -c /dev/iommu ]; then kv dev-iommu there; else kv dev-iommu "not there"; fi
+    # Interrupt remapping, without which the kernel hands out no device, and
+    # the settings which make it go on without the protection: a host which
+    # has one of them set is not for the test, see INSTALL.md.
+    if [ -r /proc/interrupts ]; then
+        if grep -q 'IR-' /proc/interrupts; then
+            kv interrupt-remapping "in use"
+        else
+            kv interrupt-remapping "no remapped interrupt in /proc/interrupts"
+        fi
+    fi
+    for p in iommufd/parameters/allow_unsafe_interrupts vfio_iommu_type1/parameters/allow_unsafe_interrupts \
+             vfio/parameters/enable_unsafe_noiommu_mode; do
+        if [ -r "/sys/module/$p" ]; then
+            kv "setting-${p%%/*}-${p##*/}" "$(cat "/sys/module/$p" 2> /dev/null)"
+        fi
+    done
     cfg="/boot/config-$(uname -r)"
     if [ -r "$cfg" ]; then
         kv kernel-config "$(grep -E '^CONFIG_(IOMMUFD|VFIO_DEVICE_CDEV|VFIO_PCI|VFIO_PCI_VGA|VFIO|KVM|KVM_INTEL|KVM_AMD)=' "$cfg" | tr '\n' ' ')"
