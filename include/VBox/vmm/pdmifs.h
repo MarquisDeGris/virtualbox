@@ -2558,6 +2558,9 @@ typedef struct PDMIPCIPASSTHROUGHPORT
      *          thing to try again after.  pfnQueryState tells of no device meanwhile.
      * @retval  VERR_VM_INVALID_VM_STATE if the VM is neither running nor suspended, which
      *          it isn't while its state is being saved or loaded.
+     * @retval  VERR_PERMISSION_DENIED if the host is set to hand out PCI devices without
+     *          interrupt remapping, or if that cannot be told, and the configuration of
+     *          the device does not say to go on then.
      * @param   pInterface  Pointer to the interface structure containing the called function pointer.
      * @thread  Any.
      */

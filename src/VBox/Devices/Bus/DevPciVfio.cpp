@@ -271,6 +271,20 @@
  * that off, for a device which is like that at all times and works
  *    VBoxManage setextradata vmname "VBoxInternal/Devices/pci-vfio/0/Config/Fun0/SkipHostAddressCheck" 1
  *
+ * A function is refused on a host which is set to hand out devices without interrupt remapping: the parameter
+ * allow_unsafe_interrupts of the kernel module iommufd, and with the legacy interface the one of vfio_iommu_type1 as
+ * well where sysfs has it. With it set the kernel does not tell whether a device has interrupt remapping in front of
+ * it, and a device without can send interrupts which are not its own, see pciVfioReadUnsafeInterrupts(). Switch the
+ * parameter off. That of iommufd is looked at each time a function is opened: before the kernel is asked for the
+ * function and, if it was off then, once more when the kernel has handed the function out. That of vfio_iommu_type1
+ * is looked at when the VM is built: before the group gets its IOMMU, which is when the kernel looks, and, if it was
+ * off then, once more after, and the VM does not start then. A parameter which is there and cannot be read counts
+ * as one which is on, and so does a missing one of iommufd, unless sysfs has the one of vfio_iommu_type1 with the
+ * legacy interface. All of it goes by what the process of the VM sees of sysfs. The AllowUnsafeInterrupts
+ * setting takes a device all the same, for a host without interrupt remapping and a guest which is trusted with what
+ * that means
+ *    VBoxManage setextradata vmname "VBoxInternal/Devices/pci-vfio/0/Config/AllowUnsafeInterrupts" 1
+ *
  * After that you can start the VM with either the usual GUI or VBoxHeadless.
  *
  * @section sec_dev_vfio_configuration_hotplug     Configuration for hot-plug
@@ -695,6 +709,15 @@ typedef struct VFIOPCI
 
     /** Flag whether the legacy VFIO container API is used. */
     bool                 fVfioLegacy;
+    /** Whether sysfs has the parameter of the kernel module vfio_iommu_type1, with
+     * the legacy interface: it was looked at when the VM was built, which is when
+     * that module looks for interrupt remapping, see pciVfioConfigureAccess().
+     * It does not say that it is this module which is behind the container. */
+    bool                 fVfioType1;
+    /** Whether a function is taken from a host which is set to hand out devices
+     * without interrupt remapping, or of which that cannot be told
+     * (AllowUnsafeInterrupts), see pciVfioCheckUnsafeInterrupts(). */
+    bool                 fAllowUnsafeInterrupts;
 
     /** Type dependent data. */
     union
@@ -4165,6 +4188,146 @@ static bool pciVfioIsHostAddressValid(const char *pszAddress)
 }
 
 
+/** The parameter of the kernel module vfio_iommu_type1 which says to go on without interrupt remapping. */
+static const char g_szPciVfioUnsafeIrqsType1[]   = "/sys/module/vfio_iommu_type1/parameters/allow_unsafe_interrupts";
+/** The same of the kernel module iommufd. */
+static const char g_szPciVfioUnsafeIrqsIommufd[] = "/sys/module/iommufd/parameters/allow_unsafe_interrupts";
+
+
+/**
+ * Reads whether the host is set to hand out devices without interrupt
+ * remapping: the parameter allow_unsafe_interrupts of a kernel module which
+ * brings a device together with an I/O address space.
+ *
+ * The kernel refuses a device which has no interrupt remapping in front of it,
+ * or what does the same on other hardware.  Such a device can have interrupts
+ * arrive at the host which are not its own, by the addresses it writes its
+ * messages to, and whoever has the device has that.  With the parameter set
+ * the kernel hands the device out, and whoever opens the device is not told:
+ * iommufd leaves a line in the log of the kernel, vfio_iommu_type1 leaves
+ * none.  So it is the parameter which is looked at: a host which has it set
+ * is one which may hand out such a device.
+ *
+ * @returns VBox status code.
+ * @retval  VINF_SUCCESS if the file was read and has what the kernel writes.
+ * @retval  VERR_FILE_NOT_FOUND if there is no such file, which is the case
+ *          when the kernel has no such module, and when the process does not
+ *          see that part of sysfs.
+ * @param   pszFile     The file of the parameter.
+ * @param   pfOn        Where to return whether the parameter is on.
+ */
+static int pciVfioReadUnsafeInterrupts(const char *pszFile, bool *pfOn)
+{
+    *pfOn = false;
+
+    int const iFd = open(pszFile, O_RDONLY | O_CLOEXEC);
+    if (iFd == -1)
+        return errno == ENOENT || errno == ENOTDIR ? VERR_FILE_NOT_FOUND : RTErrConvertFromErrno(errno);
+
+    /* The kernel writes Y or N and a line feed for a parameter which is on or off. */
+    char    achValue[4] = { 0, 0, 0, 0 };
+    ssize_t cbRead;
+    do
+        cbRead = read(iFd, &achValue[0], sizeof(achValue) - 1);
+    while (cbRead == -1 && errno == EINTR);
+    int const rc = cbRead == -1 ? RTErrConvertFromErrno(errno) : VINF_SUCCESS;
+    close(iFd);
+    if (RT_FAILURE(rc))
+        return rc;
+
+    if (cbRead >= 1 && (achValue[0] == 'Y' || achValue[0] == 'y' || achValue[0] == '1'))
+        *pfOn = true;
+    else if (cbRead < 1 || (achValue[0] != 'N' && achValue[0] != 'n' && achValue[0] != '0'))
+        return VERR_PARSE_ERROR;
+    return VINF_SUCCESS;
+}
+
+
+/**
+ * Refuses on a host which is set to hand out devices without interrupt
+ * remapping, and on one of which that cannot be told, unless the
+ * configuration says to go on.
+ *
+ * @returns VBox status code, with the error set on failure.
+ * @retval  VINF_SUCCESS if the parameter is off, or if the configuration says
+ *          to go on, which leaves a line in the release log.
+ * @retval  VERR_PERMISSION_DENIED if the parameter is on or cannot be told.
+ *          Nothing else on the way of a function into the VM returns this.
+ * @param   pThis       The VFIO PCI device instance.
+ * @param   pszFile     The file of the parameter.
+ * @param   rcRead      What pciVfioReadUnsafeInterrupts() returned for it.
+ * @param   fOn         What it told of the parameter.
+ * @param   fStart      Whether the kernel only goes by the parameter when the
+ *                      VM is started (true) or each time a function is opened
+ *                      (false), for what the message says to do.
+ */
+static int pciVfioCheckUnsafeInterrupts(PVFIOPCI pThis, const char *pszFile, int rcRead, bool fOn, bool fStart)
+{
+    if (RT_SUCCESS(rcRead) && !fOn)
+        return VINF_SUCCESS;
+
+    if (pThis->fAllowUnsafeInterrupts)
+    {
+        if (RT_SUCCESS(rcRead))
+            LogRel(("VFIO#%d: The host is set to hand out devices without interrupt remapping (\"%s\" is on), and the "
+                    "device is taken all the same as \"AllowUnsafeInterrupts\" says\n", pThis->iInstance, pszFile));
+        else
+            LogRel(("VFIO#%d: Whether the host is set to hand out devices without interrupt remapping cannot be told "
+                    "(reading \"%s\" failed with %Rrc), and the device is taken all the same as \"AllowUnsafeInterrupts\" "
+                    "says\n", pThis->iInstance, pszFile, rcRead));
+        return VINF_SUCCESS;
+    }
+
+    if (rcRead == VERR_PARSE_ERROR)
+        return pciVfioSetError(pThis, VERR_PERMISSION_DENIED, RT_SRC_POS,
+                               N_("Whether the host is set to hand out devices without interrupt remapping cannot be told: "
+                                  "\"%s\" has neither Y nor N in it. No device is taken from a host of which that is not "
+                                  "known"), pszFile);
+    if (RT_FAILURE(rcRead))
+        return pciVfioSetError(pThis, VERR_PERMISSION_DENIED, RT_SRC_POS,
+                               N_("Whether the host is set to hand out devices without interrupt remapping cannot be told: "
+                                  "reading \"%s\" failed with %Rrc. No device is taken from a host of which that is not "
+                                  "known, so the process of the VM has to be able to read that file"), pszFile, rcRead);
+    if (fStart)
+        return pciVfioSetError(pThis, VERR_PERMISSION_DENIED, RT_SRC_POS,
+                               N_("The host is set to hand out devices without interrupt remapping (\"%s\" is on), "
+                                  "and a device which has none in front of it can send interrupts that are not its "
+                                  "own. Write N to that file as root and start the VM again. If the kernel refuses "
+                                  "the group of the device after that, the host has no interrupt remapping for it"), pszFile);
+    return pciVfioSetError(pThis, VERR_PERMISSION_DENIED, RT_SRC_POS,
+                           N_("The host is set to hand out devices without interrupt remapping (\"%s\" is on), "
+                              "and a device which has none in front of it can send interrupts that are not its "
+                              "own. Write N to that file as root. If the kernel refuses the device after that, the "
+                              "host has no interrupt remapping for it"), pszFile);
+}
+
+
+/**
+ * Looks at the parameter once more when the kernel has looked, for one which
+ * was off when it was read before: it may have gone on by the time the kernel
+ * went by it.  See pciVfioCheckUnsafeInterrupts().
+ *
+ * What the two looks leave open is a parameter which goes on and off again in
+ * between, which takes root writing it twice in that time.
+ *
+ * @returns VBox status code, with the error set on failure.
+ * @param   pThis       The VFIO PCI device instance.
+ * @param   pszFile     The file of the parameter.
+ * @param   fStart      As for pciVfioCheckUnsafeInterrupts().
+ * @param   fNotFoundOk Whether a file which is not there is no reason to
+ *                      refuse, as it is none for the caller's first look.
+ */
+static int pciVfioCheckUnsafeInterruptsAgain(PVFIOPCI pThis, const char *pszFile, bool fStart, bool fNotFoundOk)
+{
+    bool fOn = false;
+    int const rcRead = pciVfioReadUnsafeInterrupts(pszFile, &fOn);
+    if (   fNotFoundOk
+        && rcRead == VERR_FILE_NOT_FOUND)
+        return VINF_SUCCESS;
+    return pciVfioCheckUnsafeInterrupts(pThis, pszFile, rcRead, fOn, fStart);
+}
+
+
 static int pciVfioConfigureAccess(PPDMDEVINS pDevIns, PVFIOPCI pThis, PCPDMDEVHLPR3 pHlp, PCFGMNODE pCfg)
 {
     /* Query configuration, configuration using the IOMMUFD takes precedence over the legacy VFIO group style. */
@@ -4204,6 +4367,45 @@ static int pciVfioConfigureAccess(PPDMDEVINS pDevIns, PVFIOPCI pThis, PCPDMDEVHL
         if (rcLnx <= 0)
             return PDMDevHlpVMSetError(pDevIns, VERR_NOT_SUPPORTED, RT_SRC_POS,
                                        N_("VFIO_TYPE1_IOMMU extension not supported"));
+
+        /*
+         * Which kernel module serves the container tells when the kernel looks
+         * whether the device has interrupt remapping in front of it.  The
+         * module vfio_iommu_type1 looks once, when the group gets its IOMMU
+         * below, and goes by what its parameter is then.  It does not look
+         * again when a function is opened, whatever the parameter is by then,
+         * and group and container stay as they are for as long as the VM is
+         * there.  So the parameter is looked at here, before anything of the
+         * group is touched, and once more when the group has its IOMMU, for a
+         * parameter which was switched on in between.  A VM does not start on
+         * a host which has it set unless the configuration asks for that, also
+         * not a VM which could start with its slot empty: the device it gets
+         * later comes out of the group as it is set up now.
+         *
+         * Without that module the kernel has iommufd serve the container (a
+         * kernel is built with the one or the other for it), and iommufd looks
+         * each time a function is opened.  It is iommufd as well which serves
+         * a container that is not the kernel's own node for this interface but
+         * one of iommufd, whatever modules the kernel has.  Which of the two it
+         * is is not looked for: the parameter of iommufd is looked at each time
+         * a function is opened wherever sysfs has it, see pciVfioFunOpen().
+         *
+         * All of this goes by what the process sees of sysfs.  A process which
+         * is shown the files of one module and not of the other can be told
+         * wrong, and nothing here finds that out.
+         */
+        bool fUnsafeIrqs = false;
+        int const rcRead = pciVfioReadUnsafeInterrupts(g_szPciVfioUnsafeIrqsType1, &fUnsafeIrqs);
+        if (rcRead != VERR_FILE_NOT_FOUND)
+        {
+            pThis->fVfioType1 = true;
+            rc = pciVfioCheckUnsafeInterrupts(pThis, g_szPciVfioUnsafeIrqsType1, rcRead, fUnsafeIrqs, true /*fStart*/);
+            if (RT_FAILURE(rc))
+                return rc;
+        }
+        else
+            LogRel(("VFIO#%d: sysfs has no parameter allow_unsafe_interrupts of the kernel module vfio_iommu_type1, the "
+                    "container is taken for one which iommufd serves\n", pThis->iInstance));
 
         /* Open the group. */
         rc = pHlp->pfnCFGMQueryString(pCfg, "VfioGroupPath", &szPath[0], sizeof(szPath));
@@ -4272,6 +4474,18 @@ static int pciVfioConfigureAccess(PPDMDEVINS pDevIns, PVFIOPCI pThis, PCPDMDEVHL
         if (rcLnx == -1)
             return PDMDevHlpVMSetError(pDevIns, RTErrConvertFromErrno(errno), RT_SRC_POS,
                                        N_("Enabling IOMMU for container failed"));
+
+        /* The kernel has looked by now, at some time after the parameter was read
+           above.  One which was off then and is on now, or of which that cannot be
+           told now, may have been on when the kernel looked. */
+        if (   RT_SUCCESS(rcRead)
+            && !fUnsafeIrqs)
+        {
+            rc = pciVfioCheckUnsafeInterruptsAgain(pThis, g_szPciVfioUnsafeIrqsType1, true /*fStart*/,
+                                                   false /*fNotFoundOk*/);
+            if (RT_FAILURE(rc))
+                return rc;
+        }
     }
     else
     {
@@ -4356,6 +4570,39 @@ static int pciVfioFunOpen(PVFIOPCI pThis, PVFIOPCIFUN pFun, PCFGMNODE pCfg, int 
     else if (RT_FAILURE(rc))
         return pciVfioSetError(pThis, rc, RT_SRC_POS,
                                N_("Configuration error: Querying \"VfioPath\" failed"));
+
+    /*
+     * No device from a host which is set to hand out devices without interrupt
+     * remapping, unless the configuration asks for it.  The module iommufd
+     * looks whether a device has interrupt remapping in front of it each time
+     * the device is opened and brought together with it, and goes by what its
+     * parameter is then, so the parameter is looked at here each time, before
+     * the device is opened: the device is not touched where it is refused
+     * here.  It is looked at once more further down, when the kernel has
+     * handed the device out.
+     * With the module vfio_iommu_type1 the kernel has looked when the VM was
+     * built, and so has pciVfioConfigureAccess().  The parameter of iommufd is
+     * looked at all the same where sysfs has it: the container may be one
+     * which iommufd serves, see there.  Where sysfs has the parameter of the
+     * other module and not this one, it is the other one alone which was gone
+     * by, and the log says so.
+     */
+    bool fUnsafeIrqsLookAgain = false;
+    {
+        bool fUnsafeIrqs = false;
+        int const rcRead = pciVfioReadUnsafeInterrupts(g_szPciVfioUnsafeIrqsIommufd, &fUnsafeIrqs);
+        if (   !pThis->fVfioType1
+            || rcRead != VERR_FILE_NOT_FOUND)
+        {
+            rc = pciVfioCheckUnsafeInterrupts(pThis, g_szPciVfioUnsafeIrqsIommufd, rcRead, fUnsafeIrqs, false /*fStart*/);
+            if (RT_FAILURE(rc))
+                return rc;
+            fUnsafeIrqsLookAgain = RT_SUCCESS(rcRead) && !fUnsafeIrqs;
+        }
+        else
+            LogRel(("VFIO#%d: sysfs has no parameter allow_unsafe_interrupts of the kernel module iommufd, the one of "
+                    "vfio_iommu_type1 is all that was gone by\n", pThis->iInstance));
+    }
 
     /*
      * Where sysfs has the device, as far as that is plain from how the device is
@@ -4472,6 +4719,26 @@ static int pciVfioFunOpen(PVFIOPCI pThis, PVFIOPCIFUN pFun, PCFGMNODE pCfg, int 
             return rc;
         }
         pFun->fIoasAttached = true;
+    }
+
+    /*
+     * The kernel has looked by now, at some time after the parameter was read
+     * above.  One which was off then and is on now, or of which that cannot be
+     * told now, may have been on when the kernel looked: the device goes back
+     * then, unless the configuration says to take it.  It has been opened by
+     * then and is closed again, and nothing else of it was used.  A file which
+     * is not there any more is no reason where a missing one was none above.
+     */
+    if (fUnsafeIrqsLookAgain)
+    {
+        rc = pciVfioCheckUnsafeInterruptsAgain(pThis, g_szPciVfioUnsafeIrqsIommufd, false /*fStart*/,
+                                               pThis->fVfioType1 /*fNotFoundOk*/);
+        if (RT_FAILURE(rc))
+        {
+            pFun->fIoasAttached = false;
+            close(iFd);
+            return rc;
+        }
     }
 
     RTStrCopy(pFun->szSysDev, sizeof(pFun->szSysDev), szSysDev);
@@ -7208,7 +7475,7 @@ static int pciVfioFunConstructEmpty(PVFIOPCI pThis, PVFIOPCIFUN pFun, PPDMPCIDEV
                                0 /* cbStack */, RTTHREADTYPE_IO, pFun->szName);
     AssertLogRelRCReturn(rc, rc);
 
-    LogRel(("VFIO#%d.%u: The device isn't there, the VM is built for it from the configured layout\n",
+    LogRel(("VFIO#%d.%u: The device isn't there or is not taken (see above), the VM is built for it from the configured layout\n",
             pThis->iInstance, pFun->uPciFun));
     return VINF_SUCCESS;
 }
@@ -7228,6 +7495,8 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
     pThis->iInstance        = iInstance;
     pThis->IommuFd.iFdIommu = -1;
     pThis->fVfioLegacy      = false;
+    pThis->fVfioType1            = false;
+    pThis->fAllowUnsafeInterrupts = false;
     pThis->fGuestRamMapped  = false;
     pThis->fIoasAllocated   = false;
     pThis->fSetupErrorsToLog     = false;
@@ -7313,6 +7582,7 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
                                      "GuestReleaseTimeoutMs\0"
                                      "ErrorHoldMs\0"
                                      "ErrorHoldMaxMs\0"
+                                     "AllowUnsafeInterrupts\0"
                                      "Fun*\0"
                                     ))
         return VERR_PDM_DEVINS_UNKNOWN_CFG_VALUES;
@@ -7356,6 +7626,12 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
     pThis->cMsErrorHold    = (uint32_t)cMsErrorHold;
     pThis->cMsErrorHoldMax = (uint32_t)cMsErrorHoldMax;
 
+    /* Whether a device is taken from a host which is set to hand out devices without interrupt remapping. */
+    rc = pHlp->pfnCFGMQueryBoolDef(pCfg, "AllowUnsafeInterrupts", &pThis->fAllowUnsafeInterrupts, false);
+    if (RT_FAILURE(rc))
+        return PDMDevHlpVMSetError(pDevIns, rc, RT_SRC_POS,
+                                   N_("Configuration error: Querying \"AllowUnsafeInterrupts\" failed"));
+
     rc = pciVfioConfigureAccess(pDevIns, pThis, pHlp, pCfg);
     if (RT_FAILURE(rc))
         return rc;
@@ -7365,6 +7641,7 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
     bool     fMultiFn     = false;
     uint32_t cFunsPresent = 0;
     uint32_t cFunsAbsent  = 0;
+    bool     fFunsRefused = false;
     for (uint8_t iPciFun = 0; iPciFun < RT_ELEMENTS(pThis->aPciFuns); iPciFun++)
     {
         PVFIOPCIFUN pFun    = &pThis->aPciFuns[iPciFun];
@@ -7422,6 +7699,8 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
         {
             if (!pCfgLayout)
                 return rc;
+            if (rc == VERR_PERMISSION_DENIED)
+                fFunsRefused = true;
 
             PCIVFIOFUNLAYOUT Layout;
             rc = pciVfioFunLayoutFromCfg(pThis, pFun, pCfgLayout, &Layout);
@@ -7715,9 +7994,16 @@ static DECLCALLBACK(int) pciVfioConstruct(PPDMDEVINS pDevIns, int iInstance, PCF
 
     if (   cFunsAbsent
         && !pThis->pDevInsPort)
+    {
+        if (fFunsRefused)
+            return PDMDevHlpVMSetError(pDevIns, VERR_PERMISSION_DENIED, RT_SRC_POS,
+                                       N_("The PCI device to pass through is not taken from this host, the log says why. "
+                                          "The VM can start without it only if it is configured to be in a hot-plug "
+                                          "capable slot"));
         return PDMDevHlpVMSetError(pDevIns, VERR_NOT_SUPPORTED, RT_SRC_POS,
                                    N_("The PCI device to pass through isn't there. The VM can start without it only "
                                       "if it is configured to be in a hot-plug capable slot"));
+    }
 
     /* Need to fixup the header type for all functions. */
     if (fMultiFn)
