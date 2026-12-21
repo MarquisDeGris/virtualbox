@@ -609,26 +609,47 @@ jobs:
           # for debugging.  The two files of the service which have that code
           # are compiled as well, alone: this workflow configures the build
           # without Guest Additions, so the switch for them is given on the
-          # command line and nothing of them is linked.  Both are here for
-          # the first time, so they are tried.  A tree without the testcase
-          # does nothing of this.
+          # command line and nothing of them is linked.  Both passed in run
+          # 487 and count since.  A tree without the testcase does nothing
+          # of this.
           ga=src/VBox/Additions/common/VBoxService
           if [ -e "$ga/testcase/tstVMInfoIfInet6.cpp" ]; then
             ( time kmk -C "$ga/testcase" -j"$(nproc)" KBUILD_TYPE=release VBOX_WITH_TESTCASES=1 ) > build-guestsvc-tests.log 2>&1 \
               || { echo "NOT EVERYTHING WAS BUILT (testcase of the guest service)"; grep -n -E "$errpat" build-guestsvc-tests.log | head -40 || true; }
             tail -4 build-guestsvc-tests.log
-            IPRT_TEST_MAX_LEVEL=debug run_tc tried tstVMInfoIfInet6 $ga/testcase/tstVMInfoIfInet6.cpp "$bin"
+            IPRT_TEST_MAX_LEVEL=debug run_tc counts tstVMInfoIfInet6 $ga/testcase/tstVMInfoIfInet6.cpp "$bin"
             if [ -e "$GITHUB_WORKSPACE/test-tc-tstVMInfoIfInet6.log" ]; then
               tail -n 60 "$GITHUB_WORKSPACE/test-tc-tstVMInfoIfInet6.log"
             fi
             obj="$GITHUB_WORKSPACE/out/linux.amd64/release/obj/VBoxService"
             if ( time kmk -C "$ga" -j"$(nproc)" KBUILD_TYPE=release VBOX_WITH_ADDITIONS=1 \
                    "$obj/VBoxServiceVMInfo.o" "$obj/VBoxServiceVMInfo-linux.o" ) > build-guestsvc.log 2>&1; then
-              echo "GUEST SERVICE: the two files compile (tried)"
+              echo "GUEST SERVICE: the two files compile (counts)"
             else
-              echo "GUEST SERVICE: the two files were not compiled (tried, does not count)"
+              echo "GUEST SERVICE: THE TWO FILES WERE NOT COMPILED"
+              echo "guest service (its two files were not compiled)" >> testcases-failed
               grep -n -E "$errpat" build-guestsvc.log | head -40 || true
               tail -n 8 build-guestsvc.log
+            fi
+          fi
+          # The 3D part of the graphics device.  A build without a user
+          # interface does not have it (configure switches it off), so
+          # nothing above compiles a change to its files.  The file which
+          # all its backends share is compiled here, alone, with the switch
+          # given on the command line; nothing is linked.  It is here for
+          # the first time, so it is tried.  A build which has the 3D part
+          # does nothing of this.
+          g3=src/VBox/Devices/Graphics/DevVGA-SVGA3d.cpp
+          if [ -e "$g3" ] && ! grep -q '^VBOX_WITH_VMSVGA3D := 1' LocalConfig.kmk 2> /dev/null; then
+            obj="$GITHUB_WORKSPACE/out/linux.amd64/release/obj/VBoxDD/Graphics"
+            if ( time kmk -C src/VBox/Devices -j"$(nproc)" KBUILD_TYPE=release VBOX_WITH_VMSVGA3D=1 \
+                   "$obj/DevVGA-SVGA3d.o" ) > build-svga3d.log 2>&1; then
+              echo "GRAPHICS 3D: DevVGA-SVGA3d.cpp compiles (tried)"
+              grep -n -E 'DevVGA-SVGA3d\.cpp.*warning' build-svga3d.log | head -20 || true
+            else
+              echo "GRAPHICS 3D: DevVGA-SVGA3d.cpp was not compiled (tried, does not count)"
+              grep -n -E "$errpat" build-svga3d.log | head -40 || true
+              tail -n 8 build-svga3d.log
             fi
           fi
           rm -rf "$work"
@@ -930,6 +951,7 @@ jobs:
             build-iprt-tests.log
             build-guestsvc-tests.log
             build-guestsvc.log
+            build-svga3d.log
             test-tstDevPciVfio.log
             test-tc-*.log
             configure.log
