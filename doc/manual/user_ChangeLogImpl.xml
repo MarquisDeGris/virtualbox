@@ -94,6 +94,13 @@ Rules for adding a changelog entry to make them look more uniform:
     <itemizedlist>
 
       <listitem>
+        <para>Audio: Fixed the HDA device writing the positions of its streams into
+          other memory of the guest when the sound driver of the guest has its position
+          buffer above 4 GB, which changed a few bytes of files and other data in Linux
+          guests with much memory</para>
+      </listitem>
+
+      <listitem>
         <para>NAT: Fixed ICMP traceroute missing intermediate hops when using
           NAT networking</para>
       </listitem>
