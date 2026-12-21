@@ -641,6 +641,11 @@ echo "the HDA device of the tree keeps the upper half of the address of its posi
 if [ "$hda_upper" = yes ] || has_part hdapos; then
     runner_phases="$runner_phases hdapos"
 fi
+# A tree whose firmware devices take OEM strings for the DMI table from the
+# user, see phase_dmioem.
+if grep -q -s 'DmiOEMString1' "$WS/src/VBox/Devices/PC/DevPcBios.cpp"; then
+    runner_phases="$runner_phases dmioem"
+fi
 # Where the firmware puts a region of four gigabytes: asked for by name, see
 # phase_fwwindow.  The device for it is the sample device of the tree with
 # large BARs, which is built with the testcases of the devices.

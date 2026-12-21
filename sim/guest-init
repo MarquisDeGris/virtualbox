@@ -167,6 +167,22 @@ hda_try()
 }
 hda_try
 
+# The OEM strings of the DMI table (type 11) which have the mark of the
+# simulation in them, as the kernel shows the table (the phase "dmioem" of the
+# simulation gives the VM such strings).  The strings of a structure end with
+# a zero byte each.
+dmi_try()
+{
+    dmi=/sys/firmware/dmi/tables/DMI
+    if [ ! -r "$dmi" ]; then
+        say "DMI no table in sysfs"
+        return 0
+    fi
+    tr '\000' '\n' < "$dmi" | grep 'simoem:' | awk '{ print substr($0, 1, 200) }' | while read -r l; do say "DMI oem $l"; done
+    say "DMI done"
+}
+dmi_try
+
 # The drive: whatever has the class of an NVMe controller.
 finddev()
 {

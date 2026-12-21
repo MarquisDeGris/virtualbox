@@ -802,6 +802,62 @@ phase_hdapos()
     run modifyvm "$VM" --audio-enabled off
 }
 
+# OEM strings of the DMI table which the user sets (request 810 of the tracker
+# of upstream): DmiOEMString1 to DmiOEMString8 of the firmware device, on a
+# tree which has them.  The guest tells the strings of its DMI table which
+# have the mark of the simulation in them (guest-init).  Two are set, with a
+# number left out between them, and both have to be there in the order of
+# their numbers.  Then eight which cannot fit into the table together: that VM
+# does not start and names the values it is about.
+phase_dmioem()
+{
+    local key=VBoxInternal/Devices/efi/0/Config got long n
+    local what="guest: finds the two OEM strings the VM was given in its DMI table, in their order"
+    PHASE=dmioem
+    reset_vm
+    run setextradata "$VM" "$key/DmiOEMString1" "simoem:first=1"
+    run setextradata "$VM" "$key/DmiOEMString3" "simoem:third=a b c"
+    if boot "a VM with two OEM strings of its own boots the guest"; then
+        wait_serial 'GUEST: DMI (done|no table)' 60
+        serial_show 'GUEST: DMI' 8
+        got=$(serial_new | grep -a 'GUEST: DMI oem ' | tr -d '\r' | awk '{ sub(/^.*GUEST: DMI oem /, ""); printf "%s|", $0 }')
+        if serial_has 'GUEST: DMI no table'; then
+            stage "$what" skipped "the kernel of the guest does not show the table"
+        elif [ "$got" = "simoem:first=1|simoem:third=a b c|" ]; then
+            stage "$what" ok
+        else
+            stage "$what" FAILED "it has: ${got:-none}"
+            diag
+        fi
+        guest_goes_on "the guest keeps running"
+    fi
+    end_phase
+    settle
+
+    long=$(awk 'BEGIN { for (i = 0; i < 150; i++) printf "x" }')
+    for n in 1 2 3 4 5 6 7 8; do
+        vbm setextradata "$VM" "$key/DmiOEMString$n" "simoem:$n$long" > /dev/null 2>&1
+    done
+    what="a VM whose OEM strings do not fit into the DMI table does not start"
+    if start_vm && wait_state running 20; then
+        stage "$what" FAILED "it runs"
+        power_off
+    else
+        stage "$what" ok
+        if grep -a -q 'DmiOEMString' "$SIM_WORK/startvm.out" "$VMDIR/Logs/VBox.log" 2> /dev/null; then
+            stage "it names the values it is about" ok
+        else
+            stage "it names the values it is about" FAILED
+            diag
+        fi
+    fi
+    settle
+    # The phases after this one get the VM as it was.
+    for n in 1 2 3 4 5 6 7 8; do
+        vbm setextradata "$VM" "$key/DmiOEMString$n" > /dev/null 2>&1
+    done
+}
+
 # The VM as an appliance: exported, imported again, and the guest booted from
 # what was imported.  Nothing of the passthrough work is in this.  It is here
 # for what the branches for 7.1 took over from 7.2 in the import: a serial
