@@ -504,7 +504,8 @@ int FwCommonPlantDMITable(PPDMDEVINS pDevIns, uint8_t *pTable, unsigned cbMax, P
      */
 #define DMI_CHECK_SIZE(cbWant) \
     { \
-        size_t cbNeed = (size_t)(pszStr + cbWant - (char *)pTable) + 5; /* +1 for strtab terminator +4 for end-of-table entry */ \
+        /* +2 for the terminators of a structure without strings, +4 for the end-of-table entry, +2 for its terminators */ \
+        size_t cbNeed = (size_t)(pszStr + cbWant - (char *)pTable) + 8; \
         if (cbNeed > cbMax) \
         { \
             if (fHideErrors) \
