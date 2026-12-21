@@ -3458,6 +3458,9 @@ HRESULT Console::plugHostPCIDevice(ULONG aHostAddress)
             else if (vrc == VERR_IO_NOT_READY)
                 hrc = setErrorBoth(VBOX_E_PDM_ERROR, vrc,
                                    tr("The PCI device of the host has lost its addresses there, as a reset of its bus leaves it when nothing sets the device up again afterwards. To have the host set it up again, remove the device there and have the bus scanned again: as root, write 1 to the file 'remove' of each function of the device in /sys/bus/pci/devices and then 1 to /sys/bus/pci/rescan. After that the device has to be bound to vfio-pci again. The release log has the details"));
+            else if (vrc == VERR_PERMISSION_DENIED)
+                hrc = setErrorBoth(VBOX_E_PDM_ERROR, vrc,
+                                   tr("No PCI device is taken from this host: it is set to hand out devices without interrupt remapping, or it cannot be told whether it is. What tells is the parameter allow_unsafe_interrupts of the kernel module iommufd, a file under /sys/module. The release log names the file and says which of the two it is. As root, write N to it, or see to it that the process of the virtual machine can read it. If the kernel refuses the device after that, the host has no interrupt remapping for it"));
             else if (vrc == VERR_RESOURCE_IN_USE)
                 hrc = setErrorBoth(VBOX_E_INVALID_OBJECT_STATE, vrc,
                                    tr("The virtual machine still holds on to the PCI device of the host after an error the host reported of it, which gives the host the time to reset the device. Try again in a few seconds. The release log tells when the device is let go of"));
