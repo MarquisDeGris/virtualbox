@@ -4654,10 +4654,14 @@ to 140 ms, which was when the process had ended (runs 438 to 444).
   mode of VFIO without an IOMMU: each counts as a missing item. The
   simulation sets it for a moment and checks that the script tells
   (run 467). On the branches the device itself still does not look. A
-  commit which makes it look is local since 2026-12-21
-  (`scratch/unsafeirq-72`): read by two readers and reworked after
-  each, a third reads the last rework, and it is not built yet. See the
-  row of that day in Decisions.
+  commit which makes it look is on a branch of its own since 2026-12-21
+  (`scratch/unsafeirq-72` @ `ffc174db`): read by four readers who had
+  not written it, one after the other, and reworked after each. What
+  came of the fourth report was not read again: one condition, texts
+  and two additions to the tests. It is not built yet. What it leaves
+  open, as its texts say: a parameter which goes on and off again
+  between the two looks, and a process of the VM which is shown only a
+  part of `/sys/module`. See the row of that day in Decisions.
 - Between a function going out of service and an EMT taking the
   mappings from the guest, the guest writes to ordinary memory which
   took the place of the BARs. That is dropped when the EMT gets to it,
@@ -5340,6 +5344,24 @@ nothing was found (215 commits on this branch, 404 on the code
 branches, the names of the branches, the texts of the merge requests
 and releases, the profile). The three issues are looked at whenever the
 work is taken up, and whoever answers there is answered there.
+
+**Upstream itself, as read on 2026-12-21.** Issue 1053 of upstream's
+tracker, opened on 2026-12-15, asks how VirtualBox goes on. Its text
+says that nearly the whole team has left and that the product is kept
+as it is; the article it names as its source could not be read from
+here, so that is not checked. In that issue a developer of VirtualBox
+wrote on 2026-12-17, as a personal message and expressly not as a
+statement of Oracle, that former members of the team are looking for a
+way to continue VirtualBox under a new name and that this will take
+time; four more wrote that they stand behind it. Release 7.2.24 came
+out on the day the issue was opened.
+
+Nothing changes here for now: issue 999 and the comments on reports
+stay where they are, and the fork follows upstream's branches as
+before. If a continuation appears which takes contributions without an
+agreement that needs a real name, this work can be offered there. That
+is not decided, and nothing is sent there before it is. The issue is
+looked at with the others at each round.
 
 ### Requests from the tracker of upstream, from 2026-11-22
 
@@ -7111,7 +7133,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-21 | The runs of a day are six at most, where they were three. The ten runner hours in seven days stay, and so do the three starts ended at their start after which no run starts on a day | The hours are what the use of the fork is counted by. The count of a day was a second brake of mine, and it made the plan of one day take three, with the build for the hardware test waiting behind the runs of the lines. The six of the first day were used, and the seventh run waited for the next day |
 | 2026-12-21 | The cause of report 1057 of the tracker of upstream (HDA sound, bytes changed in a guest) is written to that report as a comment, and the change is a branch of the fork. It is a report of somebody else and nothing of this work, the cause was found by reading while a reader had other work, and nothing of it was run here; the comment says so | It is a defect which loses data of users and whose cause is one line; the people who maintain the device get it with the least work for them this way. It is not a matter for the security contact: the device writes into the memory of the guest which programmed it, and the report with its measurements is public already. The user's word of 2026-12-06 and 2026-12-18 covers reporting what is found, without asking first |
 | 2026-12-21 | The same is done with report 1055 (Direct3D timestamp queries which a guest uses again): a comment on the report with what was read and the change, and a branch of the fork. Nothing of it was built or run, and the comment says so | 3D is what the user named first for this side of the work (2026-11-22). The cause is a state the device never leaves for one kind of query, plain from the source of the device and of the driver, and the reporter has a test program which tells in seconds whether the change is right |
-| 2026-12-21 | The device looks at `allow_unsafe_interrupts` itself and takes no device while it is on or cannot be read, with `VERR_PERMISSION_DENIED` and a message which names the file. The parameter of iommufd is read each time a function is opened (VM start and `plugpci`), also with the legacy interface where the kernel has that module. The parameter of `vfio_iommu_type1` is read when the VM is built, before the group is touched and once more when the group has its IOMMU, and the VM does not start. A new key `AllowUnsafeInterrupts` takes a device all the same and leaves a line in the log. This was put off until after the hardware test on 2026-12-06 and is taken up now | The target must not rest on a host being set right, the hardware test is not in sight, and on a host which is set right the check costs two small reads. The first reader found that reading only when a function is opened leaves a hole with `vfio_iommu_type1` and a slot which starts empty (the kernel looks once, when the group gets its IOMMU); the second found nothing of weight and seven small things, among them a container which iommufd serves next to the other module, which is why both files are read there. A file which cannot be read counts as on: no device from a host of which it cannot be told. The key is not named in the error messages, it is in the manual text of the device and in INSTALL.md |
+| 2026-12-21 | The device looks at `allow_unsafe_interrupts` itself and takes no device while it is on or cannot be read, with `VERR_PERMISSION_DENIED` and a message which names the file. The parameter of iommufd is read each time a function is opened (VM start and `plugpci`), before the kernel is asked for the device and once more when it has handed the device out, also with the legacy interface where sysfs has the file. The parameter of `vfio_iommu_type1` is read when the VM is built, before the group is touched and once more when the group has its IOMMU, and the VM does not start. A new key `AllowUnsafeInterrupts` takes a device all the same and leaves a line in the log. This was put off until after the hardware test on 2026-12-06 and is taken up now | The target must not rest on a host being set right, the hardware test is not in sight, and on a host which is set right the check costs two small reads. The first reader found that reading only when a function is opened leaves a hole with `vfio_iommu_type1` and a slot which starts empty (the kernel looks once, when the group gets its IOMMU); the second found nothing of weight and seven small things, among them a container which iommufd serves next to the other module, which is why both files are read there. The third found two things of middle weight: with iommufd the parameter could go on between the look of the device model and the look of the kernel, at every open, so it is read a second time and the device is closed again if it is on then; and a process which is shown the file of one module and not of the other is told wrong, which the texts say now where they said the opposite. The fourth found nothing of weight. A file which cannot be read counts as on: no device from a host of which it cannot be told. The key is not named in the error messages, it is in the manual text of the device and in INSTALL.md |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
