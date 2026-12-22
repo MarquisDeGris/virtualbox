@@ -4686,12 +4686,51 @@ to 140 ms, which was when the process had ended (runs 438 to 444).
   the log of the VM names the file, and the slot stays empty. The
   branch for 7.1 with the KVM backend gets the check after its
   simulation. The parameter of `vfio_iommu_type1` and the legacy
-  interface as a whole have not met a real kernel yet: the simulation
-  has a phase for them since 2026-12-22 (`legacy`), whose first run is
-  run 497. What the check leaves open, as its texts say: a
+  interface as a whole met a real kernel in run 497, on the
+  development line (`67b9f7f8`): the simulation has a phase for them
+  since 2026-12-22 (`legacy`), and the 13 stages of its first run
+  pass. A VM which cannot open the node of iommufd has the container
+  and the group open and not that node, the guest reads from the
+  drive, `unplugpci` and `plugpci` go through with the group staying
+  with the VM while the slot is empty, and with the parameter of
+  `vfio_iommu_type1` on the VM does not start and names the file. The
+  stage for the refusal at `plugpci` passes on that line too. That is
+  one run on one kernel (7.0, with `CONFIG_VFIO_CONTAINER=y`); a
+  kernel whose `/dev/vfio/vfio` is served by iommufd has not been
+  tried. What the check leaves open, as its texts say: a
   parameter which goes on and off again between the two looks, and a
   process of the VM which is shown only a part of `/sys/module`. See
   the rows of 2026-12-21 and 2026-12-22 in Decisions.
+- **Seen once and not understood (run 497, 2026-12-22):** a guest
+  which uses no MSI did not come up with the device in the hot-plug
+  capable slot (phase `intxslot`, development line `67b9f7f8` with the
+  KVM backend of upstream, AMD EPYC 7763). The phase had passed in the
+  22 runs before it whose logs are at hand, on every line, the last
+  time an hour earlier on the 7.2 line with the other KVM backend (run
+  496); and in the same run the phase right before it passed (`intx`:
+  the same guest and the device at the same address, the port without
+  the slot). What the logs have: the guest tells its kernel version
+  and its list of PCI devices, with the NVMe driver bound to the
+  drive, and then nothing for ten minutes; the VM process uses a whole
+  processor all that time, about a tenth of it in the kernel of the
+  simulated host and the rest in the guest or in its own code (the
+  numbers do not tell which of the two); the
+  timers of the VM are 8 seconds behind at the end (20 to 300 ms in
+  the other phases of the part); the registers of the guest at
+  power-off are in the kernel, in an interrupt handler which sets the
+  timer of the APIC; the log of the VM and the kernel of the simulated
+  host say nothing about it. What they do not tell is what kept the
+  guest busy. Two things could, and neither is shown: interrupts of
+  the drive (the device passes an INTx interrupt on as a pulse and
+  asks the device again, up to 500 times a second for a device nobody
+  deals with, and in this phase the line is shared with the hot-plug
+  driver of the port, whose handler reads a register of the port each
+  time), or the timer of the guest, which the KVM backend of upstream
+  serves late (the phase `devtime` is left out on this tree for
+  that). The simulation was given more to note for a guest which does
+  not come up, see the row of 2026-12-22 in Decisions. No run was
+  spent on trying it again; the phase is part of every run with the
+  part simhost.
 - Between a function going out of service and an EMT taking the
   mappings from the guest, the guest writes to ordinary memory which
   took the place of the BARs. That is dropped when the EMT gets to it,
@@ -7180,6 +7219,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-22 | Of the two runs which are left of the day after the tests, the simulation of the 7.2 line with the KVM backend goes first and the one of the development line second; the 7.1 line with the KVM backend, which waits for its simulation since 2026-12-21, waits a day more | The 7.2 line with the KVM backend is what the package for the hardware test is built from, and the development line is the one of merge request 1; nobody waits for a package of the 7.1 line |
 | 2026-12-22 | A wait for a run is a background task of the session which reports back, not an alarm set for a later time | On the night to 2026-12-22 the session stood still from 00:00 to 04:39 UTC: an alarm set for 00:07 arrived with the next timer run only, and no run was started in that time. Four of the hours of the day were lost for runs, none of the work |
 | 2026-12-22 | The simulation gets a phase which runs the device with the legacy interface of VFIO, container and group, against a real kernel (`legacy`, the last phase of the part `simhost`; meta `4aba94f`, not run yet) | A host whose kernel has no iommufd takes that interface. The testcase has it with a kernel which is made up, the simulation had it not at all. And the setting of `vfio_iommu_type1` for a host without interrupt remapping counts when a VM is built with that interface and nowhere else, so that is where the refusal of the device is tried. A fallback which the stage `unsafe_refused` had for some hours on this day took a later `plugpci` for that place, which was wrong, and is taken back (meta `628ecb9`); no run got to it |
+| 2026-12-22 | The one failure of run 497 (phase `intxslot`: a guest which uses no MSI did not come up with the device in the hot-plug capable slot) gets no run for trying it again, and nothing in the device is changed for it. The simulation notes more for a guest which does not come up (`diag_busy`: where the processor of the guest is, five times; I/O APIC, APIC, clocks and timers of the VM; the counters of the VM and of KVM which move within five seconds) | The logs of the run cannot tell whether interrupts of the drive kept the guest busy, or its timer, or something else, and a change to the device for a cause which is not shown would be a guess. The phase had passed 22 times before and is part of every run with the part simhost, so when it happens again the log has what tells those apart. The six runs of the day were used |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -7629,6 +7669,7 @@ a virtual machine.
 | 494 | `scratch/unsafeirq-v1` @ `67b9f7f8` | tests | passed | 22 minutes, AMD EPYC 7763. The development line with the same commit: 79 pass, the testcases of the tree which count pass, no warning for the files of this work. `pci-passthrough-hotplug-v1` was moved to this head |
 | 495 | `scratch/unsafeirq-71` @ `9906df62` | tests | passed | 14 minutes, Intel Xeon 6975P-C. The 7.1 line with the same commit: 79 pass, the testcases of the tree which count pass (`tstRTInlineAsm` reports an error and does not count, as before), no warning for the files of this work. `pci-passthrough-hotplug-7.1` was moved to this head |
 | 496 | `scratch/unsafeirq-72kvm` @ `53af654e` | sim with the parts simhost and errhost, not strict | passed | 53 minutes, AMD EPYC 9V74. The 7.2 line with the KVM backend and the device check merged in: 249 stages, none failed, none left out. The first run of the stage which switches `allow_unsafe_interrupts` of iommufd on for one `plugpci` with the slot empty: it is refused, `VBoxManage` names the parameter, the log of the VM names the file, the slot stays empty; every other phase ran with the check in the device and the parameter off. `pci-passthrough-hotplug-7.2-kvm` was moved to this head |
+| 497 | `pci-passthrough-hotplug-v1` @ `67b9f7f8` | sim with the parts simhost and errhost, not strict | passed (1 check of the simulation fails) | 86 minutes, AMD EPYC 7763. The development line with the device check: 240 stages pass, 1 fails, 2 are left out as before (the two about the time of a guest, for the KVM backend of upstream). The first run of the phase `legacy`, and its 13 stages pass: a VM which cannot open the node of iommufd has the container and the group of the legacy interface open (`/dev/vfio/vfio` and `/dev/vfio/5`, not `/dev/iommu`; the kernel of the simulated host has `CONFIG_VFIO_CONTAINER=y`), the guest reads from the drive, `unplugpci` and `plugpci` go through and the group stays with the VM while the slot is empty, and with `allow_unsafe_interrupts` of `vfio_iommu_type1` on the VM does not start and names the file. The stage for the refusal at `plugpci` with the parameter of iommufd passes on this line as well. What fails: in the phase `intxslot` the guest which uses no MSI did not come up within 600 seconds with the device in the hot-plug capable slot, for the first time in the 23 runs with the phase whose logs are at hand. It told nothing after its list of PCI devices, with the NVMe driver bound, and the VM process used a whole processor until it was powered off. Not understood, see "What is left" |
 
 
 Since 2026-12-12 GitHub refuses to start a run of the workflow, with

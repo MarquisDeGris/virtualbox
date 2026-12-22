@@ -258,12 +258,17 @@ is on:
   `/sys/module`. A process which is shown only a part of it, in a
   sandbox with its own view of sysfs, can be told wrong.
 
-Of this, the refusal at `plugpci` with the parameter of iommufd on was
-seen with a real kernel, in the simulation (run 496, on the branch for
-7.2 with the KVM backend): `VBoxManage` names the parameter, the log of
-the VM names the file, and the slot stays empty. The rest of it, the
-legacy interface included, was tried against the kernel which the
-testcase makes up.
+Of this, two things were seen with a real kernel, in the simulation.
+The refusal at `plugpci` with the parameter of iommufd on (run 496 on
+the branch for 7.2 with the KVM backend, run 497 on the development
+line): `VBoxManage` names the parameter, the log of the VM names the
+file, and the slot stays empty. And the legacy interface (run 497, the
+development line, one kernel): a VM which cannot open `/dev/iommu`
+takes `/dev/vfio/vfio` and the group, the guest reads from the device,
+and with the parameter of `vfio_iommu_type1` on the VM does not start
+and names the file. The rest of it (a file which cannot be read, one
+with something else in it, a missing one) was tried against the kernel
+which the testcase makes up.
 
 To switch it off, write `N` to that file as root, and take the
 parameter out of the kernel command line or the modprobe configuration
