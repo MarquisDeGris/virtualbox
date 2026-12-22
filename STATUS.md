@@ -5515,6 +5515,7 @@ is for VMs without a card of their own.
 | 1012 (a report of this work) | the timers of a VM with the KVM backend of upstream served when they are due, and no guru meditation where a guest has its timer interrupt come through the 8259A | written on 2026-12-22 as a change for the fork: branch `fix/nem-kvm-timer-deadline`, two commits on `main`, read three times, not built or run yet; see "Issue 1012, the change" below |
 | 1066 and 522 (bug reports of other reporters) | after `VirtualBox-*.run uninstall` the MIME database of the host is for root alone to read and a desktop finds the type of no file | the cause in report 1066 was read against the tree and the released file on 2026-12-22 and is as told; the change the reporter proposes, and one more line of the same script, as merge request [#17](https://github.com/MarquisDeGris/virtualbox/pull/17); a comment on each report (the two are the same, which neither said); not run, see "Report 1066" below |
 | 1064, 1065 (bug reports of another reporter) | the installer for Windows sets file associations where it was told not to, and takes `.vhd` away from Windows for good | looked at on 2026-12-22, not taken up: the installer for Windows is not built here, so a change to it could not even be built, let alone tried |
+| 1067 (a bug report of another reporter) | in a boot menu the Enter key of the numeric keypad ends the countdown and starts nothing | the cause was read from the BIOS on 2026-12-22, see "Report 1067" below; the simulation has a phase which sends the key to GRUB (`kpenter`, asked for by name), to run on 2026-12-23; a comment on the report after that run, and the change when a build with the 16-bit compiler can be made |
 | 772, 606, 675 | JSON from the commands which have `--machinereadable`; more settings for the unattended installation of Debian; LZ4 for saved states | read on 2026-12-21, not taken up. The first is the output of `VBoxManage showvminfo` and its like made a second time, in several hundred places, to be of use (lists of adapters and folders, not the flat names of today). The second is asked of the wizard of the graphical user interface. The third changes the format of saved states, which every VM with a state depends on, for a gain nobody measured |
 | 502 | more written down about how to write a debugger plug-in and how to add something which is called by a name | a text in the header, merge request [#15](https://github.com/MarquisDeGris/virtualbox/pull/15) since 2026-12-21 (branch `doc/dbgf-plug-in`, one commit on `main`, `78be48e0`): the Doxygen group of the plug-in interface in `include/VBox/vmm/dbgf.h` says how the module is named, what its entry point is called with, what it can register (info handlers, guest OS diggers), that the commands of the console are not part of the interface, and how a plug-in is found and loaded. A comment only; checked by reading the code it tells of, no plug-in was written and loaded |
 | 183 (reported as a bug) | more than seven USB devices of the host in a VM | a text for the manual, merge request [#14](https://github.com/MarquisDeGris/virtualbox/pull/14) since 2026-12-21 (branch `doc/usb-port-count`, one commit on `main`, `4072dc27`): a section "Number of USB Ports" in "USB Settings". Each USB device takes a port of a virtual controller, the USB tablet as well; the xHCI controller has 8 ports for USB 1.1 and 2.0 devices and 6 for USB 3.0, and the numbers are configuration values (`USB2Ports`, `USB3Ports`, up to 32 together), which a developer of upstream gave in the report and the manual did not have. Checked by reading the three controllers and the USB part of the VMM; no VM was started with more ports. What the report also tells of, filters which do not take their device at the start of the VM, is not looked into |
@@ -5898,6 +5899,50 @@ came, none of them for this work: a Windows guest which stops on a
 Windows host with the engine of that host (1044), and two of one
 reporter about NAT with Windows 11 on a Mac with an ARM processor (1045
 and 1046).
+
+**Report 1067** (nothing built or run yet). A report of 2026-12-22 by
+another reporter: where a guest has a boot menu (GRUB, the Boot Manager
+of OS/2), the Enter key of the numeric keypad ends the countdown of the
+menu and does not start the entry; the Enter key of the main block
+does. Read from three sources, for a VM with BIOS firmware:
+
+- The BIOS of VirtualBox (`src/VBox/Devices/PC/BIOS/keyboard.c`) puts
+  the keypad key into the keyboard buffer with a scan code of E0h and
+  the character 0Dh, by a table entry of its own for that key
+  (`int09_function()`). That is what the functions for the enhanced
+  keyboard are to return (INT 16h, 10h and 11h). The functions of
+  before that keyboard, 00h and 01h, return the same: they change the
+  character of some keys and no scan code.
+- GRUB reads the keyboard with functions 01h and 00h
+  (`grub-core/term/i386/pc/console.c`, `grub_console_getkey()`), and a
+  control character counts as itself only where scan code and
+  character are one of five pairs, 1C0Dh for Enter. Anything else below
+  a blank becomes a letter with Ctrl: E00Dh is Ctrl+M to the menu, a
+  key which ends the countdown and which the menu does nothing for.
+- SeaBIOS returns 1C0Dh there (`src/kbd.c`, `dequeue_key()`): for the
+  functions which are not the extended ones it turns E00Dh and E00Ah
+  into 1Ch with the character, and E02Fh, the `/` of the keypad, into
+  352Fh.
+
+So the change is three lines in the two functions of the BIOS, for
+both keys. It is not made yet, for how the BIOS is built: a build
+without the 16-bit compiler (Open Watcom) assembles the BIOS from three
+generated listings in the tree (`VBoxBiosAlternative*.asm`), and a
+build with it checks those against what it compiled. The builds of
+this work have no such compiler, so a change to `keyboard.c` alone
+would change nothing they make and would break the check of a build
+which has it. The change takes a run which installs the compiler,
+builds and regenerates the listings (`kmk update-pcbios-source`), which
+is a change to the workflow and waits for the budget.
+
+Until then the simulation shows the report: the phase `kpenter`,
+asked for by name, boots a CD with GRUB and BIOS firmware whose menu
+waits 300 seconds, sends the scan codes of the keypad key (E0 1C),
+looks whether the entry starts within 20 seconds, and if not sends the
+key of the main block. A tree without the change has the outcome told
+and not counted. To run on 2026-12-23 with the run which fetches the
+build. The report gets a comment with the cause after that run, not
+before: what a comment says in public should have been seen once.
 
 **Report 1066** (`fix/linux-uninstall-mime-umask` @ `e8afe6bb`, two
 commits on `main` @ `9bdaee97`, merge request #17; not run). A report
@@ -7398,6 +7443,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-22 | The KVM backend of upstream gets a change for its timers and for the interrupt of the PIC after all, in the fork (`fix/nem-kvm-timer-deadline`, a merge request against `main` once it is built and run) | The decision of 2026-11-27 was to tell upstream and leave the code. Issue 1012 has had no answer in 25 days, issue 1053 says that the team is mostly gone, and report 1018 with the same remedy was closed by its author with nothing following. The check for it exists (phase `devtime`), and the development line runs on that backend in every simulation. The user's word of 2026-12-18 covers deciding it here. Nothing goes upstream but the issue which is there: no pull request is sent (the contributor agreement). What the reader found beside it in that backend (EM's own way for an interrupt of the PIC) is tried in a run before anything is said of it |
 | 2026-12-22 | The notes which the simulation takes of a guest which does not come up (`diag_busy`) get a phase which takes them of a guest which is well: `diagself`, asked for by name with the part of that name. The run of 2026-12-23 which fetches the build has it | Those notes are written where a guest does not come up, which was once in 23 runs of the phase concerned, so no run has gone through them on a runner, and the day they are needed is the wrong day to find a mistake in them. The phase shows that each part works there (the registers and the names for them, the counters, the threads, SysRq, the debugger), gives what they say of a guest which idles to hold another against, and checks that the guest goes on after the look, which stops the process of the VM for a moment. About two minutes of a run |
 | 2026-12-22 | Report 1066 of upstream (the uninstaller for Linux leaves the MIME database of the host for root alone to read) is taken up as merge request #17, and it and report 522 each get a short comment | The cause can be read in full and was, the change is one line, and the two reports are the same without either naming the other, which is what the comments add. No run is spent on it: no build of this work goes through that installer. Comments of this kind on reports of others are decided here since the user's word of 2026-12-18, as on 2026-12-21; both reports had no comment, and the tracker was searched before (which is how report 522 was found) |
+| 2026-12-22 | Report 1067 of upstream (the Enter key of the numeric keypad in a boot menu): the cause is read and written down, the simulation gets a phase which shows it (`kpenter`), the comment on the report waits for that run, and the change waits for a build with the 16-bit compiler | The cause fits the report in every part and rests on three sources, but nothing here has seen it, and the frontend of the reporter could send something other than the scan codes assumed; one phase in a run which is made anyway settles that. The change itself is three lines, and it is no change unless the generated listings of the BIOS are made anew, which the builds of this work cannot do yet; a commit of `keyboard.c` alone would break the check of every build which can |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |

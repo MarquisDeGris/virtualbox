@@ -4491,6 +4491,71 @@ phase_biosbus()
 }
 
 
+# A boot menu and the Enter key of the numeric keypad, as report 1067 of
+# upstream has it.  With BIOS firmware GRUB reads the keyboard with INT 16h
+# function 00h, and of the control characters it takes those which come with
+# the scan code of their key in the main block.  The BIOS of VirtualBox keeps
+# the keypad key with a scan code of E0h, which is what the functions for
+# the enhanced keyboard are to give, and gives the same to function 00h,
+# where SeaBIOS, for one, gives the scan code of the main block (1Ch).  So
+# the key ends the countdown of the menu and starts nothing.  The phase boots a CD
+# with GRUB whose menu waits, sends the keypad key and looks whether the
+# entry starts, and if not sends the key of the main block.  Asked for by
+# name (SIM_PARTS has "kpenter").  A tree whose BIOS has no change for it has
+# this told and not counted.
+KP_ENTER_FIXED=${SIM_KP_ENTER_FIXED:-no}
+phase_kpenter()
+{
+    local what="with BIOS firmware, a boot menu starts its entry for the Enter key of the numeric keypad"
+    PHASE=kpenter
+    reset_vm
+    if [ ! -s "${GUEST_GRUB_ISO:-}" ]; then
+        stage "$what" skipped "there is no CD with GRUB"
+        return 0
+    fi
+    run storagectl "$VM" --name sata --portcount 2
+    run storageattach "$VM" --storagectl sata --port 1 --device 0 --type dvddrive --medium "$GUEST_GRUB_ISO"
+    run modifyvm "$VM" --firmware bios --boot1 dvd --boot2 none
+    if ! start_vm; then
+        stage "$what" FAILED "the VM does not start"
+        diag
+    elif ! wait_serial 'SIM: GRUB MENU' 120 1; then
+        stage "$what" FAILED "nothing of the menu of GRUB on the serial port"
+        diag
+    else
+        # The menu is up and counts down from 300.
+        sleep 5
+        serial_mark
+        run controlvm "$VM" keyboardputscancode e0 1c e0 9c
+        if wait_serial 'SIM: GRUB ENTRY|Linux version' 20 1; then
+            stage "$what" ok
+        else
+            # The key of the main block tells a menu which took the first key
+            # for another from one which takes no key at all.
+            run controlvm "$VM" keyboardputscancode 1c 9c
+            if ! wait_serial 'SIM: GRUB ENTRY|Linux version' 20 1; then
+                stage "$what" FAILED "the entry starts for neither Enter key"
+                diag
+            elif [ "$KP_ENTER_FIXED" = yes ]; then
+                stage "$what" FAILED "the entry starts for the Enter key of the main block only"
+            else
+                stage "$what" skipped "a tree with the BIOS of upstream, as report 1067 there says: the entry starts for the Enter key of the main block only"
+            fi
+        fi
+        if wait_serial 'GUEST: READY' "$BOOT_WAIT" 1; then
+            stage "the guest boots from the CD with GRUB" ok
+        else
+            stage "the guest boots from the CD with GRUB" skipped "not seen; the phase is about the key"
+        fi
+    fi
+    end_phase
+    reset_vm
+    vbm storageattach "$VM" --storagectl sata --port 1 --device 0 --type dvddrive --medium none > /dev/null 2>&1
+    vbm storagectl "$VM" --name sata --portcount 1 > /dev/null 2>&1
+    run modifyvm "$VM" --firmware efi --boot1 disk --boot2 none
+}
+
+
 # win-phases.sh takes the functions above and has phases of its own.
 [ -n "${SIM_LIB_ONLY:-}" ] && return 0
 
@@ -4529,6 +4594,7 @@ if setup; then
             biosbus)     phase_biosbus ;;
             pictick)     phase_pictick ;;
             diagself)    phase_diagself ;;
+            kpenter)     phase_kpenter ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;

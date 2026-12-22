@@ -182,6 +182,11 @@
 #      is well (SIM_PARTS has "diagself", asked for by name): one phase more
 #      on the runner, see phase_diagself in vbox-phases.sh.
 #
+#   1e. A boot menu and the Enter key of the numeric keypad, with BIOS
+#      firmware (SIM_PARTS has "kpenter", asked for by name): one phase more
+#      on the runner, see phase_kpenter in vbox-phases.sh.  It is about the
+#      BIOS of the tree.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -305,6 +310,9 @@ finish()
         missing=1
     fi
     if has_part diagself && ! grep -q '^runner/diagself: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part kpenter && ! grep -q '^runner/kpenter: ' "$STAGES"; then
         missing=1
     fi
     if [ "$STRICT" = linux ]; then
@@ -555,6 +563,39 @@ if has_part pictick; then
     make_guest_disk guest-nolapic "console=ttyS0,115200 ignore_loglevel rdinit=/init panic=30 sysrq_always_enabled nolapic"
     GUEST_RAW_NOLAPIC=$WORK/guest-nolapic.raw
 fi
+# A CD which boots the guest through GRUB with BIOS firmware, with a menu
+# which waits for a key.  For the phase "kpenter", which is asked for by name
+# (SIM_PARTS has "kpenter").  GRUB tells of itself on the serial port.
+GUEST_GRUB_ISO=
+if has_part kpenter; then
+    for p in grub-common grub-pc-bin xorriso mtools; do
+        sudo apt-get install -y -q --no-install-recommends "$p" > "$WORK/apt-$p.log" 2>&1 \
+            || { echo "not installed: $p"; tail -n 3 "$WORK/apt-$p.log"; }
+    done
+    grub_cd=$WORK/guest-grub-cd
+    mkdir -p "$grub_cd/boot/grub"
+    {
+        echo 'serial --unit=0 --speed=115200'
+        echo 'terminal_output console serial'
+        echo 'terminal_input console'
+        echo 'set timeout=300'
+        echo 'echo "SIM: GRUB MENU"'
+        echo 'menuentry "sim" {'
+        echo '    echo "SIM: GRUB ENTRY"'
+        echo '    linux /vmlinuz console=ttyS0,115200 ignore_loglevel rdinit=/init panic=30'
+        echo '    initrd /initrd.img'
+        echo '}'
+    } > "$grub_cd/boot/grub/grub.cfg"
+    if    cp "$VMLINUZ" "$grub_cd/vmlinuz" \
+       && cp "$WORK/guest.cpio.gz" "$grub_cd/initrd.img" \
+       && grub-mkrescue -o "$WORK/guest-grub.iso" "$grub_cd" > "$WORK/grub-mkrescue.log" 2>&1 \
+       && [ -s "$WORK/guest-grub.iso" ]; then
+        GUEST_GRUB_ISO=$WORK/guest-grub.iso
+    else
+        echo "no CD with GRUB to boot the guest from:"
+        tail -n 5 "$WORK/grub-mkrescue.log" 2> /dev/null
+    fi
+fi
 # A CD which boots the guest with BIOS firmware, where the disk above is for
 # EFI firmware only: ISOLINUX with the kernel and the initramfs of that disk.
 # For the phase "biosbus", which is asked for by name (SIM_PARTS has
@@ -663,6 +704,9 @@ has_part pictick && runner_phases="$runner_phases pictick"
 # What the notes for a guest which does not come up say of one which is well,
 # asked for by name, see phase_diagself.
 has_part diagself && runner_phases="$runner_phases diagself"
+# A boot menu and the Enter key of the numeric keypad, asked for by name, see
+# phase_kpenter.
+has_part kpenter && runner_phases="$runner_phases kpenter"
 # The HDA sound device and the address of its position buffer, see
 # phase_hdapos: on a tree which has the change for it, told by its source, and
 # where it is asked for by name, which shows what a tree without it does.
@@ -718,7 +762,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases
