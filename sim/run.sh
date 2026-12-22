@@ -173,6 +173,11 @@
 #      vbox-phases.sh, with a network adapter behind a bridge, EFI firmware
 #      and BIOS firmware.  It is for a tree as upstream has it.
 #
+#   1c. A guest whose every interrupt is one of the PIC (SIM_PARTS has
+#      "pictick", asked for by name): one phase more on the runner, see
+#      phase_pictick in vbox-phases.sh.  It is about the KVM backend of the
+#      tree, and nothing of the passthrough device is in it.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -290,6 +295,9 @@ finish()
         missing=1
     fi
     if has_part biosbus && ! grep -q '^runner/biosbus: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part pictick && ! grep -q '^runner/pictick: ' "$STAGES"; then
         missing=1
     fi
     if [ "$STRICT" = linux ]; then
@@ -532,6 +540,14 @@ make_guest_disk guest-nomsi "console=ttyS0,115200 quiet loglevel=3 mitigations=o
 # A guest which is told not to use the clock of the KVM paravirtualization
 # interface (the phase "devtime").
 make_guest_disk guest-noclock "console=ttyS0,115200 ignore_loglevel rdinit=/init panic=30 sysrq_always_enabled pciehp.dyndbg=+p no-kvmclock"
+# A guest which is told to leave the local APIC alone: its tick is the PIT
+# through the 8259A for as long as it runs.  For the phase "pictick", which
+# is asked for by name (SIM_PARTS has "pictick").
+GUEST_RAW_NOLAPIC=
+if has_part pictick; then
+    make_guest_disk guest-nolapic "console=ttyS0,115200 ignore_loglevel rdinit=/init panic=30 sysrq_always_enabled nolapic"
+    GUEST_RAW_NOLAPIC=$WORK/guest-nolapic.raw
+fi
 # A CD which boots the guest with BIOS firmware, where the disk above is for
 # EFI firmware only: ISOLINUX with the kernel and the initramfs of that disk.
 # For the phase "biosbus", which is asked for by name (SIM_PARTS has
@@ -634,6 +650,9 @@ runner_phases="$runner_phases devtime"
 # asked for by name, see phase_biosbus.  Before the phase which is to be the
 # last one.
 has_part biosbus && runner_phases="$runner_phases biosbus"
+# A guest whose every interrupt is one of the PIC, asked for by name, see
+# phase_pictick.
+has_part pictick && runner_phases="$runner_phases pictick"
 # The HDA sound device and the address of its position buffer, see
 # phase_hdapos: on a tree which has the change for it, told by its source, and
 # where it is asked for by name, which shows what a tree without it does.
@@ -689,7 +708,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases

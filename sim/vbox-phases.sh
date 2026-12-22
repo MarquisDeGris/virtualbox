@@ -4206,6 +4206,55 @@ phase_devtime()
 }
 
 
+# A guest which leaves the local APIC alone: its tick is the PIT through the
+# 8259A for as long as it runs, the serial port comes the same way, and it
+# idles with HLT.  A KVM backend with the APIC in the kernel hands such an
+# interrupt to the kernel on one of two ways: its run loop does when it finds
+# the flag of the PIC set, and EM does when it finds the flag after it has
+# served the timers (TRPM, and from there as an event which the backend
+# exports).  The phase tells whether such a guest comes up and whether its
+# time goes on, and how often the second way was gone.  Asked for by name:
+# it is about the backend, and nothing of the passthrough device is in it.
+pictick_counters()
+{
+    echo "    ---- events which EM gave to the backend for the kernel, and events found pending in the kernel on the way back:"
+    VBM_TIMEOUT=60 vbm debugvm "$VM" statistics --pattern '/NEM/CPU0/*PendingInterrupt' 2> /dev/null \
+        | grep -a 'PendingInterrupt' | awk '{ print "    | " substr($0, 1, 200) }'
+    return 0
+}
+
+phase_pictick()
+{
+    local what="with a guest told to leave the local APIC alone" line
+    local disk="--storagectl sata --port 0 --device 0 --type hdd --medium"
+    PHASE=pictick
+    reset_vm
+    if [ ! -s "${GUEST_RAW_NOLAPIC:-}" ]; then
+        stage "the guest boots, $what" skipped "there is no disk for such a guest"
+        return 0
+    fi
+    [ -s "$SIM_WORK/guest-nolapic.vdi" ] || run convertfromraw "$GUEST_RAW_NOLAPIC" "$SIM_WORK/guest-nolapic.vdi" --format VDI
+    if ! run storageattach "$VM" $disk "$SIM_WORK/guest-nolapic.vdi"; then
+        stage "the guest boots, $what" FAILED "no disk"
+    else
+        if boot "the guest boots, $what"; then
+            serial_show 'APIC|PIC mode|XT-PIC|8259A|Switched to clocksource|clockevent' 14
+            line=$(serial_new | grep -a -m 1 -o -E 'APIC disabled[ a-z]*|Keep in PIC mode[()0-9]*')
+            if [ -n "$line" ]; then
+                stage "the guest leaves the local APIC alone" ok "its kernel: $line"
+            else
+                stage "the guest leaves the local APIC alone" skipped "its kernel does not say so in the words looked for; see the lines above for what the round is about"
+            fi
+            guest_pace "the time of the guest goes as it does outside, $what" yes
+        fi
+        pictick_counters
+    fi
+    end_phase
+    reset_vm
+    run storageattach "$VM" $disk "$SIM_WORK/guest.vdi"
+}
+
+
 # The frontend is told to end with nothing of the passthrough device in the
 # VM.  The VM is paused, for which VBoxHeadless tries nothing: it closes the
 # session, and the Console powers the VM down from its uninit().  Twice: by
@@ -4458,6 +4507,7 @@ if setup; then
             vganone)     phase_vganone ;;
             fwwindow)    phase_fwwindow ;;
             biosbus)     phase_biosbus ;;
+            pictick)     phase_pictick ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;

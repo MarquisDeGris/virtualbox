@@ -5512,6 +5512,7 @@ is for VMs without a card of their own.
 | 1057 (a bug report of another reporter) | the emulated HDA sound device changes a few bytes of the memory of a Linux guest with 32 GB while a desktop session runs | the cause was read from the source on 2026-12-21 and written to the report as a comment. The reporter had it there already, and upstream has an open pull request with the same change (1031, for issue 896): the comment was cut down to what it adds. The branch `fix/hda-position-buffer-upper-half` of the fork (`ff481343`) has the same change. Not built and not run, see below |
 | 1055 (a bug report of another reporter, 3D) | a Windows guest with VBoxSVGA 3D gets the same values each time from Direct3D timestamp queries which it uses again | the cause was read from the device and from the driver of the Guest Additions on 2026-12-21 and written to the report as a comment; the change is the branch `fix/vmsvga-timestamp-query-reuse` of the fork, one commit on `main` (`8123f865`). Compiled on 2026-12-22 and a merge request since, see the next row and below; not run in a guest |
 | 1055, the change | the same, as a merge request | merge request [#16](https://github.com/MarquisDeGris/virtualbox/pull/16) since 2026-12-22 (`fix/vmsvga-timestamp-query-reuse`, one commit on `main`, `8123f865`). Run 493 compiles the changed file alone with the switches of the 3D part, which the build of the runners leaves out otherwise, and says nothing of a warning. No runner has a graphics card, so no guest has used the changed device |
+| 1012 (a report of this work) | the timers of a VM with the KVM backend of upstream served when they are due, and no guru meditation where a guest has its timer interrupt come through the 8259A | written on 2026-12-22 as a change for the fork: branch `fix/nem-kvm-timer-deadline`, two commits on `main`, read three times, not built or run yet; see "Issue 1012, the change" below |
 | 772, 606, 675 | JSON from the commands which have `--machinereadable`; more settings for the unattended installation of Debian; LZ4 for saved states | read on 2026-12-21, not taken up. The first is the output of `VBoxManage showvminfo` and its like made a second time, in several hundred places, to be of use (lists of adapters and folders, not the flat names of today). The second is asked of the wizard of the graphical user interface. The third changes the format of saved states, which every VM with a state depends on, for a gain nobody measured |
 | 502 | more written down about how to write a debugger plug-in and how to add something which is called by a name | a text in the header, merge request [#15](https://github.com/MarquisDeGris/virtualbox/pull/15) since 2026-12-21 (branch `doc/dbgf-plug-in`, one commit on `main`, `78be48e0`): the Doxygen group of the plug-in interface in `include/VBox/vmm/dbgf.h` says how the module is named, what its entry point is called with, what it can register (info handlers, guest OS diggers), that the commands of the console are not part of the interface, and how a plug-in is found and loaded. A comment only; checked by reading the code it tells of, no plug-in was written and loaded |
 | 183 (reported as a bug) | more than seven USB devices of the host in a VM | a text for the manual, merge request [#14](https://github.com/MarquisDeGris/virtualbox/pull/14) since 2026-12-21 (branch `doc/usb-port-count`, one commit on `main`, `4072dc27`): a section "Number of USB Ports" in "USB Settings". Each USB device takes a port of a virtual controller, the USB tablet as well; the xHCI controller has 8 ports for USB 1.1 and 2.0 devices and 6 for USB 3.0, and the numbers are configuration values (`USB2Ports`, `USB3Ports`, up to 32 together), which a developer of upstream gave in the report and the manual did not have. Checked by reading the three controllers and the USB part of the VMM; no VM was started with more ports. What the report also tells of, filters which do not take their device at the start of the VM, is not looked into |
@@ -5895,6 +5896,94 @@ came, none of them for this work: a Windows guest which stops on a
 Windows host with the engine of that host (1044), and two of one
 reporter about NAT with Windows 11 on a Mac with an ARM processor (1045
 and 1046).
+
+**Issue 1012, the change** (`fix/nem-kvm-timer-deadline` @ `8cbc1493`,
+two commits on `main` @ `9bdaee97`; not built, not run). Issue 1012 is
+this work's own report of 2026-11-27 about the KVM backend of upstream:
+the timers of a VM are served late, and a VM stops when its guest has
+the timer interrupt come through the 8259A. Nobody of upstream has
+answered it in 25 days, issue 1053 says why, and report 1018 of another
+reporter, which named the same two causes and the same remedy on
+2026-11-29, was closed by its author with no change following. So the
+change was written here on 2026-12-22, where the decision of 2026-11-27
+had been to leave that backend alone. It is for the fork, as a merge
+request; upstream has the issue.
+
+The first commit. The signal with which other threads get the thread of
+a virtual CPU out of `KVM_RUN` stays blocked on that thread, and the
+kernel lets it in for the time of `KVM_RUN` (`KVM_SET_SIGNAL_MASK`): one
+which arrives between the look at the flags and `KVM_RUN` ends the
+`KVM_RUN` and is no longer taken by a handler which does nothing. The
+thread takes pending signals off itself afterwards. A sender sends none
+while one of its own is pending, as a blocked real-time signal is
+queued once for each time it is sent. A POSIX timer per virtual CPU
+sends the same signal when the time the timer code told has passed; it
+is set only when it is not set for that time or an earlier one.
+`RTThreadPokeSignal()` is new in the runtime library.
+
+The second commit. With the APIC in the kernel the backend handed every
+interrupt of the PIC which it found in its run loop to the kernel with
+`KVM_INTERRUPT`; the kernel has room for one, and its `EEXIST` to a
+second was the guru meditation. Now the next one stays with the PIC,
+and the interrupt window is asked for, from a hand-over until the
+kernel has told that it takes one (`ready_for_interrupt_injection`). In
+every other state the code does what it did.
+
+What the change does not do, and says so in its messages: a thread
+which sets a flag before the thread of the virtual CPU has said that it
+runs the guest sends no signal, and the look at the flags before
+`KVM_RUN` leaves out pending requests (the backends of upstream for
+Windows and for Linux on ARM have the same look). With more than one
+virtual CPU the threads which do not serve the timers are told 500 ms
+whatever is due, and when one of them finds a timer due it sets the
+flag of the serving thread without a signal, after which the look every
+10 ms sends none either (the guard in `TMR3.cpp` of the development
+line is for that). The kernel switches the signal mask at both ends of
+each `KVM_RUN` under a lock which the threads of a process share.
+
+Read three times on 2026-12-22 by a reader who did not write it, with
+the sources of Linux 6.12 beside it (`x86.c`, `kvm_main.c`, `irq.c`).
+The first reading: no hang and no lost wake-up, and ten things, of
+which the weightiest were that a blocked real-time signal is queued
+once for each time it is sent, and that the timer was set with a
+system call before every `KVM_RUN`; both are in the change as it is
+now (the flag of the senders, the remembered time of the timer). The
+second: the first form of the second commit, which went by what the
+kernel told alone, held an interrupt back in two states in which the
+code before had woken a halted virtual CPU with it, so the member was
+added which keeps the old way in every state but the one after a
+hand-over. The third: nothing found in either commit; three lines of
+comments were worded more exactly after it.
+
+Read and not tried, found by the reader and then looked up by me in the
+sources of VirtualBox and of Linux 6.12: EM takes an interrupt of the
+PIC itself when it finds the flag set after it has served the timers
+and the guest has its interrupts on (`TRPMR3InjectEvent()`), and the
+backend gives that one to the kernel as an injected event
+(`KVM_SET_VCPU_EVENTS`). By the code of the kernel such an event does
+not make a virtual CPU runnable which has halted in the kernel
+(`kvm_vcpu_has_events()`, `kvm_cpu_has_extint()`), where one handed
+over with `KVM_INTERRUPT` does; and the backend sets the state of a
+virtual CPU in the kernel when a saved state is loaded and for the
+other processors at the start only. A guest which idles with HLT and
+has its tick from the PIT through the 8259A alone would then stay
+halted. No run has shown it: the guests of the simulation come up on
+that backend. In the four minutes of the phase `intx` of run 497 EM's
+way was gone 4 times and an event was found still pending in the
+kernel on the way back 4 times (the counters `ExportPendingInterrupt`
+and `ImportPendingInterrupt` of the VM). The change leaves that way as
+it is and says so. The simulation has a phase for it now, `pictick`,
+asked for by name with the part of that name: a guest with `nolapic`
+on its command line, whether it comes up, whether its time goes on,
+and the two counters. It has not run. Nothing of this is told to
+upstream before a run shows it.
+
+Runs: `tests`, then `sim` with the parts `runner` and `pictick`, not
+strict. `sim/run.sh` takes the tree for one whose backend enters the
+guest with the deadline, by `timer_settime` in the x86 file of the
+backend, so both rounds of the phase `devtime` count there. Not before
+2026-12-25, for the budget. Whether the development line gets the
+change is decided after these runs.
 
 **Report 1057** (`fix/hda-position-buffer-upper-half` @ `ff481343`, one
 commit on `main` @ `9bdaee97`). Not a request: a report of another
@@ -6821,7 +6910,9 @@ harness since WP5, saved states since the fourth part of WP6.
    guest with the deadline of the next timer at all, so the tick is what
    serves every timer of a device there. See "Request 580" under
    "Requests from the tracker of upstream". Told to upstream on
-   2026-11-27, issue 1012.
+   2026-11-27, issue 1012. A change for it was written on 2026-12-22,
+   see "Issue 1012, the change" there; what is named first here, the
+   notification at the first tick, is not part of it.
 7b. From the reading of Main and the root port of 2026-11-25, see "Who
    waits for whom, in Main and in the root port": two changes to Main,
    which is code of upstream, on all five branches, after which the VM
@@ -7267,6 +7358,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-22 | A wait for a run is a background task of the session which reports back, not an alarm set for a later time | On the night to 2026-12-22 the session stood still from 00:00 to 04:39 UTC: an alarm set for 00:07 arrived with the next timer run only, and no run was started in that time. Four of the hours of the day were lost for runs, none of the work |
 | 2026-12-22 | The simulation gets a phase which runs the device with the legacy interface of VFIO, container and group, against a real kernel (`legacy`, the last phase of the part `simhost`; meta `4aba94f`, not run yet) | A host whose kernel has no iommufd takes that interface. The testcase has it with a kernel which is made up, the simulation had it not at all. And the setting of `vfio_iommu_type1` for a host without interrupt remapping counts when a VM is built with that interface and nowhere else, so that is where the refusal of the device is tried. A fallback which the stage `unsafe_refused` had for some hours on this day took a later `plugpci` for that place, which was wrong, and is taken back (meta `628ecb9`); no run got to it |
 | 2026-12-22 | The one failure of run 497 (phase `intxslot`: a guest which uses no MSI did not come up with the device in the hot-plug capable slot) gets no run for trying it again, and nothing in the device is changed for it. The simulation notes more for a guest which does not come up (`diag_busy`: where the processor of the guest is, five times; I/O APIC, APIC, clocks and timers of the VM; the counters of the VM and of KVM which move within five seconds; and the kernel of the guest is asked by SysRq, from the keyboard of the VM, for the backtrace of its processor and its blocked tasks) | The logs of the run cannot tell whether interrupts of the drive kept the guest busy, or its timer, or something else, and a change to the device for a cause which is not shown would be a guess. The phase had passed 22 times before and is part of every run with the part simhost, so when it happens again the log has what tells those apart. The six runs of the day were used. Later the same day the counters of the run were held against the earlier runs, and a reader who had not written the code went through the INTx path and the KVM backend of upstream: no cause, and a flood of interrupts of the drive is ruled out, so the device stays as it is. The simulation got three more notes for such a guest: the time of each thread of the VM process with the part of it the guest ran, the names of the kernel functions the processor of the guest is in, and the threads of the VM process as a debugger sees them |
+| 2026-12-22 | The KVM backend of upstream gets a change for its timers and for the interrupt of the PIC after all, in the fork (`fix/nem-kvm-timer-deadline`, a merge request against `main` once it is built and run) | The decision of 2026-11-27 was to tell upstream and leave the code. Issue 1012 has had no answer in 25 days, issue 1053 says that the team is mostly gone, and report 1018 with the same remedy was closed by its author with nothing following. The check for it exists (phase `devtime`), and the development line runs on that backend in every simulation. The user's word of 2026-12-18 covers deciding it here. Nothing goes upstream but the issue which is there: no pull request is sent (the contributor agreement). What the reader found beside it in that backend (EM's own way for an interrupt of the PIC) is tried in a run before anything is said of it |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
