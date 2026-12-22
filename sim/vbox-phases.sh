@@ -808,7 +808,7 @@ phase_hdapos()
 # have the mark of the simulation in them (guest-init).  Two are set, with a
 # number left out between them, and both have to be there in the order of
 # their numbers.  Then eight which cannot fit into the table together: that VM
-# does not start and names the values it is about.
+# does not start and names the value which does not fit.
 phase_dmioem()
 {
     local key=VBoxInternal/Devices/efi/0/Config got long n
@@ -846,10 +846,10 @@ phase_dmioem()
         stage "$what" ok
         # The log has the names anyway, as it has all of the configuration, so
         # it is the words of the error which are looked for.
-        if grep -a -q 'DmiOEMString8.* or they are too long' "$SIM_WORK/startvm.out" "$VMDIR/Logs/VBox.log" 2> /dev/null; then
-            stage "it names the values it is about" ok
+        if grep -a -q 'DmiOEMString[1-8]. is not a string or does not fit' "$SIM_WORK/startvm.out" "$VMDIR/Logs/VBox.log" 2> /dev/null; then
+            stage "it names the value which does not fit" ok
         else
-            stage "it names the values it is about" FAILED
+            stage "it names the value which does not fit" FAILED
             diag
         fi
     fi
@@ -2555,7 +2555,14 @@ phase_hostplug()
 unsafe_refused()
 {
     local what="plugpci on a host which is set to hand out devices without interrupt remapping is refused"
-    local par=${UNSAFE_PAR:-/sys/module/iommufd/parameters/allow_unsafe_interrupts} out rc
+    local par=${UNSAFE_PAR:-} out rc p
+    # The setting of iommufd where the kernel has it, as the device looks at
+    # that one whoever serves the container; else the one of the type1 module.
+    for p in /sys/module/iommufd/parameters/allow_unsafe_interrupts \
+             /sys/module/vfio_iommu_type1/parameters/allow_unsafe_interrupts; do
+        [ -z "$par" ] && [ -w "$p" ] && par=$p
+    done
+    par=${par:-/sys/module/iommufd/parameters/allow_unsafe_interrupts}
     if ! grep -a -q 'AllowUnsafeInterrupts' "$VBOX_BIN/VBoxDD.so" 2> /dev/null; then
         stage "$what" skipped "the device of this build does not look at that setting"
         return
