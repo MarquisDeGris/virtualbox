@@ -191,7 +191,8 @@ kvm_counts_line()
     mount -t debugfs debugfs /sys/kernel/debug 2> /dev/null
     for d in /sys/kernel/debug/kvm/[0-9]*-[0-9]*; do
         [ -d "$d" ] || continue
-        for f in exits irq_exits irq_injections irq_window_exits halt_exits halt_wakeup io_exits mmio_exits signal_exits; do
+        for f in exits irq_exits irq_injections irq_window_exits halt_exits halt_wakeup io_exits mmio_exits signal_exits \
+                 pf_taken pf_fixed pf_guest pf_spurious tlb_flush invlpg insn_emulation; do
             [ -r "$d/$f" ] && printf '%s=%s ' "$f" "$(cat "$d/$f" 2> /dev/null)"
         done
         echo
@@ -241,11 +242,11 @@ diag_busy()
             | awk 'NR <= 40 { print "    | " substr($0, 1, 200) }'
     done
     echo "    ---- what KVM counts for the VM, and the same five seconds later:"
-    kvm_counts_line | awk '{ print "    | " substr($0, 1, 400) }'
+    kvm_counts_line | awk '{ print "    | " substr($0, 1, 600) }'
     VBM_TIMEOUT=60 vbm debugvm "$VM" statistics > "$SIM_WORK/stat-a.xml" 2> /dev/null
     sleep 5
     VBM_TIMEOUT=60 vbm debugvm "$VM" statistics > "$SIM_WORK/stat-b.xml" 2> /dev/null
-    kvm_counts_line | awk '{ print "    | " substr($0, 1, 400) }'
+    kvm_counts_line | awk '{ print "    | " substr($0, 1, 600) }'
     echo "    ---- the counters of the VM which moved in those five seconds, the fastest first:"
     perl "$SIMLIB/statdelta.pl" "$SIM_WORK/stat-a.xml" "$SIM_WORK/stat-b.xml" 30 2> /dev/null \
         | awk '{ print "    | " substr($0, 1, 200) }'

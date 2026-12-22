@@ -4718,7 +4718,10 @@ to 140 ms, which was when the process had ended (runs 438 to 444).
   timers of the VM are 8 seconds behind at the end (20 to 300 ms in
   the other phases of the part); the registers of the guest at
   power-off are in the kernel, in an interrupt handler which sets the
-  timer of the APIC; the log of the VM and the kernel of the simulated
+  timer of the APIC, and the task which was interrupted is a program
+  of the guest (its FS base is loaded; at the end of the phase before,
+  which passed, the processor is in the idle task, with none and with
+  interrupts on); the log of the VM and the kernel of the simulated
   host say nothing about it. What they do not tell is what kept the
   guest busy. The counters of the VM at power-off, held against the 13
   earlier runs of the phase whose logs of the VM are kept, say what it
@@ -4737,13 +4740,16 @@ to 140 ms, which was when the process had ended (runs 438 to 444).
   minutes: the exits for I/O ports and for device memory are those of
   one start (76,191 and 59,475, against 73,848 to 83,437 and 59,124 to
   60,793 in the earlier runs). What is left is a guest which computes
-  where nothing comes out to VirtualBox: in its own memory, with the
-  timer of its APIC (which the kernel of the simulated host serves
-  under this backend), or in the registers of the drive, which are
-  mapped into it; or a thread of the VM process which computes on its
-  own. A reader who had not written the code went through the INTx
-  path of the device, the bridge, the I/O APIC and the KVM backend of
-  upstream with these symptoms and found no cause. Two things in the
+  where nothing comes out to VirtualBox: a program of the guest, or
+  its kernel for one, in memory (the script of the guest starts two
+  programs in a pipe at that point, which count the lines of the
+  kernel log), the timer of its APIC (which the kernel of the
+  simulated host serves under this backend), or the registers of the
+  drive, which are mapped into it; or a thread of the VM process which
+  computes on its own. A reader who had not written the code went
+  through the INTx path of the device, the bridge, the I/O APIC and
+  the KVM backend of upstream with these symptoms and found no cause.
+  Two things in the
   KVM backend of upstream were read on the way, neither shown to
   matter here and neither tried in a run. KVM is told the routes of
   the I/O APIC only when the guest writes an entry as level triggered,
