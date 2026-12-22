@@ -763,7 +763,7 @@ void BIOSCALL int16_function(volatile kbd_regs_t r)
         }
         if (scan_code !=0 && ascii_code == 0xF0)
             ascii_code = 0;
-        else if (ascii_code == 0xE0)
+        else if (scan_code != 0 && ascii_code == 0xE0)
             ascii_code = 0;
         /* Keypad '/' and keypad Enter (0Dh, with Ctrl 0Ah) are in the buffer
          * with a scan code of E0h, which is what functions 10h and 11h give.
@@ -787,7 +787,7 @@ void BIOSCALL int16_function(volatile kbd_regs_t r)
         }
         if (scan_code !=0 && ascii_code == 0xF0)
             ascii_code = 0;
-        else if (ascii_code == 0xE0)
+        else if (scan_code != 0 && ascii_code == 0xE0)
             ascii_code = 0;
         else if (scan_code == 0xE0 && ascii_code == 0x2F)
             scan_code = 0x35;   /* As function 00h. */
