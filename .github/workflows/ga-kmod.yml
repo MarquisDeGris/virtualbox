@@ -1,0 +1,73 @@
+# Builds the kernel modules of the Guest Additions for Linux for the kernels
+# which distributions ship today, each in a container of that distribution.
+# See tools/ga-kmod.sh.  Nothing of VirtualBox itself is built, so a run takes
+# minutes.  One job, the guest systems one after the other: the time of the
+# run is the time of a runner, which is what the budget for runs counts
+# (STATUS.md, decision of 2026-12-14).
+name: ga-kmod
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag or commit of the source"
+        required: true
+        default: main
+      targets:
+        description: "Guest systems, with blanks. Empty: debian13 ubuntu2404 ubuntu2204hwe centos10 fedora. Also: debian12 ubuntu2404hwe ubuntu2204 alma10 alma9 alma8"
+        required: false
+        default: ""
+      strict:
+        description: "no (default) or yes. With yes the run fails if a module does not build or a guest system cannot be tried"
+        required: false
+        default: "no"
+      extra:
+        description: "Packages to install in addition, as target=package[,package] with blanks: for a kernel which is not the newest of its distribution (optional)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  kmod:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: false
+          fetch-depth: 1
+
+      - name: Check out the scripts
+        uses: actions/checkout@v4
+        with:
+          ref: meta
+          path: ci-meta
+          sparse-checkout: |
+            tools
+
+      - name: Export the module sources
+        run: |
+          git log -1 --format='%H %s'
+          sh src/VBox/Additions/linux/export_modules.sh --folder "$RUNNER_TEMP/kmod-src"
+          ls "$RUNNER_TEMP/kmod-src"
+          find "$RUNNER_TEMP/kmod-src" -type f | wc -l
+
+      - name: Build the modules
+        env:
+          GA_KMOD_STRICT: ${{ inputs.strict }}
+          GA_KMOD_EXTRA: ${{ inputs.extra }}
+          GA_KMOD_TARGETS: ${{ inputs.targets }}
+        run: bash ci-meta/tools/ga-kmod.sh "$RUNNER_TEMP/kmod-src" "$GITHUB_WORKSPACE/kmod-out" $GA_KMOD_TARGETS
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kmod-logs
+          path: kmod-out/
+          if-no-files-found: ignore
+          retention-days: 14
