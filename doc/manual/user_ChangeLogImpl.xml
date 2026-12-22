@@ -94,6 +94,12 @@ Rules for adding a changelog entry to make them look more uniform:
     <itemizedlist>
 
       <listitem>
+        <para>Graphics: Fixed Direct3D timestamp queries returning the result of their
+          first use when a guest uses a query again, with the VBoxSVGA and VMSVGA
+          graphics controllers and 3D acceleration</para>
+      </listitem>
+
+      <listitem>
         <para>NAT: Fixed ICMP traceroute missing intermediate hops when using
           NAT networking</para>
       </listitem>

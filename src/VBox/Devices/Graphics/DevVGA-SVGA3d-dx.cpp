@@ -1365,6 +1365,13 @@ static int dxEndQuery(PVGASTATECC pThisCC, PVMSVGA3DDXCONTEXT pDXContext, SVGA3d
     PVMSVGAR3STATE const pSvgaR3State = pThisCC->svga.pSvgaR3State;
 
     int rc = VINF_SUCCESS;
+
+    /* A timestamp query has no Begin: it is the End which issues it, each time the guest
+     * uses the query.  So one which has finished is issued anew, like one which is new. */
+    if (   pEntry->type == SVGA3D_QUERYTYPE_TIMESTAMP
+        && pEntry->state == SVGADX_QDSTATE_FINISHED)
+        pEntry->state = SVGADX_QDSTATE_IDLE;
+
     if (pEntry->state == SVGADX_QDSTATE_ACTIVE || pEntry->state == SVGADX_QDSTATE_IDLE)
     {
         uint32_t u32QueryState;
