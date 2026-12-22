@@ -4678,9 +4678,17 @@ to 140 ms, which was when the process had ended (runs 438 to 444).
   report was not read again: one condition, texts and two additions to
   the tests. Built and tested on each line on 2026-12-22 (runs 492,
   494 and 495): the testcase has 75 tests and four random ones with
-  it, and all pass. The branches with the KVM backend get it when the
-  simulation has run with it; its stage for the refusal has not been
-  through a run yet. What the check leaves open, as its texts say: a
+  it, and all pass. The branch for 7.2 with the KVM backend has it
+  since the simulation ran with it (run 496, `53af654e`: 249 stages,
+  none failed, none left out). That run had the stage for the refusal
+  for the first time: with the parameter of iommufd on for one
+  `plugpci`, the device is refused, `VBoxManage` names the parameter,
+  the log of the VM names the file, and the slot stays empty. The
+  branch for 7.1 with the KVM backend gets the check after its
+  simulation. The parameter of `vfio_iommu_type1` and the legacy
+  interface as a whole have not met a real kernel yet: the simulation
+  has a phase for them since 2026-12-22 (`legacy`), whose first run is
+  run 497. What the check leaves open, as its texts say: a
   parameter which goes on and off again between the two looks, and a
   process of the VM which is shown only a part of `/sys/module`. See
   the rows of 2026-12-21 and 2026-12-22 in Decisions.
@@ -7616,6 +7624,11 @@ a virtual machine.
 | 489 | `scratch/up7224p-71` @ `01d2f4e2` | tests | passed | 16 minutes, Intel Xeon Platinum 8370C. The 7.1 line with the eleven changes of release 7.2.24 which have code there and with the six commits of the change to the port: it builds, the testcase of the device passes with its 76, the testcases of the tree pass as in run 486, no warning for the files of this work. The first run with the lines of meta `3c2ce01`: `DevVGA-SVGA3d.cpp`, which a build without a user interface leaves out, compiles when it is compiled alone with the 3D part switched on, without a warning which names it (a thing which is tried). `pci-passthrough-hotplug-7.1` was moved to this head after it |
 | 490 | `scratch/up7224-72` @ `3ac1f36b` | tests | passed | 12 minutes, AMD EPYC 9V45. The 7.2 line with upstream's release 7.2.24 merged and with the change to the port, built from nothing as the fork's copy of `VBox-7.2` had moved: 76 pass, the testcases of the tree which count pass, no warning for the files of this work, and the one file of the 3D part compiles alone. `pci-passthrough-hotplug-7.2` was moved to this head after it |
 | 491 | `scratch/up7224-v1` @ `dab7c2a3` | tests | passed | 16 minutes, Intel Xeon Platinum 8573C. The development line with upstream's `main` of 2026-12-15 merged and with the change to the port: 76 pass, the testcases of the tree which count pass (`tstRTInlineAsm` as a whole reports an error and does not count, as on runners before, and its part "Math" passes), no warning for the files of this work, the one file of the 3D part compiles alone. `pci-passthrough-hotplug-v1` and the fork's copy of `main` were moved after it |
+| 492 | `scratch/unsafeirq-72` @ `ffc174db` | tests | passed | 13 minutes, AMD EPYC 9V74. The 7.2 line with the commit which makes the device look at the host's setting for interrupt remapping: 79 pass (75 tests and four random ones), the three new ones among them, the testcases of the tree which count pass, no warning for the files of this work. `pci-passthrough-hotplug-7.2` was moved to this head |
+| 493 | `fix/vmsvga-timestamp-query-reuse` @ `8123f865` | tests | passed | 14 minutes, AMD EPYC 9V45. Nothing of the passthrough work: the change for report 1055 on `main`. The changed file of the 3D part compiles alone with the switches of that part, without a warning; the testcases of the tree which count pass. Merge request #16 of the fork came of it |
+| 494 | `scratch/unsafeirq-v1` @ `67b9f7f8` | tests | passed | 22 minutes, AMD EPYC 7763. The development line with the same commit: 79 pass, the testcases of the tree which count pass, no warning for the files of this work. `pci-passthrough-hotplug-v1` was moved to this head |
+| 495 | `scratch/unsafeirq-71` @ `9906df62` | tests | passed | 14 minutes, Intel Xeon 6975P-C. The 7.1 line with the same commit: 79 pass, the testcases of the tree which count pass (`tstRTInlineAsm` reports an error and does not count, as before), no warning for the files of this work. `pci-passthrough-hotplug-7.1` was moved to this head |
+| 496 | `scratch/unsafeirq-72kvm` @ `53af654e` | sim with the parts simhost and errhost, not strict | passed | 53 minutes, AMD EPYC 9V74. The 7.2 line with the KVM backend and the device check merged in: 249 stages, none failed, none left out. The first run of the stage which switches `allow_unsafe_interrupts` of iommufd on for one `plugpci` with the slot empty: it is refused, `VBoxManage` names the parameter, the log of the VM names the file, the slot stays empty; every other phase ran with the check in the device and the parameter off. `pci-passthrough-hotplug-7.2-kvm` was moved to this head |
 
 
 Since 2026-12-12 GitHub refuses to start a run of the workflow, with
