@@ -5516,6 +5516,7 @@ is for VMs without a card of their own.
 | 1066 and 522 (bug reports of other reporters) | after `VirtualBox-*.run uninstall` the MIME database of the host is for root alone to read and a desktop finds the type of no file | the cause in report 1066 was read against the tree and the released file on 2026-12-22 and is as told; the change the reporter proposes, and one more line of the same script, as merge request [#17](https://github.com/MarquisDeGris/virtualbox/pull/17); a comment on each report (the two are the same, which neither said); not run, see "Report 1066" below |
 | 1064, 1065 (bug reports of another reporter) | the installer for Windows sets file associations where it was told not to, and takes `.vhd` away from Windows for good | looked at on 2026-12-22, not taken up: the installer for Windows is not built here, so a change to it could not even be built, let alone tried |
 | 1067 (a bug report of another reporter) | in a boot menu the Enter key of the numeric keypad ends the countdown and starts nothing | the cause was read from the BIOS on 2026-12-22, see "Report 1067" below; the simulation has a phase which sends the key to GRUB (`kpenter`, asked for by name), to run on 2026-12-23 on a tree without the change; a comment on the report after that run; the change is the branch `fix/bios-keypad-enter` (the C source only, local, not built), whose listings take a run with the 16-bit compiler, which the workflow can fetch since 2026-12-22 (no such run yet) |
+| 974, 1000, 1043 (bug reports of other reporters) | the kernel modules of the Guest Additions do not build any more after a kernel update of the guest: Ubuntu 22.04 (HWE) and 24.04 with 6.8.0-149, Debian 13 with 6.12.117, CentOS Stream 10 with 6.12.0-284 | the causes looked up on 2026-12-22 (changes of kernel 6.19 in older kernels), see "Reports 974, 1000 and 1043" below; branch `fix/ga-kmod-distro-kernels` with three commits, local, not built; a workflow which builds the modules for the kernels of distributions (`ga-kmod`), first runs on 2026-12-23 |
 | 772, 606, 675 | JSON from the commands which have `--machinereadable`; more settings for the unattended installation of Debian; LZ4 for saved states | read on 2026-12-21, not taken up. The first is the output of `VBoxManage showvminfo` and its like made a second time, in several hundred places, to be of use (lists of adapters and folders, not the flat names of today). The second is asked of the wizard of the graphical user interface. The third changes the format of saved states, which every VM with a state depends on, for a gain nobody measured |
 | 502 | more written down about how to write a debugger plug-in and how to add something which is called by a name | a text in the header, merge request [#15](https://github.com/MarquisDeGris/virtualbox/pull/15) since 2026-12-21 (branch `doc/dbgf-plug-in`, one commit on `main`, `78be48e0`): the Doxygen group of the plug-in interface in `include/VBox/vmm/dbgf.h` says how the module is named, what its entry point is called with, what it can register (info handlers, guest OS diggers), that the commands of the console are not part of the interface, and how a plug-in is found and loaded. A comment only; checked by reading the code it tells of, no plug-in was written and loaded |
 | 183 (reported as a bug) | more than seven USB devices of the host in a VM | a text for the manual, merge request [#14](https://github.com/MarquisDeGris/virtualbox/pull/14) since 2026-12-21 (branch `doc/usb-port-count`, one commit on `main`, `4072dc27`): a section "Number of USB Ports" in "USB Settings". Each USB device takes a port of a virtual controller, the USB tablet as well; the xHCI controller has 8 ports for USB 1.1 and 2.0 devices and 6 for USB 3.0, and the numbers are configuration values (`USB2Ports`, `USB3Ports`, up to 32 together), which a developer of upstream gave in the report and the manual did not have. Checked by reading the three controllers and the USB part of the VMM; no VM was started with more ports. What the report also tells of, filters which do not take their device at the start of the VM, is not looked into |
@@ -5959,6 +5960,75 @@ key of the main block. A tree without the change has the outcome told
 and not counted. To run on 2026-12-23 with the run which fetches the
 build. The report gets a comment with the cause after that run, not
 before: what a comment says in public should have been seen once.
+
+**Reports 974, 1000 and 1043** (branch `fix/ga-kmod-distro-kernels`,
+three commits on `main` @ `9bdaee97`, local, not pushed, not built).
+Three reports of other reporters with the same shape: after an update
+of the kernel of the guest the kernel modules of the Guest Additions do
+not build any more. 974: Ubuntu 22.04 with the HWE kernel and 24.04,
+kernels 6.8.0-149 and -155, "implicit declaration of function
+'drm_fb_helper_alloc_info'" in `vbox_fb.c`. 1000: Debian 13 with
+6.12.117, "too few arguments to function
+'drm_fb_helper_restore_fbdev_mode_unlocked'" in `vbox_main.c`. 1043:
+CentOS Stream 10 with 6.12.0-284 and later, modpost refuses
+`__flush_tlb_all` as a symbol for KVM alone. None of them has an
+answer of the project; 1000 has a comment of someone who repaired it
+for himself, 1043 has comments with a change of the version tests.
+
+All three are changes of kernel 6.19 which came into older kernels,
+and the sources test for 6.19. What was looked up on 2026-12-22:
+
+- `include/drm/drm_fb_helper.h` of the stable tree at kernel.org,
+  release by release (a small script which halves the range):
+  `drm_fb_helper_alloc_info()` is gone from 6.18.44, from 6.12.103
+  (which `vbox_fb.c` of `main` knows) and from 6.6.151; the second
+  parameter of `drm_fb_helper_restore_fbdev_mode_unlocked()` is there
+  from 6.18.55 and from 6.12.112 and not in 6.6 up to 6.6.166. The
+  heads of 6.1 and 5.15 have neither. The other things which the
+  sources tie to 6.19 (`ttm_bo_fini`, the pool flag of TTM, the export
+  of `__flush_tlb_all`) are not in 6.18.70, 6.12.123 or 6.6.166.
+- The changelog of Ubuntu's package `linux` for 24.04 (6.8.0-163): the
+  change which removes `drm_fb_helper_alloc_info()` ("Allocate and
+  release fb_info in single place") is listed under 6.8.0-148; the one
+  with the second parameter is not in it.
+- Not looked up, taken from the comments of report 1043: that the
+  kernels of CentOS Stream 10 from -284 on call themselves RHEL 10.4.
+  And not looked up: the version code of Ubuntu's 6.8 kernel, which
+  the macro for Ubuntu compares with (taken as 6.8.12 in the commit).
+  The first run prints both.
+
+The commits: (1) `vbox_fb.c` takes the `fb_info` from the helper also
+for 6.18 from .44, 6.6 from .151 and Ubuntu's 6.8 from -148 up to
+numbers below 1000 (Ubuntu's kernels for clouds and OEM machines count
+from 1000 with numbers of their own, which do not tell whether the
+change is in; they stay as they were, which for those which have the
+change is the build error of today and for the others the working
+driver of today); (2) `vbox_main.c` passes the second argument also for
+6.18 from .55 and 6.12 from .112; (3) the eight tests for 6.19 around
+the pointer to `__flush_tlb_all` in the runtime for kernel modules
+(`initterm-r0drv-linux.c`, `memobj-r0drv-linux.c`,
+`the-linux-kernel.h`) take the kernels of RHEL 10.4 and later too, as
+report 1043 proposes. The third is in files which the modules of the
+host use as well.
+
+To see it built there is a workflow of its own, `ga-kmod`
+(`tools/ga-kmod.sh`): it exports the sources of the three modules from
+a tree (`export_modules.sh`, as the tree has it) and builds them in a
+container of each distribution with the headers of its kernel and the
+compiler the kernel names: Debian 13, Ubuntu 24.04, Ubuntu 22.04 with
+the HWE kernel, CentOS Stream 10 and Fedora by default; Debian 12,
+AlmaLinux 8 to 10, openSUSE and more by name; and `kernel-<version>`
+for a release of kernel.org with `defconfig`, which is a check of the
+compiling alone and is there for the stable series no distribution of
+the list ships (6.6). No kernel is started and no module loaded. From
+kernel 7 on the video module is left out, as the makefile above the
+modules does. A run is one job and takes minutes; it counts against
+the budget for runs like the others (`ci-budget.pl` counts both
+workflows since this day). Planned for 2026-12-23: one run on `main`
+(the three reports as they are, and the two facts above), then the
+branch pushed and one run on it with `strict`, then a merge request in
+the fork and a short comment on each of the three reports with what
+the runs showed.
 
 **Report 1066** (`fix/linux-uninstall-mime-umask` @ `e8afe6bb`, two
 commits on `main` @ `9bdaee97`, merge request #17; not run). A report
@@ -7462,6 +7532,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-22 | Report 1067 of upstream (the Enter key of the numeric keypad in a boot menu): the cause is read and written down, the simulation gets a phase which shows it (`kpenter`), the comment on the report waits for that run, and the change waits for a build with the 16-bit compiler | The cause fits the report in every part and rests on three sources, but nothing here has seen it, and the frontend of the reporter could send something other than the scan codes assumed; one phase in a run which is made anyway settles that. The change itself is three lines, and it is no change unless the generated listings of the BIOS are made anew, which the builds of this work cannot do yet; a commit of `keyboard.c` alone would break the check of every build which can |
 | 2026-12-22 | The work does not stop for want of planned work or of runs: when the list is empty or the runs of the day are used, it goes on with what advances VirtualBox as a whole. In this order: reading the code a guest reaches for defects (kept private, as the rules of upstream ask), reports and requests of the tracker, then what else is useful and can be checked. The timer of the session fires every hour, where it was every five | The user's word of 2026-12-22: go on until a limit ends it, and where nothing is planned, advance VirtualBox as a whole. It lifts none of the rules: no real name, nothing installed on the machine the work is done on, the budget of runner hours, nothing about a possible vulnerability in public text, and only what can be reproduced is reported upstream |
 | 2026-12-22 | A run can build the BIOS of a VM from its C sources: with `VBOX_WITH_OPEN_WATCOM=1` among the arguments for kmk the workflow fetches Open Watcom 1.9, builds with it, has the listings of the BIOS written anew and keeps them with the logs. The change for report 1067 is a commit on the branch `fix/bios-keypad-enter` (local), and one run with the compiler and the phase `kpenter` is to build it, test it and make its listings (2026-12-25 or later, by the budget) | A change of the BIOS is no change for a build without the compiler unless the listings come with it, and nothing here could make them. The tree is for Open Watcom 1.9, which its project offers as a release file; it is fetched inside the run only. The file is not held to a hash before its first run, which prints the hash; that follows. A build with the compiler does not save its output for the builds which reuse output. What STATUS said on the same day about a check of the listings in a build with the compiler was wrong and is corrected in the section |
+| 2026-12-22 | The reports about kernel modules of the Guest Additions which do not build after a kernel update of the guest (974, 1000, 1043 of upstream) are taken up, with a workflow of its own which builds the modules for the kernels of the distributions in containers (`ga-kmod`). Its runs count against the same budget. Where a version number cannot tell whether a kernel has a change (Ubuntu's kernels with numbers of their own) the code stays as it was (decided here, provisional) | Many guests are hit by each of them, the causes are known from the kernel's own history, and nobody of the project has answered. A build of VirtualBox does not show them: the modules are built in the guest, for its kernel. A wrong guess for a kernel without the change would be a driver which takes a null pointer when it starts, which is worse than a module which is not built. |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |

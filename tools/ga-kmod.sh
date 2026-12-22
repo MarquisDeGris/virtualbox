@@ -10,7 +10,11 @@
 #
 # The sources are what src/VBox/Additions/linux/export_modules.sh --folder
 # writes.  A target is a name from target_def below; without targets those of
-# DEFAULT are taken.  GA_KMOD_EXTRA has packages to install in addition, as
+# DEFAULT are taken.  A target kernel-<version>, such as kernel-6.6.166, is
+# that release of kernel.org, configured with defconfig and prepared for
+# modules: the modules are compiled for it, and as it has no list of the
+# symbols of a built kernel, what they use of the kernel is not checked.
+# GA_KMOD_EXTRA has packages to install in addition, as
 # words of the form target=package[,package]: for a kernel which is not the
 # newest of its distribution.  The modules are built for every kernel whose
 # headers are there after the install.
@@ -39,6 +43,10 @@ target_def()
         alma9)         IMAGE=almalinux:9;     KIND=dnf; PKGS="kernel-devel" ;;
         alma8)         IMAGE=almalinux:8;     KIND=dnf; PKGS="kernel-devel" ;;
         fedora)        IMAGE=fedora:latest;   KIND=dnf; PKGS="kernel-devel" ;;
+        leap156)       IMAGE=opensuse/leap:15.6;    KIND=zypper; PKGS="kernel-default-devel" ;;
+        leap160)       IMAGE=opensuse/leap:16.0;    KIND=zypper; PKGS="kernel-default-devel" ;;
+        tumbleweed)    IMAGE=opensuse/tumbleweed;   KIND=zypper; PKGS="kernel-default-devel" ;;
+        kernel-[0-9]*.[0-9]*) IMAGE=debian:trixie;  KIND=vanilla; PKGS="${1#kernel-}" ;;
         *) return 1 ;;
     esac
 }
@@ -59,13 +67,37 @@ mkdir -p "$OUT"
 cat > "$OUT/inner.sh" << 'INNER'
 #!/bin/sh
 kind=$1; shift
+
+# Releases of kernel.org by their versions, ready for the build of modules.
+vanilla()
+{
+    for v in "$@"; do
+        d=/usr/src/vanilla/$v
+        mkdir -p "$d" || return 1
+        curl -sS -L --fail --retry 3 -o /tmp/linux.tar.xz \
+            "https://cdn.kernel.org/pub/linux/kernel/v${v%%.*}.x/linux-$v.tar.xz" || return 1
+        tar -xJf /tmp/linux.tar.xz -C "$d" --strip-components=1 || return 1
+        rm -f /tmp/linux.tar.xz
+        make -C "$d" -s defconfig || return 1
+        make -C "$d" -s -j"$(nproc)" modules_prepare || return 1
+    done
+}
+
 case "$kind" in
+    vanilla)
+        export DEBIAN_FRONTEND=noninteractive
+        { apt-get update -q && apt-get install -y -q --no-install-recommends make gcc libc6-dev flex bison bc \
+              libelf-dev libssl-dev xz-utils curl ca-certificates && vanilla "$@"; } > /out/install.log 2>&1
+        ;;
     apt)
         export DEBIAN_FRONTEND=noninteractive
         { apt-get update -q && apt-get install -y -q --no-install-recommends make gcc libc6-dev "$@"; } > /out/install.log 2>&1
         ;;
     dnf)
         dnf -y -q install make gcc elfutils-libelf-devel "$@" > /out/install.log 2>&1
+        ;;
+    zypper)
+        zypper -n -q install make gcc libelf-devel "$@" > /out/install.log 2>&1
         ;;
     *)
         echo "unknown kind $kind" > /out/install.log; false
@@ -78,7 +110,7 @@ if [ $? != 0 ]; then
 fi
 n=0
 seen=
-for kdir in /lib/modules/*/build /usr/src/kernels/*; do
+for kdir in /lib/modules/*/build /usr/src/kernels/* /usr/src/vanilla/*; do
     [ -e "$kdir/Makefile" ] || continue
     case "$kdir" in
         */build) kver=${kdir%/build}; kver=${kver##*/} ;;
@@ -88,12 +120,16 @@ for kdir in /lib/modules/*/build /usr/src/kernels/*; do
     case " $seen " in *" $kver "*) continue ;; esac
     seen="$seen $kver"
     n=$((n + 1))
-    echo "KERNEL $kver at $kdir, $(gcc --version | head -n 1)"
+    # The compiler the kernel was built with, if it is there by that name
+    # (Ubuntu's HWE kernels are built with a newer one than the default).
+    cc=$(grep -s '^CONFIG_CC_VERSION_TEXT=' "$kdir/.config" | awk -F'"' '{ print $2 }' | awk '{ print $1 }')
+    command -v "$cc" > /dev/null 2>&1 || cc=gcc
+    echo "KERNEL $kver at $kdir, $cc: $($cc --version | head -n 1)"
     # What the version tests of the sources go by.
     for f in "$kdir/include/generated/uapi/linux/version.h" "$kdir/include/generated/utsrelease.h"; do
         [ -e "$f" ] && grep -E 'define +(LINUX_VERSION_CODE|RHEL_MAJOR|RHEL_MINOR|RHEL_RELEASE|UTS_UBUNTU_RELEASE_ABI|UTS_RELEASE) ' "$f" | while read -r line; do echo "FACT $kver $line"; done
     done
-    grep -E '^CONFIG_SUSE_(VERSION|PATCHLEVEL)=' "$kdir/.config" 2> /dev/null | while read -r line; do echo "FACT $kver $line"; done
+    grep -E '^CONFIG_(SUSE_VERSION|SUSE_PATCHLEVEL|DRM_FBDEV_EMULATION)=' "$kdir/.config" 2> /dev/null | while read -r line; do echo "FACT $kver $line"; done
     # Two functions of the kernel which stable and distribution kernels have
     # changed under an old version number.
     for inc in "$kdir/include" "$kdir/source/include" "/lib/modules/$kver/source/include"; do
@@ -107,13 +143,19 @@ for kdir in /lib/modules/*/build /usr/src/kernels/*; do
     cp -r /src "$work"
     for m in vboxguest vboxsf vboxvideo; do
         [ -d "$work/$m" ] || continue
+        # As the Makefile above the modules does it: from kernel 7 on the
+        # video module is left to the kernel's own driver.
+        if [ "$m" = vboxvideo ] && [ "${kver%%.*}" -ge 7 ] 2> /dev/null; then
+            echo "RESULT $kver $m left-out"
+            continue
+        fi
         extra=
         if [ "$m" = vboxsf ] && [ -f "$work/vboxguest/Module.symvers" ]; then
             cp "$work/vboxguest/Module.symvers" "$work/vboxsf/"
             extra="KBUILD_EXTRA_SYMBOLS=$work/vboxsf/Module.symvers"
         fi
         log="/out/$kver-$m.log"
-        if make -C "$work/$m" -j"$(nproc)" KERN_VER="$kver" KERN_DIR="$kdir" $extra > "$log" 2>&1 && [ -f "$work/$m/$m.ko" ]; then
+        if make -C "$work/$m" -j"$(nproc)" CC="$cc" KERN_VER="$kver" KERN_DIR="$kdir" $extra > "$log" 2>&1 && [ -f "$work/$m/$m.ko" ]; then
             echo "RESULT $kver $m ok"
         else
             echo "RESULT $kver $m FAILED"

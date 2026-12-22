@@ -14,7 +14,7 @@ on:
         required: true
         default: main
       targets:
-        description: "Guest systems, with blanks. Empty: debian13 ubuntu2404 ubuntu2204hwe centos10 fedora. Also: debian12 ubuntu2404hwe ubuntu2204 alma10 alma9 alma8"
+        description: "Guest systems, with blanks. Empty: debian13 ubuntu2404 ubuntu2204hwe centos10 fedora. Also: debian12 ubuntu2404hwe ubuntu2204 alma10 alma9 alma8 leap156 leap160 tumbleweed, and kernel-<version> for a release of kernel.org (compile check)"
         required: false
         default: ""
       strict:
