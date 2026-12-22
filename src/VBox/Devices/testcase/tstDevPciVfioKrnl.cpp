@@ -131,6 +131,9 @@ typedef struct TSTVFIODEV
     int                 aiIrqFdsUser0[TSTVFIO_IRQ_INDEX_COUNT];
     /** Number of open file descriptors referring to this function. */
     uint32_t            cOpens;
+    /** Number of times the function was opened since it was added, be it closed
+     * again or not. */
+    uint32_t            cOpensTotal;
     /** Number of resets requested. */
     uint32_t            cResets;
     /** Number of resets of the bus the function is on. */
@@ -257,6 +260,45 @@ typedef struct TSTVFIOKRNL
     uint32_t            idIoasNext;
     /** Whether only the legacy interface is there: no IOMMUFD, no device nodes. */
     bool                fLegacy;
+    /** What sysfs has of the parameter allow_unsafe_interrupts of the module
+     * vfio_iommu_type1: -1 for no such file, which is no such module, 0 for off,
+     * 1 for on, 2 for a file which cannot be opened and 3 for one which has
+     * something else than the kernel writes.  The fake kernel itself goes by a
+     * parameter which is off with the last two. */
+    int                 iUnsafeIrqsType1;
+    /** The same of the module iommufd. */
+    int                 iUnsafeIrqsIommufd;
+    /** Whether the host has no interrupt remapping for the functions.  The kernel
+     * refuses to bring a function together with an I/O address space then, unless
+     * the parameter of the module which does that is on at the moment the module
+     * looks: vfio_iommu_type1 when the group gets its IOMMU, iommufd each time a
+     * function is bound to it or handed out by a container it serves. */
+    bool                fNoIrqRemapping;
+    /** Number of times a function was handed out without interrupt remapping in
+     * front of it. */
+    uint32_t            cUnsafeHandOuts;
+    /** Number of times the group got its IOMMU (legacy interface). */
+    uint32_t            cIommuSets;
+    /** Whether iommufd serves the container of the legacy interface also where the
+     * module vfio_iommu_type1 is there: a container which is not the kernel's own
+     * node for that interface but one of iommufd.  Without this it is iommufd
+     * where the other module is not there. */
+    bool                fContainerIommufd;
+    /** Whether the parameter of the module vfio_iommu_type1 goes on when the group
+     * is put into the container: a parameter which is switched on while a VM is
+     * built, after the VM has looked at it and before the kernel does. */
+    bool                fUnsafeIrqsType1OnAtSetContainer;
+    /** Whether the group got its IOMMU from the module vfio_iommu_type1 without
+     * interrupt remapping.  What that module hands out after that is without. */
+    bool                fGroupAttachedUnsafe;
+    /** Whether it is iommufd which serves the container the group is in, as it
+     * was when the group was put into it: what the files of sysfs become later
+     * does not change who serves. */
+    bool                fContainerServedByIommufd;
+    /** Whether the parameter of the module iommufd goes on at the moment a
+     * function is handed out or bound: a parameter which is switched on after a
+     * VM has looked at it and before the kernel does. */
+    bool                fUnsafeIrqsIommufdOnAtHandOut;
     /** Whether the group is in the container (legacy interface). */
     bool                fGroupInContainer;
     /** Whether the IOMMU type of the container is set (legacy interface). */
@@ -475,6 +517,7 @@ static void tstVfioKrnlDevIntxFire(PTSTVFIODEV pDev)
  */
 static void tstVfioKrnlDevOpened(PTSTVFIODEV pDev)
 {
+    pDev->cOpensTotal++;
     if (pDev->cOpens++ == 0)
     {
         ssize_t const cbRead = __real_pread(pDev->iFdBacking, pDev->abBarsAtOpen, sizeof(pDev->abBarsAtOpen),
@@ -647,6 +690,20 @@ static int tstVfioKrnlIommuIoctl(unsigned long uReq, void *pvArg)
 
 
 /**
+ * Returns whether it is the module iommufd which serves the container of the
+ * legacy interface the group is in.  That was settled when the group was put
+ * into the container: iommufd where the module vfio_iommu_type1 was not there
+ * then, and where the test says so, see tstVfioKrnlSetContainerIommufd().
+ *
+ * @returns Whether iommufd serves the container.
+ */
+static bool tstVfioKrnlContainerIsIommufd(void)
+{
+    return g_Krnl.fContainerServedByIommufd;
+}
+
+
+/**
  * Handles an ioctl on the container (legacy interface).
  *
  * @returns The result of the request, -1 with errno set on failure.
@@ -668,7 +725,18 @@ static int tstVfioKrnlContainerIoctl(unsigned long uReq, void *pvArg)
                 || !g_Krnl.fGroupInContainer
                 || g_Krnl.fContainerIommuSet)
                 return errno = EINVAL, -1;
+            /* The module vfio_iommu_type1 looks for interrupt remapping here, this once, and
+               goes by what its parameter is now.  Where iommufd serves the container, that
+               looks when a function is handed out. */
+            if (   g_Krnl.fNoIrqRemapping
+                && !tstVfioKrnlContainerIsIommufd())
+            {
+                if (g_Krnl.iUnsafeIrqsType1 != 1)
+                    return errno = EPERM, -1;
+                g_Krnl.fGroupAttachedUnsafe = true;
+            }
             g_Krnl.fContainerIommuSet = true;
+            g_Krnl.cIommuSets++;
             return 0;
 
         case VFIO_IOMMU_MAP_DMA:
@@ -763,7 +831,10 @@ static int tstVfioKrnlGroupIoctl(unsigned long uReq, void *pvArg)
                 return errno = EBADF, -1;
             if (g_Krnl.fGroupInContainer)
                 return errno = EINVAL, -1;
-            g_Krnl.fGroupInContainer = true;
+            g_Krnl.fGroupInContainer         = true;
+            g_Krnl.fContainerServedByIommufd = g_Krnl.iUnsafeIrqsType1 == -1 || g_Krnl.fContainerIommufd;
+            if (g_Krnl.fUnsafeIrqsType1OnAtSetContainer)
+                g_Krnl.iUnsafeIrqsType1 = 1;
             return 0;
         }
 
@@ -772,6 +843,15 @@ static int tstVfioKrnlGroupIoctl(unsigned long uReq, void *pvArg)
             /* The functions are only handed out once the group is behind an IOMMU. */
             if (!g_Krnl.fGroupInContainer || !g_Krnl.fContainerIommuSet)
                 return errno = EINVAL, -1;
+            if (g_Krnl.fUnsafeIrqsIommufdOnAtHandOut)
+                g_Krnl.iUnsafeIrqsIommufd = 1;
+            /* The module iommufd, where it serves the container, looks for interrupt
+               remapping each time and goes by what its parameter is now. */
+            bool const fIommufd = tstVfioKrnlContainerIsIommufd();
+            if (   g_Krnl.fNoIrqRemapping
+                && fIommufd
+                && g_Krnl.iUnsafeIrqsIommufd != 1)
+                return errno = EPERM, -1;
             const char *pszName = (const char *)pvArg;
             for (uint32_t i = 0; i < g_Krnl.cDevs; i++)
                 if (!strcmp(pszName, g_Krnl.aDevs[i].Cfg.szNode))
@@ -790,6 +870,8 @@ static int tstVfioKrnlGroupIoctl(unsigned long uReq, void *pvArg)
                     tstVfioKrnlDevOpened(pDev);
                     pDev->fBound       = true;
                     pDev->fGroupDevice = true;
+                    if (fIommufd ? g_Krnl.fNoIrqRemapping : g_Krnl.fGroupAttachedUnsafe)
+                        g_Krnl.cUnsafeHandOuts++;
                     return iFd;
                 }
             return errno = ENODEV, -1;
@@ -1004,6 +1086,16 @@ static int tstVfioKrnlDevIoctl(PTSTVFIODEV pDev, unsigned long uReq, void *pvArg
             return errno = EINVAL, -1;
         if (!pFdIommu || pFdIommu->enmType != TSTVFIOFDTYPE_IOMMU)
             return errno = EBADF, -1;
+        if (g_Krnl.fUnsafeIrqsIommufdOnAtHandOut)
+            g_Krnl.iUnsafeIrqsIommufd = 1;
+        /* The module iommufd looks for interrupt remapping here, each time, and goes by
+           what its parameter is now. */
+        if (g_Krnl.fNoIrqRemapping)
+        {
+            if (g_Krnl.iUnsafeIrqsIommufd != 1)
+                return errno = EPERM, -1;
+            g_Krnl.cUnsafeHandOuts++;
+        }
         pDev->fBound     = true;
         pBind->out_devid = (uint32_t)(pDev - &g_Krnl.aDevs[0]) + 1;
         return 0;
@@ -1184,6 +1276,45 @@ static int tstVfioKrnlOpenSysfs(const char *pszPath, bool fClass, int fFlags)
 
 
 /**
+ * Opens what sysfs has of a kernel module: the parameter
+ * allow_unsafe_interrupts of the two modules which bring a device together
+ * with an I/O address space, as far as the test has them there, see
+ * tstVfioKrnlSetUnsafeInterrupts().  The file reads as the kernel writes it.
+ *
+ * @returns File descriptor, -1 with errno set if there is no such file.
+ * @param   pszPath             The path below /sys/module.
+ * @param   fFlags              The open flags, O_CLOEXEC is honoured.
+ */
+static int tstVfioKrnlOpenSysfsModule(const char *pszPath, int fFlags)
+{
+    int iState = -1;
+    RTCritSectEnter(&g_Krnl.CritSect);
+    if (!strcmp(pszPath, "vfio_iommu_type1/parameters/allow_unsafe_interrupts"))
+        iState = g_Krnl.iUnsafeIrqsType1;
+    else if (!strcmp(pszPath, "iommufd/parameters/allow_unsafe_interrupts"))
+        iState = g_Krnl.iUnsafeIrqsIommufd;
+    RTCritSectLeave(&g_Krnl.CritSect);
+    if (iState < 0)
+        return errno = ENOENT, -1;
+    if (iState == 2)
+        return errno = EACCES, -1;
+
+    int const iFd = tstVfioKrnlMemFdCreate();
+    if (iFd == -1)
+        return -1;
+    if (   __real_pwrite(iFd, iState == 1 ? "Y\n" : iState == 0 ? "N\n" : "?\n", 2, 0) != 2
+        || (   (fFlags & O_CLOEXEC)
+            && fcntl(iFd, F_SETFD, FD_CLOEXEC) == -1))
+    {
+        int const iErrno = errno;
+        __real_close(iFd);
+        return errno = iErrno, -1;
+    }
+    return iFd;
+}
+
+
+/**
  * Opens a node of the fake kernel.
  *
  * @returns File descriptor, -1 with errno set on failure, -2 if the path is not ours.
@@ -1202,6 +1333,11 @@ static int tstVfioKrnlOpen(const char *pszPath, int fFlags)
         return tstVfioKrnlOpenSysfs(&pszPath[sizeof(s_szSysfsClass) - 1], true /*fClass*/, fFlags);
     if (!strncmp(pszPath, s_szSysfsBus, sizeof(s_szSysfsBus) - 1))
         return tstVfioKrnlOpenSysfs(&pszPath[sizeof(s_szSysfsBus) - 1], false /*fClass*/, fFlags);
+
+    /* Nor is anything of the kernel modules. */
+    static const char s_szSysfsModule[] = "/sys/module/";
+    if (!strncmp(pszPath, s_szSysfsModule, sizeof(s_szSysfsModule) - 1))
+        return tstVfioKrnlOpenSysfsModule(&pszPath[sizeof(s_szSysfsModule) - 1], fFlags);
 
     bool const fIommu = !strcmp(pszPath, TSTVFIO_IOMMU_NODE);
     if (!fIommu && strncmp(pszPath, RT_STR_TUPLE("/dev/vfio/")))
@@ -1779,6 +1915,23 @@ uint32_t tstVfioKrnlDevGetOpenCount(PTSTVFIODEV pDev)
 
 
 /**
+ * Returns how often the PCI function was opened since it was added to the fake
+ * kernel, which tells of a function that was opened and closed again where the
+ * number of open file descriptors does not.
+ *
+ * @returns Number of times the function was opened.
+ * @param   pDev                The PCI function.
+ */
+uint32_t tstVfioKrnlDevGetOpenTotal(PTSTVFIODEV pDev)
+{
+    RTCritSectEnter(&g_Krnl.CritSect);
+    uint32_t const cOpensTotal = pDev->cOpensTotal;
+    RTCritSectLeave(&g_Krnl.CritSect);
+    return cOpensTotal;
+}
+
+
+/**
  * Returns how many mappings of regions of PCI functions there are in the
  * process.  A mapping keeps its function in use like an open file does.
  *
@@ -2017,6 +2170,125 @@ uint32_t tstVfioKrnlGetInheritableFdCount(void)
 void tstVfioKrnlSetLegacy(bool fLegacy)
 {
     g_Krnl.fLegacy = fLegacy;
+}
+
+
+/**
+ * Sets what sysfs has of the parameter allow_unsafe_interrupts of the two
+ * kernel modules which bring a device together with an I/O address space.  A
+ * fake kernel starts with both there and off.
+ *
+ * @param   iType1              For the module vfio_iommu_type1: -1 for no such
+ *                              file, 0 for off, 1 for on, 2 for a file which
+ *                              cannot be opened, 3 for one which has something
+ *                              else than the kernel writes.
+ * @param   iIommufd            The same for the module iommufd.
+ */
+void tstVfioKrnlSetUnsafeInterrupts(int iType1, int iIommufd)
+{
+    RTCritSectEnter(&g_Krnl.CritSect);
+    g_Krnl.iUnsafeIrqsType1   = iType1;
+    g_Krnl.iUnsafeIrqsIommufd = iIommufd;
+    RTCritSectLeave(&g_Krnl.CritSect);
+}
+
+
+/**
+ * Sets whether iommufd serves the container of the legacy interface also where
+ * the module vfio_iommu_type1 is there, which is what a container gives that is
+ * not the kernel's own node for the interface but one of iommufd.  A fake
+ * kernel starts without: iommufd serves the container where the other module
+ * is not there.
+ *
+ * @param   fIommufd            Whether iommufd serves the container whatever
+ *                              modules there are.
+ */
+void tstVfioKrnlSetContainerIommufd(bool fIommufd)
+{
+    RTCritSectEnter(&g_Krnl.CritSect);
+    g_Krnl.fContainerIommufd = fIommufd;
+    RTCritSectLeave(&g_Krnl.CritSect);
+}
+
+
+/**
+ * Sets whether the parameter allow_unsafe_interrupts of the module
+ * vfio_iommu_type1 goes on at the moment the group is put into the container:
+ * after a VM which is being built has looked at it, and before the kernel
+ * does.  A fake kernel starts without.
+ *
+ * @param   fOn                 Whether the parameter goes on then.
+ */
+void tstVfioKrnlSetUnsafeInterruptsOnAtSetContainer(bool fOn)
+{
+    RTCritSectEnter(&g_Krnl.CritSect);
+    g_Krnl.fUnsafeIrqsType1OnAtSetContainer = fOn;
+    RTCritSectLeave(&g_Krnl.CritSect);
+}
+
+
+/**
+ * Sets whether the parameter allow_unsafe_interrupts of the module iommufd
+ * goes on at the moment a function is handed out by a container or bound to
+ * iommufd: after a VM has looked at it, and before the kernel does.  A fake
+ * kernel starts without.
+ *
+ * @param   fOn                 Whether the parameter goes on then.
+ */
+void tstVfioKrnlSetUnsafeInterruptsOnAtHandOut(bool fOn)
+{
+    RTCritSectEnter(&g_Krnl.CritSect);
+    g_Krnl.fUnsafeIrqsIommufdOnAtHandOut = fOn;
+    RTCritSectLeave(&g_Krnl.CritSect);
+}
+
+
+/**
+ * Sets whether the host has interrupt remapping for the PCI functions.  A fake
+ * kernel starts with it.  Without it the kernel refuses a function unless the
+ * parameter allow_unsafe_interrupts of the module in use is on when that module
+ * looks, see tstVfioKrnlSetUnsafeInterrupts(): the module vfio_iommu_type1 looks
+ * once, when the group gets its IOMMU, the module iommufd each time a function
+ * is bound to it or handed out by a container it serves, see
+ * tstVfioKrnlSetContainerIommufd().
+ *
+ * @param   fNone               Whether the host has no interrupt remapping.
+ */
+void tstVfioKrnlSetNoIrqRemapping(bool fNone)
+{
+    RTCritSectEnter(&g_Krnl.CritSect);
+    g_Krnl.fNoIrqRemapping = fNone;
+    RTCritSectLeave(&g_Krnl.CritSect);
+}
+
+
+/**
+ * Returns how often the fake kernel has handed out a PCI function without
+ * interrupt remapping in front of it since it was initialized.
+ *
+ * @returns Number of such functions handed out.
+ */
+uint32_t tstVfioKrnlGetUnsafeHandOutCount(void)
+{
+    RTCritSectEnter(&g_Krnl.CritSect);
+    uint32_t const cUnsafeHandOuts = g_Krnl.cUnsafeHandOuts;
+    RTCritSectLeave(&g_Krnl.CritSect);
+    return cUnsafeHandOuts;
+}
+
+
+/**
+ * Returns how often the group got its IOMMU since the fake kernel was
+ * initialized (legacy interface).
+ *
+ * @returns Number of times the IOMMU of the container was set.
+ */
+uint32_t tstVfioKrnlGetIommuSetCount(void)
+{
+    RTCritSectEnter(&g_Krnl.CritSect);
+    uint32_t const cIommuSets = g_Krnl.cIommuSets;
+    RTCritSectLeave(&g_Krnl.CritSect);
+    return cIommuSets;
 }
 
 
@@ -2271,11 +2543,15 @@ static void tstVfioKrnlFdForget(int iFd)
                 for (unsigned i = 0; i < RT_ELEMENTS(g_Krnl.aDma); i++)
                     if (g_Krnl.aDma[i].idIoas == TSTVFIO_CONTAINER_IOAS)
                         RT_ZERO(g_Krnl.aDma[i]);
-                g_Krnl.fContainerIommuSet = false;
-                g_Krnl.fGroupInContainer  = false;
+                g_Krnl.fContainerIommuSet   = false;
+                g_Krnl.fGroupInContainer    = false;
+                g_Krnl.fGroupAttachedUnsafe = false;
             }
             else
-                g_Krnl.fGroupInContainer = false;
+            {
+                g_Krnl.fGroupInContainer    = false;
+                g_Krnl.fGroupAttachedUnsafe = false;
+            }
             pFd->enmType = TSTVFIOFDTYPE_FREE;
             pFd->iFd     = -1;
             pFd->pDev    = NULL;
