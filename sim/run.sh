@@ -521,15 +521,17 @@ make_guest_disk() # <name> <kernel command line> [<name of the initramfs, "guest
 UKIFY=$(command -v ukify || ls /usr/lib/systemd/ukify 2> /dev/null)
 # On the runner the kernel of the guest tells everything on the serial port.
 # Where virtualization is nested every character there is costly, so there it
-# keeps quiet and guest-init passes on what matters.
-make_guest_disk guest "console=ttyS0,115200 ignore_loglevel rdinit=/init panic=30 pciehp.dyndbg=+p"
-make_guest_disk guest-quiet "console=ttyS0,115200 quiet loglevel=3 mitigations=off rdinit=/init panic=30 pciehp.dyndbg=+p"
+# keeps quiet and guest-init passes on what matters.  Each guest takes every
+# SysRq key (sysrq_always_enabled): a guest which tells nothing is asked by
+# its keyboard where its processor is, see diag_busy in vbox-phases.sh.
+make_guest_disk guest "console=ttyS0,115200 ignore_loglevel rdinit=/init panic=30 sysrq_always_enabled pciehp.dyndbg=+p"
+make_guest_disk guest-quiet "console=ttyS0,115200 quiet loglevel=3 mitigations=off rdinit=/init panic=30 sysrq_always_enabled pciehp.dyndbg=+p"
 # A guest which does not use MSI or MSI-X: its drivers get the INTx interrupts
 # of their devices (the phase "intx").
-make_guest_disk guest-nomsi "console=ttyS0,115200 quiet loglevel=3 mitigations=off rdinit=/init panic=30 pci=nomsi"
+make_guest_disk guest-nomsi "console=ttyS0,115200 quiet loglevel=3 mitigations=off rdinit=/init panic=30 sysrq_always_enabled pci=nomsi"
 # A guest which is told not to use the clock of the KVM paravirtualization
 # interface (the phase "devtime").
-make_guest_disk guest-noclock "console=ttyS0,115200 ignore_loglevel rdinit=/init panic=30 pciehp.dyndbg=+p no-kvmclock"
+make_guest_disk guest-noclock "console=ttyS0,115200 ignore_loglevel rdinit=/init panic=30 sysrq_always_enabled pciehp.dyndbg=+p no-kvmclock"
 # A CD which boots the guest with BIOS firmware, where the disk above is for
 # EFI firmware only: ISOLINUX with the kernel and the initramfs of that disk.
 # For the phase "biosbus", which is asked for by name (SIM_PARTS has
@@ -562,7 +564,7 @@ fi
 # of the guest talks on.
 GUEST_RAW_3D=
 if [ "${SIM_3D:-no}" = yes ]; then
-    make_guest_disk guest-3d "console=tty0 console=ttyS0,115200 quiet loglevel=3 mitigations=off rdinit=/init panic=30 sim3d=1" guest3d
+    make_guest_disk guest-3d "console=tty0 console=ttyS0,115200 quiet loglevel=3 mitigations=off rdinit=/init panic=30 sysrq_always_enabled sim3d=1" guest3d
     GUEST_RAW_3D=$WORK/guest-3d.raw
     echo "what this machine has to render with:"
     vulkaninfo --summary 2> /dev/null | grep -E 'deviceName|deviceType|driverName|apiVersion' | sed 's/^/    /' | head -n 12

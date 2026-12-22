@@ -219,6 +219,43 @@ diag_busy()
     perl "$SIMLIB/statdelta.pl" "$SIM_WORK/stat-a.xml" "$SIM_WORK/stat-b.xml" 30 2> /dev/null \
         | awk '{ print "    | " substr($0, 1, 200) }'
     rm -f "$SIM_WORK/stat-a.xml" "$SIM_WORK/stat-b.xml"
+
+    # Last, the kernel of the guest is asked itself, by the keyboard of the VM
+    # (Alt, SysRq and a key; the guests are started with sysrq_always_enabled,
+    # see run.sh): to print everything from here on (8), where its processor
+    # is (l) and which tasks are blocked (w).  What it says comes on the
+    # serial port.  A guest whose kernel takes no key says nothing, which
+    # tells something as well.
+    local from key
+    from=$( { wc -l < "$SERIAL"; } 2> /dev/null || echo 0)
+    for key in 09 26 11; do
+        VBM_TIMEOUT=20 vbm controlvm "$VM" keyboardputscancode 38 54 "$key" "$(printf '%02x' $((0x$key + 0x80)))" d4 b8 > /dev/null 2>&1
+        sleep 2
+    done
+    echo "    ---- what the kernel of the guest says when it is asked by SysRq where its processor is and what is blocked:"
+    tail -n "+$((from + 1))" "$SERIAL" 2> /dev/null | tr -d '\r' | awk 'NR <= 90 { print "    | " substr($0, 1, 200) }'
+    return 0
+}
+
+# Whether a SysRq key gets from the keyboard of the VM to the kernel of the
+# guest, which the last part of diag_busy relies on: the key for the help of
+# SysRq, which changes nothing in the guest.  Told once for each run of this
+# script, not checked.  A guest which is told to keep quiet on the serial
+# port may take the key and not show it.
+SYSRQ_TOLD=no
+sysrq_note()
+{
+    local from
+    [ "$SYSRQ_TOLD" = no ] || return 0
+    SYSRQ_TOLD=yes
+    from=$( { wc -l < "$SERIAL"; } 2> /dev/null || echo 0)
+    VBM_TIMEOUT=20 vbm controlvm "$VM" keyboardputscancode 38 54 23 a3 d4 b8 > /dev/null 2>&1
+    sleep 3
+    if tail -n "+$((from + 1))" "$SERIAL" 2> /dev/null | grep -a -q 'sysrq: '; then
+        echo "    the kernel of the guest answers a SysRq key from the keyboard of the VM"
+    else
+        echo "    no answer of the kernel of the guest to a SysRq key from the keyboard of the VM shows on the serial port"
+    fi
     return 0
 }
 
@@ -714,6 +751,7 @@ phase_plain()
         if [ "$WHERE" = runner ]; then
             power_button_check "guest: gets the interrupt of the power button"
         fi
+        sysrq_note
     fi
     end_phase
 }
