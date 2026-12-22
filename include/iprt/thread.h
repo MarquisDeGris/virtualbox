@@ -558,6 +558,19 @@ RTDECL(int) RTThreadPoke(RTTHREAD hThread);
  */
 RTDECL(int) RTThreadControlPokeSignal(RTTHREAD hThread, bool fEnable);
 
+/**
+ * Gets the signal RTThreadPoke sends to a thread on posix systems.
+ *
+ * This is for a caller which keeps the signal blocked with
+ * RTThreadControlPokeSignal and lets it in at a place of its own choosing,
+ * or waits for it there.
+ *
+ * This function is not available on non-posix systems.
+ *
+ * @returns The signal number, -1 if there is no signal for poking threads.
+ */
+RTDECL(int) RTThreadPokeSignal(void);
+
 
 # ifdef IN_RING0
 

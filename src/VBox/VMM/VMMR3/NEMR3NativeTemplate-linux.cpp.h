@@ -893,8 +893,14 @@ static int nemR3LnxInitCheckCapabilities(PVM pVM, PRTERRINFO pErrInfo)
 static DECLCALLBACK(VBOXSTRICTRC) nemR3LnxFixThreadPoke(PVM pVM, PVMCPU pVCpu, void *pvUser)
 {
     RT_NOREF(pVM, pvUser);
+#ifdef VBOX_VMM_TARGET_X86
+    /* The signal stays blocked on the EMT and KVM_RUN lets it in. */
+    int rc = nemR3LnxEmtKickSetUp(pVCpu);
+    AssertLogRelRCReturn(rc, rc);
+#else
     int rc = RTThreadControlPokeSignal(pVCpu->hThread, true /*fEnable*/);
     AssertLogRelRC(rc);
+#endif
     return VINF_SUCCESS;
 }
 
@@ -1103,6 +1109,11 @@ DECLHIDDEN(int) nemR3NativeTerm(PVM pVM)
 #ifdef VBOX_VMM_TARGET_X86
         if (pVCpu->nem.s.pNestedState)
             RTMemFree(pVCpu->nem.s.pNestedState);
+        if (pVCpu->nem.s.fKickTimer)
+        {
+            timer_delete((timer_t)(uintptr_t)pVCpu->nem.s.pvKickTimer);
+            pVCpu->nem.s.fKickTimer = false;
+        }
 #endif
     }
 

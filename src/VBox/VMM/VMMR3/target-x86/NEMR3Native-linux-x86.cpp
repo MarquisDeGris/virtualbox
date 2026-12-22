@@ -41,21 +41,27 @@
 #include <VBox/vmm/vmcc.h>
 
 #include <iprt/alloca.h>
+#include <iprt/asm.h>
 #include <iprt/mem.h>
 #include <iprt/string.h>
 #include <iprt/system.h>
+#include <iprt/thread.h>
 #include <iprt/x86.h>
 
 #include <errno.h>
+#include <signal.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/ioctl.h>
 #include <sys/fcntl.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <linux/kvm.h>
 
 
 /* Forward declarations of things called by the template. */
 static int nemR3LnxInitSetupVm(PVM pVM, PRTERRINFO pErrInfo);
+static int nemR3LnxEmtKickSetUp(PVMCPU pVCpu);
 
 
 /* Instantiate the common bits we share with the ARMv8 KVM backend. */
@@ -288,13 +294,189 @@ static DECLCALLBACK(int) nemR3LnxLoadDone(PVM pVM, PSSMHANDLE pSSM)
 }
 
 
+/* The member which names the thread a timer sends its signal to, where the C
+   library has no name for it. */
+#ifndef sigev_notify_thread_id
+# define sigev_notify_thread_id _sigev_un._tid
+#endif
+
+
+/**
+ * Sets up how the calling EMT is got out of KVM_RUN.
+ *
+ * A thread which has work for an EMT that runs the guest sets a forced action
+ * flag and sends it the signal of RTThreadPoke(), see nemR3NativeNotifyFF().
+ * Were that signal delivered wherever it arrives, one arriving after the EMT
+ * has looked at the flags and before it is in KVM_RUN would be taken in
+ * ring-3, by a handler which does nothing, and end nothing: KVM_RUN would
+ * then run the guest, or sleep in a halted one, with the work waiting.  So
+ * the signal stays blocked on the EMT, as it is from the creation of the
+ * thread, and KVM is told to let it in for the time of KVM_RUN
+ * (KVM_SET_SIGNAL_MASK).  One which arrives early stays pending and ends the
+ * KVM_RUN which follows at once.  As the signal is blocked again when KVM_RUN
+ * returns, it never gets to its handler; the EMT takes it off itself, see
+ * nemR3LnxEmtKickConsume().
+ *
+ * The same signal is what a timer sends to the EMT when the time
+ * TMTimerPollGIP() told it has passed, see nemR3LnxEmtKickArm(): KVM_RUN
+ * takes no timeout.  Without that timer the EMT is got out by
+ * tmR3TimerCallback() alone, as it was.
+ *
+ * What this does not do: a thread which sets a flag before the EMT has said
+ * that it runs the guest sends no signal, and the look at the flags before
+ * KVM_RUN is not at all of them.  And a timer which another thread sets to an
+ * earlier time while the EMT is in KVM_RUN is not what the timer here was set
+ * for.  Both are found at the next exit, or by tmR3TimerCallback(), as before.
+ *
+ * @returns VBox status code.
+ * @param   pVCpu   The cross context virtual CPU structure of the calling EMT.
+ */
+static int nemR3LnxEmtKickSetUp(PVMCPU pVCpu)
+{
+    /* Without the signal no thread could get this EMT out of KVM_RUN. */
+    int const iSigPoke = RTThreadPokeSignal();
+    AssertLogRelMsgReturn(iSigPoke > 0 && iSigPoke <= 64, ("iSigPoke=%d\n", iSigPoke), VERR_NEM_INIT_FAILED);
+
+    int rc = RTThreadControlPokeSignal(pVCpu->hThread, false /*fEnable*/);
+    AssertLogRelRCReturn(rc, rc);
+
+    /*
+     * What the EMT has blocked, less the poke signal, is what is blocked
+     * during KVM_RUN.  The kernel takes a signal set of its own size, which
+     * is the first 64 signals of the one of the C library.
+     */
+    sigset_t SigSet;
+    int rcPsx = pthread_sigmask(SIG_BLOCK, NULL, &SigSet);
+    AssertLogRelMsgReturn(rcPsx == 0, ("rcPsx=%d\n", rcPsx), RTErrConvertFromErrno(rcPsx));
+    sigdelset(&SigSet, iSigPoke);
+
+    /* A struct kvm_signal_mask with the room for the set behind its length. */
+    struct NEMLNXSIGMASK
+    {
+        uint32_t cbSigSet;
+        uint8_t  abSigSet[sizeof(uint64_t)];
+    } SigMask;
+    AssertCompile(RT_UOFFSETOF(struct kvm_signal_mask, sigset) == sizeof(uint32_t));
+    AssertCompileMemberOffset(struct NEMLNXSIGMASK, abSigSet, sizeof(uint32_t));
+    AssertCompile(sizeof(sigset_t) >= sizeof(SigMask.abSigSet));
+    SigMask.cbSigSet = sizeof(SigMask.abSigSet);
+    memcpy(&SigMask.abSigSet[0], &SigSet, sizeof(SigMask.abSigSet));
+    int rcLnx = ioctl(pVCpu->nem.s.fdVCpu, KVM_SET_SIGNAL_MASK, &SigMask);
+    int const iErrno = errno;
+    AssertLogRelMsgReturn(rcLnx == 0, ("rcLnx=%d errno=%d\n", rcLnx, iErrno), RTErrConvertFromErrno(iErrno));
+
+    /*
+     * The timer.  It sends the poke signal to this thread and to no other.
+     */
+    struct sigevent SigEvt;
+    RT_ZERO(SigEvt);
+    SigEvt.sigev_notify           = SIGEV_THREAD_ID;
+    SigEvt.sigev_signo            = iSigPoke;
+    SigEvt.sigev_notify_thread_id = (pid_t)syscall(SYS_gettid);
+    timer_t hTimer;
+    AssertCompile(sizeof(hTimer) <= sizeof(pVCpu->nem.s.pvKickTimer));
+    if (timer_create(CLOCK_MONOTONIC, &SigEvt, &hTimer) == 0)
+    {
+        pVCpu->nem.s.pvKickTimer = (void *)(uintptr_t)hTimer;
+        pVCpu->nem.s.fKickTimer  = true;
+        if (pVCpu->idCpu == 0)
+            LogRel(("NEM: Signal %d is let in during KVM_RUN only; a timer per EMT sends it when the time TM told has passed\n",
+                    iSigPoke));
+    }
+    else
+        LogRel(("NEM: CPU %u: timer_create failed with errno=%d, it leaves KVM_RUN for a timer of TM as before\n",
+                pVCpu->idCpu, errno));
+    return VINF_SUCCESS;
+}
+
+
+/**
+ * Takes the poke signals which are pending for the calling EMT off it.
+ *
+ * For after a KVM_RUN which a signal has ended and after a wait for the
+ * signal, see nemR3LnxEmtKickSetUp().  More than one can be pending: the one
+ * of the timer, one of nemR3NativeNotifyFF(), and those which were sent past
+ * that.  One which is left behind ends the next KVM_RUN early and is taken
+ * off then.
+ *
+ * The order matters.  A thread which finds the flag set sends no signal, so
+ * the flag is cleared after the signals are off, and the caller looks at the
+ * forced action flags after this.
+ *
+ * @param   pVCpu   The cross context virtual CPU structure of the calling EMT.
+ */
+static void nemR3LnxEmtKickConsume(PVMCPU pVCpu)
+{
+    static const struct timespec s_NoWait = { 0, 0 };
+    sigset_t SigSet;
+    sigemptyset(&SigSet);
+    sigaddset(&SigSet, RTThreadPokeSignal());
+    for (unsigned cLeft = 1024; cLeft > 0; cLeft--)
+        if (sigtimedwait(&SigSet, NULL, &s_NoWait) <= 0)
+            break;
+
+    /* One of them may have been the one of the timer, which is not set any more then. */
+    pVCpu->nem.s.nsKickTimerDeadline = 0;
+
+    ASMAtomicWriteBool(&pVCpu->nem.s.fKickPending, false);
+}
+
+
+/**
+ * Has the calling EMT got out of the KVM_RUN which follows when the next
+ * timer event is due.
+ *
+ * The timer is left as it is while it is set for that time or an earlier one,
+ * which spares a system call before most calls of KVM_RUN.  It is not stopped
+ * either: when it fires early, or with the EMT in ring-3, its signal ends a
+ * KVM_RUN for nothing, once, and what the EMT does then is poll the timers
+ * and come here again.
+ *
+ * With the warp drive of TM, a debugging aid, the time told is not real time
+ * and the timer is early or late by that much; tmR3TimerCallback() is what
+ * bounds a late one then.
+ *
+ * @param   pVCpu           The cross context virtual CPU structure of the calling EMT.
+ * @param   nsDeadline      When the next timer event is due, as TMTimerPollGIP()
+ *                          returns it.
+ * @param   cNsToDeadline   The time until then, as TMTimerPollGIP() tells it.
+ */
+DECLINLINE(void) nemR3LnxEmtKickArm(PVMCPU pVCpu, uint64_t nsDeadline, uint64_t cNsToDeadline)
+{
+    if (pVCpu->nem.s.fKickTimer)
+    {
+        uint64_t const nsSetFor = pVCpu->nem.s.nsKickTimerDeadline;
+        if (   nsSetFor != 0
+            && nsSetFor <= nsDeadline)
+            return;
+
+        /* No time is told when a timer is due already, which the forced action
+           flags tell as well, and KVM_RUN is not entered with those set.  Should
+           there be another reason, a millisecond is soon enough; a value of zero
+           would stop the timer. */
+        if (!cNsToDeadline)
+            cNsToDeadline = RT_NS_1MS;
+        struct itimerspec Spec;
+        Spec.it_interval.tv_sec  = 0;
+        Spec.it_interval.tv_nsec = 0;
+        Spec.it_value.tv_sec     = (time_t)(cNsToDeadline / RT_NS_1SEC_64);
+        Spec.it_value.tv_nsec    = (long)(cNsToDeadline % RT_NS_1SEC_64);
+        int rcPsx = timer_settime((timer_t)(uintptr_t)pVCpu->nem.s.pvKickTimer, 0 /*fFlags*/, &Spec, NULL);
+        AssertMsg(rcPsx == 0, ("rcPsx=%d errno=%d cNsToDeadline=%RU64\n", rcPsx, errno, cNsToDeadline));
+        pVCpu->nem.s.nsKickTimerDeadline = rcPsx == 0 ? nsDeadline : 0;
+    }
+}
+
+
 DECLHIDDEN(int) nemR3NativeInitCompletedRing3(PVM pVM)
 {
     /*
      * Make RTThreadPoke work again (disabled for avoiding unnecessary
-     * critical section issues in ring-0).
+     * critical section issues in ring-0).  Its signal stays blocked on the
+     * EMTs and KVM_RUN lets it in, see nemR3LnxEmtKickSetUp().
      */
-    VMMR3EmtRendezvous(pVM, VMMEMTRENDEZVOUS_FLAGS_TYPE_ALL_AT_ONCE, nemR3LnxFixThreadPoke, NULL);
+    int rcKick = VMMR3EmtRendezvous(pVM, VMMEMTRENDEZVOUS_FLAGS_TYPE_ALL_AT_ONCE, nemR3LnxFixThreadPoke, NULL);
+    AssertLogRelRCReturn(rcKick, rcKick);
 
     /*
      * Configure CPUIDs after ring-3 init has been done.
@@ -1554,10 +1736,20 @@ VMMR3_INT_DECL(int) NEMR3Halt(PVM pVM, PVMCPU pVCpu)
         /**
          * @todo Can happen if we get here through a call to PDMDevHlpVMWaitForDeviceReady() (from VMSVGA for example).
          *       It is not possible to just use KVM_RUN with immediate_exit as that would return before blocking at least once.
-         *       Just try sleeping here for a bit and hope that RTThreadPoke() also works.
+         *       Just wait here for a bit.  The signal of RTThreadPoke() is blocked on the EMT (see
+         *       nemR3LnxEmtKickSetUp()) and ends the wait when one is pending or arrives: one left from the
+         *       run loop, the one of the timer set there, or one a device sends to all EMTs.
+         *       VMR3NotifyCpuFFU() sends none to an EMT which is here.
          *       Fortunately this seems to be used very rarely.
          */
-        RTThreadSleep(100);
+        sigset_t SigSet;
+        sigemptyset(&SigSet);
+        sigaddset(&SigSet, RTThreadPokeSignal());
+        struct timespec Timeout;
+        Timeout.tv_sec  = 0;
+        Timeout.tv_nsec = 100 * RT_NS_1MS;
+        if (sigtimedwait(&SigSet, NULL, &Timeout) > 0)
+            nemR3LnxEmtKickConsume(pVCpu);
     }
     else
     {
@@ -1594,8 +1786,29 @@ DECLHIDDEN(void) nemR3NativeNotifyFF(PVM pVM, PVMCPU pVCpu, uint32_t fFlags)
 
     if (RTThreadSelf() != pVCpu->hThread)
     {
-        int rc = RTThreadPoke(pVCpu->hThread);
-        AssertRC(rc);
+        /*
+         * One pending signal ends the next KVM_RUN as well as many do, and the
+         * signal is blocked on the EMT, where each one sent stays pending by
+         * itself if it is a real-time one.  So none is sent while one is on
+         * its way or pending: the EMT clears the flag when it has taken them
+         * off itself, and looks at the forced action flags after that.
+         *
+         * Should sending fail, a thread which came by between the flag being
+         * set and being cleared again here has sent nothing either.  What
+         * makes sending fail is the limit of the user for pending signals,
+         * at which that thread would most likely have failed as well.
+         */
+        int rc = VINF_SUCCESS;
+        if (!ASMAtomicXchgBool(&pVCpu->nem.s.fKickPending, true))
+        {
+            rc = RTThreadPoke(pVCpu->hThread);
+            if (RT_FAILURE(rc))
+            {
+                ASMAtomicWriteBool(&pVCpu->nem.s.fKickPending, false);
+                LogRelMax(10, ("NEM: CPU %u: RTThreadPoke failed with %Rrc\n", pVCpu->idCpu, rc));
+            }
+            AssertRC(rc);
+        }
         LogFlow(("nemR3NativeNotifyFF: #%u -> %Rrc\n", pVCpu->idCpu, rc));
     }
     else
@@ -2436,8 +2649,13 @@ VMMR3_INT_DECL(VBOXSTRICTRC) NEMR3RunGC(PVM pVM, PVMCPU pVCpu)
          */
         /** @todo See if we cannot optimize this TMTimerPollGIP by only redoing
          *        the whole polling job when timers have changed... */
-        uint64_t       offDeltaIgnored;
-        uint64_t const nsNextTimerEvt = TMTimerPollGIP(pVM, pVCpu, &offDeltaIgnored); NOREF(nsNextTimerEvt);
+        /*
+         * KVM_RUN takes no timeout.  So the time of the next timer event
+         * goes to a timer which gets this EMT out of KVM_RUN when it is due,
+         * see nemR3LnxEmtKickArm().
+         */
+        uint64_t       cNsToNextTimerEvt = 0;
+        uint64_t const nsNextTimerEvt    = TMTimerPollGIP(pVM, pVCpu, &cNsToNextTimerEvt);
         if (   !VM_FF_IS_ANY_SET(pVM, VM_FF_EMT_RENDEZVOUS | VM_FF_TM_VIRTUAL_SYNC)
             && !VMCPU_FF_IS_ANY_SET(pVCpu, VMCPU_FF_HM_TO_R3_MASK))
         {
@@ -2451,12 +2669,19 @@ VMMR3_INT_DECL(VBOXSTRICTRC) NEMR3RunGC(PVM pVM, PVMCPU pVCpu)
                 if (pVM->nem.s.fKvmApic)
                     PDMApicExportState(pVCpu);
 
+                nemR3LnxEmtKickArm(pVCpu, nsNextTimerEvt, cNsToNextTimerEvt);
+
                 TMNotifyStartOfExecution(pVM, pVCpu);
 
                 int rcLnx = ioctl(pVCpu->nem.s.fdVCpu, KVM_RUN, 0UL);
+                int const iErrnoRun = errno;
 
                 VMCPU_CMPXCHG_STATE(pVCpu, VMCPUSTATE_STARTED_EXEC_NEM, VMCPUSTATE_STARTED_EXEC_NEM_WAIT);
                 TMNotifyEndOfExecution(pVM, pVCpu, ASMReadTSC());
+
+                /* A signal which has ended KVM_RUN is still pending out here, where it is blocked. */
+                if (rcLnx != 0 && iErrnoRun == EINTR)
+                    nemR3LnxEmtKickConsume(pVCpu);
 
 #ifdef LOG_ENABLED
                 if (LogIsFlowEnabled())
@@ -2470,7 +2695,7 @@ VMMR3_INT_DECL(VBOXSTRICTRC) NEMR3RunGC(PVM pVM, PVMCPU pVCpu)
                 }
 #endif
                 fStatefulExit = false;
-                if (RT_LIKELY(rcLnx == 0 || errno == EINTR))
+                if (RT_LIKELY(rcLnx == 0 || iErrnoRun == EINTR))
                 {
                     /*
                      * Deal with the exit.
@@ -2487,8 +2712,8 @@ VMMR3_INT_DECL(VBOXSTRICTRC) NEMR3RunGC(PVM pVM, PVMCPU pVCpu)
                 }
                 else
                 {
-                    int rc2 = RTErrConvertFromErrno(errno);
-                    AssertLogRelMsgFailedReturn(("KVM_RUN failed: rcLnx=%d errno=%u rc=%Rrc\n", rcLnx, errno, rc2), rc2);
+                    int rc2 = RTErrConvertFromErrno(iErrnoRun);
+                    AssertLogRelMsgFailedReturn(("KVM_RUN failed: rcLnx=%d errno=%u rc=%Rrc\n", rcLnx, iErrnoRun, rc2), rc2);
                 }
 
                 /*

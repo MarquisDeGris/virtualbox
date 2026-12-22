@@ -2022,6 +2022,7 @@ EXPORTS
     RTThreadIsMain
     RTThreadNativeSelf
     RTThreadPoke                    ; not-win not-os2
+    RTThreadPokeSignal              ; not-win not-os2
     RTThreadSelf
     RTThreadSelfAutoAdopt
     RTThreadSelfName

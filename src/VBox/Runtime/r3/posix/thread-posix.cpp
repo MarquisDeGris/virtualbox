@@ -733,6 +733,12 @@ RTDECL(int) RTThreadControlPokeSignal(RTTHREAD hThread, bool fEnable)
 }
 
 
+RTDECL(int) RTThreadPokeSignal(void)
+{
+    return g_iSigPokeThread;
+}
+
+
 #endif
 
 /** @todo move this into platform specific files. */

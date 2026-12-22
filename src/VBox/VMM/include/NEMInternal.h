@@ -476,8 +476,20 @@ typedef struct NEMCPU
 # elif defined(VBOX_VMM_TARGET_X86)
     /** The MSR_IA32_APICBASE value known to KVM. */
     uint64_t                    uKvmApicBase;
+    /** The timer which gets the EMT out of KVM_RUN when the next timer event of
+     * TM is due, a timer_t.  Valid if fKickTimer is set. */
+    R3PTRTYPE(void *)           pvKickTimer;
+    /** The time the kick timer is set for, as TMTimerPollGIP() returns it.  Zero
+     * if it is not set, or if the EMT has taken a signal off itself which may
+     * have been the one of the timer. */
+    uint64_t                    nsKickTimerDeadline;
     /** The number of variable MTRRs KVM supports, returned from MSR_IA32_MTRR_CAP. */
     uint8_t                     cVarMtrrs;
+    /** Set if pvKickTimer is a timer. */
+    bool                        fKickTimer;
+    /** Set by a thread which sends the EMT the poke signal, cleared by the EMT
+     * when it has taken the pending ones off itself. */
+    bool volatile               fKickPending;
 # endif
 
     /** @name Statistics
