@@ -68,9 +68,10 @@ if [ -r /proc/interrupts ]; then
     fi
 fi
 # What makes the kernel go on without the two items above.  A host which is
-# set that way hands a device out without the protection, and the device
-# model of VirtualBox does not look at these settings: it relies on the
-# kernel refusing.
+# set that way hands a device out without the protection.  The device model
+# of this work takes no device from a host with allow_unsafe_interrupts set
+# (see INSTALL.md), and none which is in the mode of VFIO without an IOMMU;
+# the setting for that mode it does not look at.
 for f in /sys/module/iommufd/parameters/allow_unsafe_interrupts /sys/module/vfio_iommu_type1/parameters/allow_unsafe_interrupts; do
     if [ -r "$f" ] && [ "$(cat "$f")" = Y ]; then
         bad "$f is set (allow_unsafe_interrupts): the kernel hands out devices without interrupt remapping then. It has to be off"

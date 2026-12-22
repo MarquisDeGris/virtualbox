@@ -221,13 +221,67 @@ with it which the item is there for:
 
 - The mode of VFIO without an IOMMU (`enable_unsafe_noiommu_mode`). The
   device refuses a function which is in that mode.
-- `allow_unsafe_interrupts`, for a host without interrupt remapping.
+- `allow_unsafe_interrupts`, for a host without interrupt remapping. The
+  device takes nothing from a host which has it set, see below.
 - Patches and kernel parameters which split IOMMU groups the hardware
   does not separate (`pcie_acs_override`).
 
 The checklist script tells of the first two as missing items when they
-are set. The device model does not look at them itself: it relies on
-the kernel refusing a device, which is what these settings switch off.
+are set.
+
+**`allow_unsafe_interrupts` and the device model.** With that parameter
+on, the kernel hands out a device which has no interrupt remapping in
+front of it (item F2), and whoever opens the device is not told. So the
+device model looks at the parameter itself and takes no device while it
+is on:
+
+- With iommufd, which is the usual case (`/dev/iommu` is there), the
+  file is `/sys/module/iommufd/parameters/allow_unsafe_interrupts`. It
+  is read each time a device is opened, when the VM starts and at
+  `plugpci`: before the kernel is asked for the device, and once more
+  when the kernel has handed it out, so that a parameter which goes on
+  in between is not missed. `plugpci` says what is in the way. A VM
+  with a hot-plug slot which has what it was built from in its
+  configuration starts with the slot empty and says why in its log.
+- With the legacy interface and the kernel module `vfio_iommu_type1`
+  the file is
+  `/sys/module/vfio_iommu_type1/parameters/allow_unsafe_interrupts`.
+  The kernel looks only once there, when the VM is built, so the VM
+  does not start while the parameter is on; the file is read before
+  and after the kernel looks. The file of iommufd is read there as
+  well, each time a device is opened, if sysfs has it: the container
+  may be one which iommufd serves.
+- A file which the process of the VM cannot read counts like a
+  parameter which is on: no device from a host of which it cannot be
+  told.
+- All of this goes by what the process of the VM sees under
+  `/sys/module`. A process which is shown only a part of it, in a
+  sandbox with its own view of sysfs, can be told wrong.
+
+Of this, the refusal at `plugpci` with the parameter of iommufd on was
+seen with a real kernel, in the simulation (run 496, on the branch for
+7.2 with the KVM backend): `VBoxManage` names the parameter, the log of
+the VM names the file, and the slot stays empty. The rest of it, the
+legacy interface included, was tried against the kernel which the
+testcase makes up.
+
+To switch it off, write `N` to that file as root, and take the
+parameter out of the kernel command line or the modprobe configuration
+it came from. If the kernel refuses the device after that, the host has
+no interrupt remapping for it, which is item F2 of the list.
+
+The branch for 7.1 with the KVM backend
+(`pci-passthrough-hotplug-7.1-kvm`) gets this check when the simulation
+has run with it there; until then its device relies on the kernel
+refusing, and the checklist script is what tells.
+
+There is a setting which takes a device all the same,
+`VBoxInternal/Devices/pci-vfio/0/Config/AllowUnsafeInterrupts` set to 1.
+It is for a host without interrupt remapping and a guest which is
+trusted with what that means: whoever has such a device can have
+interrupts arrive at the host which are not the device's own. It is not
+for a guest which is not trusted, and the log of the VM says when it was
+used.
 
 ### What of this list was seen working
 
