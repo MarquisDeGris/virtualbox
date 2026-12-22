@@ -688,6 +688,13 @@ fi
 timer_deadline=no
 grep -q -s 'timer_settime' "$WS/src/VBox/VMM/VMMR3/target-x86/NEMR3Native-linux-x86.cpp" "$WS/src/VBox/VMM/VMMR3/NEMR3Native-linux.cpp" && timer_deadline=yes
 echo "the KVM backend of the tree enters the guest with the deadline of the next timer: $timer_deadline"
+# The BIOS of the tree and the Enter key of the numeric keypad: see
+# phase_kpenter.  The sign is in the C source; a build without Open Watcom
+# takes the BIOS from the listings, which a change of the source has to come
+# with.
+kp_enter_fixed=no
+grep -q -s 'scan_code == 0xE0 && ascii_code == 0x2F' "$WS/src/VBox/Devices/PC/BIOS/keyboard.c" && kp_enter_fixed=yes
+echo "the BIOS of the tree gives keypad Enter as Enter to INT 16h function 00h: $kp_enter_fixed"
 # The time of day in front of the lines of the log of a VM, on every tree: see
 # phase_logtime.
 runner_phases="$runner_phases logtime"
@@ -762,7 +769,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases

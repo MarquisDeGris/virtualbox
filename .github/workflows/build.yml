@@ -207,6 +207,33 @@ jobs:
             linux-headers-$(uname -r) || \
           sudo apt-get install -y -q --no-install-recommends linux-headers-generic
 
+      - name: Open Watcom
+        if: contains(inputs.kmk_args, 'VBOX_WITH_OPEN_WATCOM=1')
+        run: |
+          # The BIOS of a VM is 16-bit code, which the tree compiles with Open
+          # Watcom 1.9.  A build without it assembles the listings of the BIOS
+          # which are in the tree (VBoxBiosAlternative*.asm) in its place.  A
+          # run which asks for it with VBOX_WITH_OPEN_WATCOM=1 among the
+          # arguments for kmk gets the compiler here, builds the BIOS from its
+          # C sources and has the listings written anew (step "BIOS
+          # listings"): that is what a change of the BIOS needs.
+          # The installer of the project is a program with a ZIP archive
+          # behind it; unzip takes the archive and tells of the program in
+          # front with exit code 1.
+          ow="$RUNNER_TEMP/openwatcom"
+          mkdir -p "$ow"
+          curl -sS -L --fail --retry 3 -o "$RUNNER_TEMP/open-watcom-c-linux-1.9" \
+            https://github.com/open-watcom/open-watcom-1.9/releases/download/ow1.9/open-watcom-c-linux-1.9
+          sha256sum "$RUNNER_TEMP/open-watcom-c-linux-1.9"
+          unzip -q "$RUNNER_TEMP/open-watcom-c-linux-1.9" -d "$ow" || [ $? -eq 1 ]
+          ls "$ow"
+          chmod +x "$ow"/binl/*
+          # Does it compile?  Its programs are 32-bit ones.
+          cd "$RUNNER_TEMP"
+          printf 'int f(void) { return 1; }\n' > owtest.c
+          WATCOM="$ow" PATH="$ow/binl:$PATH" wcc -0 -ms -fo=owtest.obj owtest.c < /dev/null
+          test -s owtest.obj
+
       - name: Restore build output of the base
         id: outcache
         if: inputs.flavor != 'baseline'
@@ -314,6 +341,16 @@ jobs:
                 echo "VBOX_WITH_GCC_SANITIZER := 1"
                 ;;
             esac
+            # The BIOS of a VM from its C sources, where the run asks for it
+            # with VBOX_WITH_OPEN_WATCOM=1 among the arguments for kmk.  The
+            # step "Open Watcom" has put the compiler where configure does not
+            # look for it, so configure has switched it off.
+            case "${{ inputs.kmk_args }}" in
+              *VBOX_WITH_OPEN_WATCOM=1*)
+                echo "VBOX_WITH_OPEN_WATCOM := 1"
+                echo "PATH_TOOL_OPENWATCOM := $RUNNER_TEMP/openwatcom"
+                ;;
+            esac
           } > LocalConfig.kmk
           case "${{ inputs.kmk_args }}" in
             *VBOX_WITH_GCC_SANITIZER=1*)
@@ -355,11 +392,45 @@ jobs:
           grep -c -E 'warning:' build.log || true
 
       - name: Save build output
-        if: inputs.flavor == 'baseline'
+        # Not what a build with Open Watcom leaves: the builds which reuse the
+        # output are without it.
+        if: inputs.flavor == 'baseline' && !contains(inputs.kmk_args, 'VBOX_WITH_OPEN_WATCOM=1')
         uses: actions/cache/save@v4
         with:
           path: out
           key: out-v1-gcc${{ steps.src.outputs.gcc }}-${{ steps.src.outputs.base }}
+
+      - name: BIOS listings
+        if: contains(inputs.kmk_args, 'VBOX_WITH_OPEN_WATCOM=1')
+        run: |
+          # What Open Watcom has made of the C sources of the BIOS, next to
+          # what the tree says its listings assemble to (a build without Open
+          # Watcom checks that sum; where the output of such a build was
+          # reused, its image is among the files found).  Then the tree writes
+          # the listings anew: update-pcbios-source takes each image apart,
+          # assembles the listing and compares the result with the image, so
+          # a listing which comes out of it is the image which was built
+          # here.  The listings are kept with the logs.
+          . ./env.sh
+          bios=src/VBox/Devices/PC/BIOS
+          for v in 386 286 8086; do
+            echo "the tree, VBoxBiosAlternative$v.md5sum: $(cat "$bios/VBoxBiosAlternative$v.md5sum")"
+          done
+          find out -name 'VBoxPcBios*.rom' -exec md5sum {} + || true
+          if [ -e build-failed ]; then
+            echo "the build failed: no listings"
+            exit 0
+          fi
+          rc=0
+          ( time kmk -C "$bios" KBUILD_TYPE=release update-pcbios-source ) > build-pcbios-source.log 2>&1 || rc=$?
+          tail -25 build-pcbios-source.log
+          mkdir -p bios-listings
+          cp "$bios"/VBoxBiosAlternative*.asm "$bios"/VBoxBiosAlternative*.md5sum bios-listings/
+          git diff --stat -- "$bios" | tail -4 || true
+          if [ "$rc" != 0 ]; then
+            echo "update-pcbios-source failed with exit code $rc"
+            exit 1
+          fi
 
       - name: Build result facts
         if: always()
@@ -967,6 +1038,8 @@ jobs:
             build-guestsvc-tests.log
             build-guestsvc.log
             build-svga3d.log
+            build-pcbios-source.log
+            bios-listings/
             test-tstDevPciVfio.log
             test-tc-*.log
             configure.log
