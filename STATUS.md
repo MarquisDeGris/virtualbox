@@ -4666,9 +4666,14 @@ to 140 ms, which was when the process had ended (runs 438 to 444).
   (run 467). Since 2026-12-22 the device looks itself, on the three
   branches without the KVM backend (`pci-passthrough-hotplug-7.2` @
   `ffc174db`, `-v1` @ `67b9f7f8`, `-7.1` @ `9906df62`; the same patch
-  on each): it takes no function while the parameter of the module
-  which serves it is set, cannot be read or has neither `Y` nor `N` in
-  it. The commit was read by four readers who had not written it, one
+  on each). It reads the parameter of `iommufd` each time a function
+  is opened, and with the legacy interface of VFIO the one of
+  `vfio_iommu_type1` as well when the VM is built, which is the one
+  time the kernel goes by that one. It takes no function while a
+  parameter is set, cannot be read or has something in it which is
+  neither on nor off; one of `iommufd` which is not there counts as
+  set, unless the VM uses the legacy interface and `vfio_iommu_type1`
+  has its own. The commit was read by four readers who had not written it, one
   after the other, and reworked after each. What came of the fourth
   report was not read again: one condition, texts and two additions to
   the tests. Built and tested on each line on 2026-12-22 (runs 492,
