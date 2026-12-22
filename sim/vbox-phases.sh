@@ -170,6 +170,58 @@ diag()
     fi
 }
 
+# What a VM is busy with whose guest tells nothing.  Run 497 had such a
+# guest: it stopped telling after its list of PCI devices, the VM process
+# used a whole processor for ten minutes, and the logs had nothing to tell
+# by whether interrupts kept the guest busy, or its timer, or something else.
+# This notes where the processor of the guest is, five times; what the
+# interrupt controllers, the clocks and the timers of the VM have; and what
+# moves within five seconds: the counters of the VM (statdelta.pl) and what
+# the KVM of this machine counts for it.  It is all for reading: no check
+# goes by it, each command gets a short time, and a command which the build
+# or the KVM backend has nothing for prints nothing.  The phases with Windows
+# have the like of it for their guest (stuck_note in win-phases.sh).
+kvm_counts_line()
+{
+    local d f
+    mount -t debugfs debugfs /sys/kernel/debug 2> /dev/null
+    for d in /sys/kernel/debug/kvm/[0-9]*-[0-9]*; do
+        [ -d "$d" ] || continue
+        for f in exits irq_exits irq_injections irq_window_exits halt_exits halt_wakeup io_exits mmio_exits signal_exits; do
+            [ -r "$d/$f" ] && printf '%s=%s ' "$f" "$(cat "$d/$f" 2> /dev/null)"
+        done
+        echo
+    done
+}
+
+diag_busy()
+{
+    local i=0 what
+    [ "$(vmstate)" = running ] || return 0
+    echo "    ---- where the processor of the guest is, five looks a second apart:"
+    while [ "$i" -lt 5 ]; do
+        echo "    | $(VBM_TIMEOUT=20 vbm debugvm "$VM" getregisters --cpu=0 cs rip rsp rflags 2> /dev/null | tr -s ' \n' '  ' | awk '{ print substr($0, 1, 200) }')"
+        sleep 1
+        i=$((i + 1))
+    done
+    for what in ioapic lapic clocks activetimers; do
+        echo "    ---- debugvm info $what:"
+        VBM_TIMEOUT=30 vbm debugvm "$VM" info "$what" 2> /dev/null | tr -d '\r' | grep -a -v '^ *$' \
+            | awk 'NR <= 40 { print "    | " substr($0, 1, 200) }'
+    done
+    echo "    ---- what KVM counts for the VM, and the same five seconds later:"
+    kvm_counts_line | awk '{ print "    | " substr($0, 1, 400) }'
+    VBM_TIMEOUT=60 vbm debugvm "$VM" statistics > "$SIM_WORK/stat-a.xml" 2> /dev/null
+    sleep 5
+    VBM_TIMEOUT=60 vbm debugvm "$VM" statistics > "$SIM_WORK/stat-b.xml" 2> /dev/null
+    kvm_counts_line | awk '{ print "    | " substr($0, 1, 400) }'
+    echo "    ---- the counters of the VM which moved in those five seconds, the fastest first:"
+    perl "$SIMLIB/statdelta.pl" "$SIM_WORK/stat-a.xml" "$SIM_WORK/stat-b.xml" 30 2> /dev/null \
+        | awk '{ print "    | " substr($0, 1, 200) }'
+    rm -f "$SIM_WORK/stat-a.xml" "$SIM_WORK/stat-b.xml"
+    return 0
+}
+
 keep_logs() # [<suffix>]
 {
     [ -n "$VMDIR" ] && cp -f "$VMDIR/Logs/VBox.log" "$SIM_OUT/VBox-$PHASE${1:-}.log" 2> /dev/null
@@ -303,6 +355,7 @@ boot() # <what>
     if ! wait_serial 'GUEST: READY' "$BOOT_WAIT" 1; then
         stage "$1" FAILED "the guest does not come up"
         diag
+        diag_busy
         return 1
     fi
     stage "$1" ok
@@ -4054,6 +4107,7 @@ phase_devtime()
     else
         stage "the guest boots, $what" FAILED "the guest does not come up"
         diag
+        diag_busy
     fi
     end_phase
     # The phases after this one get the VM as it was.
