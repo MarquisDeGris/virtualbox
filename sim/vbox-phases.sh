@@ -2555,14 +2555,12 @@ phase_hostplug()
 unsafe_refused()
 {
     local what="plugpci on a host which is set to hand out devices without interrupt remapping is refused"
-    local par=${UNSAFE_PAR:-} out rc p
-    # The setting of iommufd where the kernel has it, as the device looks at
-    # that one whoever serves the container; else the one of the type1 module.
-    for p in /sys/module/iommufd/parameters/allow_unsafe_interrupts \
-             /sys/module/vfio_iommu_type1/parameters/allow_unsafe_interrupts; do
-        [ -z "$par" ] && [ -w "$p" ] && par=$p
-    done
-    par=${par:-/sys/module/iommufd/parameters/allow_unsafe_interrupts}
+    # The setting of iommufd and no other: that is the one the kernel and the
+    # device go by each time a function is opened.  The one of the module
+    # vfio_iommu_type1 counts when a VM is built and its group gets its IOMMU,
+    # and not afterwards, so a plugpci with that one set goes through, and
+    # rightly.  A kernel without the setting of iommufd leaves this out.
+    local par=${UNSAFE_PAR:-/sys/module/iommufd/parameters/allow_unsafe_interrupts} out rc
     if ! grep -a -q 'AllowUnsafeInterrupts' "$VBOX_BIN/VBoxDD.so" 2> /dev/null; then
         stage "$what" skipped "the device of this build does not look at that setting"
         return
