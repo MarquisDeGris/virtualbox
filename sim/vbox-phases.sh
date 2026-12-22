@@ -219,6 +219,7 @@ reset_vm()
     done
     ATTACHED=
     vbm setextradata "$VM" VBoxInternal2/HostPCIHotPlug > /dev/null 2>&1
+    vbm setextradata "$VM" VBoxInternal/Devices/pci-vfio/0/Config/IommuPath > /dev/null 2>&1
     rm -f "$SERIAL"
     SERIAL_FROM=1
 }
@@ -2593,6 +2594,130 @@ unsafe_refused()
     check_pcistate hotplug,absent,unused
 }
 
+# What the process of the VM has open of VFIO and of iommufd, in one line.
+legacy_nodes()
+{
+    local pid f
+    pid=$(pgrep -f "VBoxHeadless.*--comment $VM " | head -n 1)
+    [ -n "$pid" ] || return 0
+    for f in "/proc/$pid/fd"/*; do
+        readlink "$f" 2> /dev/null
+    done | grep -E '^(/dev/vfio/|/dev/iommu|anon_inode:.*vfio)' | sort | uniq -c | tr -s ' ' | tr '\n' ';'
+}
+
+# The legacy interface of VFIO, container and group, with a real kernel.  The
+# device takes it when it cannot open the node of iommufd, as on a host whose
+# kernel has none; here the path of that node is set to one which is not
+# there.  The device is in the hot-plug capable slot: the guest reads from it,
+# it is taken out and put in again, and what the process of the VM has open
+# tells which interface it was, and that the group stays with the VM while
+# the slot is empty.  Then the setting of the kernel module vfio_iommu_type1
+# for a host without interrupt remapping is set for a moment.  The kernel
+# goes by that one when a group gets its IOMMU, which is when the VM is built,
+# so it is the start of the VM which is refused, with the file named.  A build
+# whose device does not look leaves that out, and so does a kernel whose
+# container is served by iommufd, which has no such module.
+phase_legacy()
+{
+    PHASE=legacy
+    local key="VBoxInternal/Devices/pci-vfio/0/Config/IommuPath"
+    local par=/sys/module/vfio_iommu_type1/parameters/allow_unsafe_interrupts
+    local nodes what rc booted=no
+    reset_vm
+    # The module which serves the container where iommufd does not; the
+    # kernel asks for it by itself where it can.
+    modprobe vfio_iommu_type1 2> /dev/null
+    if [ ! -c /dev/vfio/vfio ]; then
+        stage "the kernel of this machine has the legacy interface of VFIO" skipped "it has no /dev/vfio/vfio"
+        return
+    fi
+    bind_dev || { stage "the device is bound to vfio-pci" FAILED; return; }
+    run modifyvm "$VM" --pci-attach "$HOSTADDR@0000:01:00.0" && ATTACHED=$HOSTADDR
+    run setextradata "$VM" VBoxInternal2/HostPCIHotPlug 1
+    run setextradata "$VM" "$key" /dev/iommu-which-is-not-there
+    if boot "a VM which cannot open the node of iommufd boots the guest with the device in the slot"; then
+        booted=yes
+        guest_reads 1 "guest: reads from the drive, which the legacy interface passes through"
+        nodes=$(legacy_nodes)
+        echo "    what the process of the VM has open: ${nodes:-nothing of VFIO}"
+        echo "    kernel modules: $(ls -d /sys/module/vfio_iommu_type1 /sys/module/iommufd 2> /dev/null | tr '\n' ' ')"
+        what="the process of the VM has the container and the group open, and not the node of iommufd"
+        if    echo "$nodes" | grep -q '/dev/vfio/vfio;' && echo "$nodes" | grep -q -E '/dev/vfio/[0-9]+;' \
+           && ! echo "$nodes" | grep -q '/dev/iommu'; then
+            stage "$what" ok
+        else
+            stage "$what" FAILED "${nodes:-nothing}"
+        fi
+        check_pcistate hotplug,present,inuse
+
+        serial_mark
+        what="unplugpci with the legacy interface: the guest is asked and lets go of the device"
+        if VBM_TIMEOUT=120 run controlvm "$VM" unplugpci "$HOSTADDR" --timeout=60000; then
+            stage "$what" ok
+        else
+            stage "$what" FAILED
+            diag
+        fi
+        if wait_serial 'GUEST: GONE 1' 30; then
+            stage "guest: the drive is gone" ok
+        else
+            stage "guest: the drive is gone" FAILED
+        fi
+        check_pcistate hotplug,absent,unused
+        nodes=$(legacy_nodes)
+        echo "    what the process of the VM has open with the slot empty: ${nodes:-nothing of VFIO}"
+        if echo "$nodes" | grep -q -E '/dev/vfio/[0-9]+;'; then
+            stage "the group stays with the VM while the slot is empty" ok
+        else
+            stage "the group stays with the VM while the slot is empty" FAILED "${nodes:-nothing}"
+        fi
+
+        serial_mark
+        if run controlvm "$VM" plugpci "$HOSTADDR"; then
+            stage "plugpci with the legacy interface puts the device into the slot" ok
+        else
+            stage "plugpci with the legacy interface puts the device into the slot" FAILED
+            diag
+        fi
+        guest_reads 2 "guest: takes the device which was put in again and reads from the drive"
+        check_pcistate hotplug,present,inuse
+    fi
+    end_phase
+    settle
+
+    what="a VM does not start on a host whose vfio_iommu_type1 is set to hand out devices without interrupt remapping"
+    if ! grep -a -q 'AllowUnsafeInterrupts' "$VBOX_BIN/VBoxDD.so" 2> /dev/null; then
+        stage "$what" skipped "the device of this build does not look at that setting"
+    elif [ "$booted" != yes ]; then
+        stage "$what" skipped "the VM did not start with that interface before, so a start which fails would tell nothing"
+    elif [ ! -w "$par" ] || [ "$(cat "$par")" != N ]; then
+        stage "$what" skipped "the kernel of this machine has no such setting of that module which could be set"
+    else
+        # The kernel has interrupt remapping in this machine, so the setting
+        # changes nothing about what a device can do while it is on.
+        echo Y > "$par"
+        start_vm
+        rc=$?
+        echo N > "$par"
+        if [ "$rc" = 0 ] && wait_state running 20; then
+            stage "$what" FAILED "it runs"
+            power_off
+        else
+            stage "$what" ok
+            if grep -a -q 'vfio_iommu_type1/parameters/allow_unsafe_interrupts' "$SIM_WORK/startvm.out" "$VMDIR/Logs/VBox.log" 2> /dev/null; then
+                stage "it names the file of that setting" ok
+            else
+                stage "it names the file of that setting" FAILED
+                diag
+            fi
+        fi
+        keep_logs -refused
+        settle
+    fi
+    # The phases after this one get the VM as it was.
+    vbm setextradata "$VM" "$key" > /dev/null 2>&1
+}
+
 # The VM starts without the device and gets it later; its state is saved
 # while the slot is empty.
 phase_startempty()
@@ -4179,6 +4304,7 @@ if setup; then
             hostplug)    phase_hostplug ;;
             hostplug-again) phase_hostplug hostplug-again ;;
             startempty)  phase_startempty ;;
+            legacy)      phase_legacy ;;
             intx)        phase_intx ;;
             intxslot)    phase_intxslot ;;
             devtime)     phase_devtime ;;

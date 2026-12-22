@@ -349,7 +349,7 @@ done
 nproc
 free -g | sed -n '1,2p'
 ls -l /dev/kvm /dev/iommu 2>&1
-grep -E '^CONFIG_(IOMMUFD|VFIO|VFIO_PCI|VFIO_DEVICE_CDEV|INTEL_IOMMU|AMD_IOMMU|HOTPLUG_PCI_PCIE|NET_9P_VIRTIO|9P_FS|BLK_DEV_NVME|KVM_AMD|KVM_INTEL)=' \
+grep -E '^CONFIG_(IOMMUFD|VFIO|VFIO_PCI|VFIO_DEVICE_CDEV|VFIO_CONTAINER|VFIO_GROUP|VFIO_IOMMU_TYPE1|IOMMUFD_VFIO_CONTAINER|INTEL_IOMMU|AMD_IOMMU|HOTPLUG_PCI_PCIE|NET_9P_VIRTIO|9P_FS|BLK_DEV_NVME|KVM_AMD|KVM_INTEL)=' \
     "/boot/config-$(uname -r)" 2> /dev/null | tr '\n' ' '
 echo
 
@@ -434,7 +434,7 @@ if [ ! -s "$VMLINUZ" ]; then
     stage "a kernel for the guest" FAILED
     finish
 fi
-grep -E '^CONFIG_(IOMMUFD|VFIO|VFIO_PCI|VFIO_DEVICE_CDEV|INTEL_IOMMU|HOTPLUG_PCI_PCIE|NET_9P_VIRTIO|9P_FS|BLK_DEV_NVME|VIRTIO_PCI|KVM_AMD|KVM_INTEL)=' \
+grep -E '^CONFIG_(IOMMUFD|VFIO|VFIO_PCI|VFIO_DEVICE_CDEV|VFIO_CONTAINER|VFIO_GROUP|VFIO_IOMMU_TYPE1|IOMMUFD_VFIO_CONTAINER|INTEL_IOMMU|HOTPLUG_PCI_PCIE|NET_9P_VIRTIO|9P_FS|BLK_DEV_NVME|VIRTIO_PCI|KVM_AMD|KVM_INTEL)=' \
     "$WORK/kroot/boot/config-$KVER" "/boot/config-$KVER" 2> /dev/null | sed 's/^.*config-[^:]*://' | sort -u | tr '\n' ' '
 echo
 
@@ -992,7 +992,7 @@ if has_part simhost; then
     note "Part 2: VirtualBox in a virtual machine with an IOMMU and a PCIe device"
     if part_simhost_prepare; then
         # 12 minutes in run 224, 26 in run 231 with two VMs out of six slow.
-        run_simhost simhost plain,passthrough,hotplug,startempty,hostremove,intx,intxslot 600 5 5400
+        run_simhost simhost plain,passthrough,hotplug,startempty,hostremove,intx,intxslot,legacy 600 5 5400
 
         if grep -q 'written by the guest' "$WORK/nvme.img"; then
             stage "what the guest wrote is on the drive of the simulated host" ok \
