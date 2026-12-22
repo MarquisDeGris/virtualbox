@@ -765,6 +765,16 @@ void BIOSCALL int16_function(volatile kbd_regs_t r)
             ascii_code = 0;
         else if (ascii_code == 0xE0)
             ascii_code = 0;
+        /* Keypad '/' and keypad Enter (0Dh, with Ctrl 0Ah) are in the buffer
+         * with a scan code of E0h, which is what functions 10h and 11h give.
+         * This function and function 01h are those of a keyboard without
+         * these two keys and give the scan code of the key in the main block:
+         * GRUB, for one, takes 1C0Dh for Enter and E00Dh for another key.
+         */
+        else if (scan_code == 0xE0 && ascii_code == 0x2F)
+            scan_code = 0x35;
+        else if (scan_code == 0xE0 && (ascii_code == 0x0D || ascii_code == 0x0A))
+            scan_code = 0x1C;
         AX = (scan_code << 8) | ascii_code;
         break;
 
@@ -779,6 +789,10 @@ void BIOSCALL int16_function(volatile kbd_regs_t r)
             ascii_code = 0;
         else if (ascii_code == 0xE0)
             ascii_code = 0;
+        else if (scan_code == 0xE0 && ascii_code == 0x2F)
+            scan_code = 0x35;   /* As function 00h. */
+        else if (scan_code == 0xE0 && (ascii_code == 0x0D || ascii_code == 0x0A))
+            scan_code = 0x1C;
         AX = (scan_code << 8) | ascii_code;
         CLEAR_ZF();
         break;
