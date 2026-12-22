@@ -34,7 +34,7 @@ if [ -z "$ro_LOG_FILE" ]; then
     create_log "/var/log/vbox-uninstall.log"
 fi
 
-if [ -z "VBOX_NO_UNINSTALL_MESSAGE" ]; then
+if [ -z "$VBOX_NO_UNINSTALL_MESSAGE" ]; then
     info "Uninstalling VirtualBox"
     log "Uninstalling VirtualBox"
     log ""
