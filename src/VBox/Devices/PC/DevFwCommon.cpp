@@ -1018,9 +1018,13 @@ int FwCommonPlantDMITable(PPDMDEVINS pDevIns, uint8_t *pTable, unsigned cbMax, P
                 if (   RT_SUCCESS(rcOemStr)
                     && szBuf[0])
                 {
+                    /* The room for the table is what DMI_CHECK_SIZE asks for the structure which follows this
+                       one (type 128), behind the terminator of this one: a string of the user which leaves no
+                       room for that is refused here, with its key, and not there. */
                     size_t const cbStr = strlen(szBuf) + 1;
                     if (   (size_t)(pszStr + cbStr + 1 - (char *)pOEMStrings) > VBOX_SMBIOS_MAXSS
-                        || (size_t)(pszStr + cbStr - (char *)pTable) + DMI_TABLE_TAIL_ROOM > cbMax)
+                        ||   (size_t)(pszStr + cbStr + 1 - (char *)pTable) + sizeof(DMIOEMSPECIFIC) + DMI_TABLE_TAIL_ROOM
+                           > cbMax)
                         rcOemStr = VERR_TOO_MUCH_DATA;
                     else
                     {
@@ -1071,6 +1075,9 @@ int FwCommonPlantDMITable(PPDMDEVINS pDevIns, uint8_t *pTable, unsigned cbMax, P
 
         pEndOfTable->u8Length        = sizeof(*pEndOfTable);
         pEndOfTable->u16Handle       = 0xFEFF;
+        /* Its two terminators, which the size has.  They are written and not taken to be zero: a first pass
+           which gave up (VBOX_BIOS_DMI_FALLBACK) may have had a longer table here. */
+        memset(pszStr, 0, 2);
         *pcbDmiTables = ((uintptr_t)pszStr - (uintptr_t)pTable) + 2;
 
         /* We currently plant 10 DMI tables. Update this if tables number changed. */
