@@ -178,6 +178,10 @@
 #      phase_pictick in vbox-phases.sh.  It is about the KVM backend of the
 #      tree, and nothing of the passthrough device is in it.
 #
+#   1d. The notes for a guest which does not come up, taken of a guest which
+#      is well (SIM_PARTS has "diagself", asked for by name): one phase more
+#      on the runner, see phase_diagself in vbox-phases.sh.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -298,6 +302,9 @@ finish()
         missing=1
     fi
     if has_part pictick && ! grep -q '^runner/pictick: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part diagself && ! grep -q '^runner/diagself: ' "$STAGES"; then
         missing=1
     fi
     if [ "$STRICT" = linux ]; then
@@ -653,6 +660,9 @@ has_part biosbus && runner_phases="$runner_phases biosbus"
 # A guest whose every interrupt is one of the PIC, asked for by name, see
 # phase_pictick.
 has_part pictick && runner_phases="$runner_phases pictick"
+# What the notes for a guest which does not come up say of one which is well,
+# asked for by name, see phase_diagself.
+has_part diagself && runner_phases="$runner_phases diagself"
 # The HDA sound device and the address of its position buffer, see
 # phase_hdapos: on a tree which has the change for it, told by its source, and
 # where it is asked for by name, which shows what a tree without it does.

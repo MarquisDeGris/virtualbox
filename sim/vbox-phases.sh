@@ -808,6 +808,26 @@ phase_plain()
     end_phase
 }
 
+# What the notes for a guest which does not come up (diag_busy) say of a guest
+# which is well.  They are written where a guest does not come up, which is
+# seldom: this shows that each part of them works where the simulation runs,
+# and what they say of a guest which idles, to hold one against which does
+# not.  Asked for by name (SIM_PARTS has "diagself").  The notes are told;
+# what is checked is that the guest comes up and that it goes on after it
+# was looked at, since the last look stops the process of the VM for a
+# moment.
+phase_diagself()
+{
+    PHASE=diagself
+    reset_vm
+    if boot "the guest boots, to be looked at as one which does not come up is"; then
+        guest_goes_on "the guest runs before it is looked at"
+        diag_busy
+        guest_goes_on "the guest runs after it was looked at" 90
+    fi
+    end_phase
+}
+
 # The hot-plug capable slot without a device: a VM which is configured for a
 # device which is not there, with a layout to be built from.
 phase_emptyslot()
@@ -4508,6 +4528,7 @@ if setup; then
             fwwindow)    phase_fwwindow ;;
             biosbus)     phase_biosbus ;;
             pictick)     phase_pictick ;;
+            diagself)    phase_diagself ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;
