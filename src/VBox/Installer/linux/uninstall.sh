@@ -158,7 +158,9 @@ rm -f "$CONFIG_DIR/$CONFIG" 2> /dev/null
 rm -f "$CONFIG_DIR/$CONFIG_FILES" 2> /dev/null
 rmdir "$CONFIG_DIR" 2> /dev/null
 
-update-mime-database /usr/share/mime >/dev/null 2>&1
+# The files of the database are for everybody to read, whatever the umask is
+# which this was started with: the self-extracting installer runs with 077.
+(umask 022 && update-mime-database /usr/share/mime) >/dev/null 2>&1
 
 if [ -z "$VBOX_NO_UNINSTALL_MESSAGE" ]; then
     [ -n "$INSTALL_REV" ] && INSTALL_REV=" r$INSTALL_REV"
