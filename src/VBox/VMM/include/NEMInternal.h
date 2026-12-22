@@ -490,6 +490,10 @@ typedef struct NEMCPU
     /** Set by a thread which sends the EMT the poke signal, cleared by the EMT
      * when it has taken the pending ones off itself. */
     bool volatile               fKickPending;
+    /** Set when the EMT has handed an interrupt of the PIC to the kernel with
+     * KVM_INTERRUPT, cleared when a KVM_RUN of the run loop has told since that
+     * the kernel takes one.  With the APIC in the kernel only. */
+    bool                        fKvmHasPicIntr;
 # endif
 
     /** @name Statistics

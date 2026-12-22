@@ -1924,7 +1924,18 @@ static VBOXSTRICTRC nemHCLnxHandleInterruptFF(PVM pVM, PVMCPU pVCpu, struct kvm_
     {
         if (pRun->s.regs.regs.rflags & X86_EFL_IF)
         {
-            if (KvmEvents.interrupt.shadow == 0)
+            /*
+             * With the APIC in the kernel, the kernel has room for one
+             * interrupt of the PIC and answers EEXIST to a second.  It keeps
+             * the one it has while the APIC of the guest takes none from the
+             * PIC.  So after one was handed over, the next stays with the PIC
+             * until the kernel has told that it takes one
+             * (ready_for_interrupt_injection, with each return of KVM_RUN),
+             * and the kernel is asked to tell.
+             */
+            if (   KvmEvents.interrupt.shadow == 0
+                && (   !pVCpu->nem.s.fKvmHasPicIntr
+                    || pRun->ready_for_interrupt_injection))
             {
                 /*
                  * If CR8 is in KVM, update the VBox copy so PDMGetInterrupt will
@@ -1944,6 +1955,9 @@ static VBOXSTRICTRC nemHCLnxHandleInterruptFF(PVM pVM, PVMCPU pVCpu, struct kvm_
                         Irq.irq = bInterrupt;
                         rcLnx = ioctl(pVCpu->nem.s.fdVCpu, KVM_INTERRUPT, &Irq);
                         AssertLogRelMsgReturn(rcLnx == 0, ("rcLnx=%d errno=%d\n", rcLnx, errno), VERR_NEM_IPE_5);
+                        /* The kernel has that one now, and what it told was about the time before. */
+                        pVCpu->nem.s.fKvmHasPicIntr = true;
+                        pRun->ready_for_interrupt_injection = 0;
                     }
                     else
                     {
@@ -2682,6 +2696,11 @@ VMMR3_INT_DECL(VBOXSTRICTRC) NEMR3RunGC(PVM pVM, PVMCPU pVCpu)
                 /* A signal which has ended KVM_RUN is still pending out here, where it is blocked. */
                 if (rcLnx != 0 && iErrnoRun == EINTR)
                     nemR3LnxEmtKickConsume(pVCpu);
+
+                /* When the kernel tells that it takes an interrupt of the PIC, it has none of
+                   them any more, see nemHCLnxHandleInterruptFF(). */
+                if (pRun->ready_for_interrupt_injection)
+                    pVCpu->nem.s.fKvmHasPicIntr = false;
 
 #ifdef LOG_ENABLED
                 if (LogIsFlowEnabled())
