@@ -93,9 +93,10 @@ $ VBoxManage setextradata <varname>VM-name</varname> \
         <pre xml:space="preserve">$ VBoxManage setextradata <varname>VM-name</varname> \
 "VBoxInternal/Devices/pcbios/0/Config/DmiOEMString1"        "io.systemd.credential:mykey=myvalue"</pre>
         <p>These keys have no default value: one which is not set adds no string, and
-            <codeph>"&lt;EMPTY&gt;"</codeph> has no meaning for them. All OEM strings of a VM together, the two above
-          included, can take up to 255 bytes, which leaves about 200 bytes for these, and all DMI data of the VM has
-          to fit into 768 bytes. A VM whose strings do not fit does not start, and the error says so. </p>
+            <codeph>"&lt;EMPTY&gt;"</codeph> has no meaning for them. When one of these keys is set, the structure
+          with the OEM strings, the two strings above included, has to fit into 255 bytes, which leaves about 210
+          characters for the strings of these keys together, and all DMI data of the VM has to fit into 768 bytes. A
+          VM whose strings do not fit does not start, and the error names the key. </p>
         <p>The strings are kept in the settings of the VM and are written to its log file when it starts, like all
           of its configuration. Do not put a secret into them which whoever can read these files is not to know. </p>
       </li>

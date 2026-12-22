@@ -502,10 +502,12 @@ int FwCommonPlantDMITable(PPDMDEVINS pDevIns, uint8_t *pTable, unsigned cbMax, P
      * Strings are read by DMI_READ_CFG_STR and DMI_READ_CFG_STR_DEF, the 2nd parameter is
      * the CFGM value name.
      */
+    /* What the table has behind its last structure: the two terminators of a structure without strings, the four
+       bytes of the end-of-table entry and the two terminators of that. */
+#define DMI_TABLE_TAIL_ROOM     8
 #define DMI_CHECK_SIZE(cbWant) \
     { \
-        /* +2 for the terminators of a structure without strings, +4 for the end-of-table entry, +2 for its terminators */ \
-        size_t cbNeed = (size_t)(pszStr + cbWant - (char *)pTable) + 8; \
+        size_t cbNeed = (size_t)(pszStr + cbWant - (char *)pTable) + DMI_TABLE_TAIL_ROOM; \
         if (cbNeed > cbMax) \
         { \
             if (fHideErrors) \
@@ -1001,12 +1003,14 @@ int FwCommonPlantDMITable(PPDMDEVINS pDevIns, uint8_t *pTable, unsigned cbMax, P
         /* The strings of the user, DmiOEMString1 to DmiOEMString8: those which are set
            follow the two above in the order of their numbers, as they are.  A guest
            finds them with the rest of the table; systemd takes credentials from such
-           strings, to name one user of them.  The default data has none.  The
-           structure stays within what the SMBIOS header gives as the size of the
+           strings, to name one user of them.  The default data has none.  With them
+           the structure stays within what the SMBIOS header gives as the size of the
            largest one. */
-        int rcOemStr = VINF_SUCCESS;
+        int      rcOemStr = VINF_SUCCESS;
+        unsigned iOemStr  = 0;
+        unsigned cOemStrs = 0;
         if (!fForceDefault)
-            for (unsigned iOemStr = 1; iOemStr <= 8 && RT_SUCCESS(rcOemStr); iOemStr++)
+            for (iOemStr = 1; iOemStr <= 8; iOemStr++)
             {
                 char szName[24];
                 RTStrPrintf(szName, sizeof(szName), "DmiOEMString%u", iOemStr);
@@ -1016,30 +1020,36 @@ int FwCommonPlantDMITable(PPDMDEVINS pDevIns, uint8_t *pTable, unsigned cbMax, P
                 {
                     size_t const cbStr = strlen(szBuf) + 1;
                     if (   (size_t)(pszStr + cbStr + 1 - (char *)pOEMStrings) > VBOX_SMBIOS_MAXSS
-                        || (size_t)(pszStr + cbStr - (char *)pTable) + 8 > cbMax) /* as DMI_CHECK_SIZE has it */
+                        || (size_t)(pszStr + cbStr - (char *)pTable) + DMI_TABLE_TAIL_ROOM > cbMax)
                         rcOemStr = VERR_TOO_MUCH_DATA;
                     else
                     {
                         pszStr = (char *)mempcpy(pszStr, szBuf, cbStr);
                         iStrNr++;
+                        cOemStrs++;
                     }
                 }
+                if (RT_FAILURE(rcOemStr))
+                    break;
             }
         if (RT_FAILURE(rcOemStr))
         {
             if (fHideErrors)
             {
-                LogRel(("Configuration error: One of \"DmiOEMString1\" to \"DmiOEMString8\" is not a string or they are "
-                        "too long (%Rrc) -- using default DMI data!\n", rcOemStr));
+                LogRel(("Configuration error: \"DmiOEMString%u\" is not a string or does not fit (%Rrc) -- using default "
+                        "DMI data!\n", iOemStr, rcOemStr));
                 continue;
             }
             return PDMDevHlpVMSetError(pDevIns, rcOemStr, RT_SRC_POS,
-                                       N_("Configuration error: One of \"DmiOEMString1\" to \"DmiOEMString8\" is not a string, "
-                                          "or they are too long: the OEM strings have %u bytes together, and all DMI data "
-                                          "of the VM has %u"), (unsigned)VBOX_SMBIOS_MAXSS, cbMax);
+                                       N_("Configuration error: \"DmiOEMString%u\" is not a string or does not fit: the "
+                                          "OEM strings structure can have at most %u bytes and all DMI data of the VM at "
+                                          "most %u"), iOemStr, (unsigned)VBOX_SMBIOS_MAXSS, cbMax);
         }
-        /* As many as there are: the two above are not there when they are set to be empty. */
-        pOEMStrings->u8Count = (uint8_t)(iStrNr - 1);
+        /* With strings of the user the count is the number of strings there are; the two above are not there
+           when they are set to be empty.  Without, the structure is what it always was, the count included: the
+           DMI data of a VM which exists is not to change, see the top of this file. */
+        if (cOemStrs)
+            pOEMStrings->u8Count = (uint8_t)(iStrNr - 1);
         DMI_TERM_STRUCT;
 
         /*************************************
@@ -1075,6 +1085,7 @@ int FwCommonPlantDMITable(PPDMDEVINS pDevIns, uint8_t *pTable, unsigned cbMax, P
 #undef DMI_READ_CFG_STR
 #undef DMI_READ_CFG_S32
 #undef DMI_CHECK_SIZE
+#undef DMI_TABLE_TAIL_ROOM
     return VINF_SUCCESS;
 }
 

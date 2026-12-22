@@ -124,6 +124,12 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>BIOS, EFI: Fixed the size check of the DMI table, which let a
+          table with long DMI strings be up to three bytes longer than its
+          room</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
