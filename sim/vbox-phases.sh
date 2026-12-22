@@ -174,13 +174,17 @@ diag()
 # guest: it stopped telling after its list of PCI devices, the VM process
 # used a whole processor for ten minutes, and the logs had nothing to tell
 # by whether interrupts kept the guest busy, or its timer, or something else.
-# This notes where the processor of the guest is, five times; what the
-# interrupt controllers, the clocks and the timers of the VM have; and what
-# moves within five seconds: the counters of the VM (statdelta.pl) and what
-# the KVM of this machine counts for it.  It is all for reading: no check
-# goes by it, each command gets a short time, and a command which the build
-# or the KVM backend has nothing for prints nothing.  The phases with Windows
-# have the like of it for their guest (stuck_note in win-phases.sh).
+# This notes where the processor of the guest is, five times, with the
+# functions of its kernel where they can be named; what the interrupt
+# controllers, the clocks and the timers of the VM have; and what moves
+# within five seconds: the counters of the VM (statdelta.pl), what the KVM
+# of this machine counts for it, and the time of each thread of the process
+# of the VM, with the part of it the guest ran (threadcpu.pl; run 497 left
+# open whether it was the guest which computed or a thread of VirtualBox
+# itself).  It is all for reading: no check goes by it, each command gets a
+# short time, and a command which the build or the KVM backend has nothing
+# for prints nothing.  The phases with Windows have the like of it for their
+# guest (stuck_note in win-phases.sh).
 kvm_counts_line()
 {
     local d f
@@ -194,16 +198,43 @@ kvm_counts_line()
     done
 }
 
+# Names the functions of the kernel of the guest which addresses are in
+# (ripsym.pl).  That takes the symbol table of the kernel, which is next to
+# the disks of the guests where run.sh unpacked the kernel, and the address
+# the kernel of the guest has its text at, which the guest tells when it
+# starts ("GUEST: TEXT"): a kernel places itself at random.  Says which of
+# the two is missing where one is.
+guest_symbols() # <address>...
+{
+    local map text
+    set -- $(printf '%s\n' "$@" | sort -u)
+    [ $# -gt 0 ] || return 0
+    map=$(ls "$(dirname "${GUEST_RAW:-/nonexistent/x}")"/kroot/boot/System.map-* "/boot/System.map-$(uname -r)" 2> /dev/null | head -n 1)
+    text=$(grep -a -o -E 'GUEST: TEXT [0-9a-f]{16}' "$SERIAL" 2> /dev/null | tail -n 1 | awk '{ print $3 }')
+    if [ -z "$map" ]; then
+        echo "    | no names for these addresses: no symbol table of the kernel of the guest here"
+    elif [ -z "$text" ]; then
+        echo "    | no names for these addresses: the guest did not tell where its kernel is"
+    else
+        perl "$SIMLIB/ripsym.pl" "$map" "$text" "$@" 2>&1 | awk '{ print "    | " substr($0, 1, 200) }'
+    fi
+    return 0
+}
+
 diag_busy()
 {
-    local i=0 what
+    local i=0 what look rips= pid
     [ "$(vmstate)" = running ] || return 0
+    pid=$(pgrep -f "VBoxHeadless.*--comment $VM " | head -n 1)
     echo "    ---- where the processor of the guest is, five looks a second apart:"
     while [ "$i" -lt 5 ]; do
-        echo "    | $(VBM_TIMEOUT=20 vbm debugvm "$VM" getregisters --cpu=0 cs rip rsp rflags 2> /dev/null | tr -s ' \n' '  ' | awk '{ print substr($0, 1, 200) }')"
+        look=$(VBM_TIMEOUT=20 vbm debugvm "$VM" getregisters --cpu=0 cs rip rsp rflags 2> /dev/null | tr -s ' \n' '  ' | awk '{ print substr($0, 1, 200) }')
+        echo "    | $look"
+        rips="$rips $(echo "$look" | grep -a -o -i -E 'rip *=? *(0x)?[0-9a-f]{8,16}' | grep -a -o -i -E '[0-9a-f]{8,16}$' | head -n 1)"
         sleep 1
         i=$((i + 1))
     done
+    guest_symbols $rips
     for what in ioapic lapic clocks activetimers; do
         echo "    ---- debugvm info $what:"
         VBM_TIMEOUT=30 vbm debugvm "$VM" info "$what" 2> /dev/null | tr -d '\r' | grep -a -v '^ *$' \
@@ -219,6 +250,12 @@ diag_busy()
     perl "$SIMLIB/statdelta.pl" "$SIM_WORK/stat-a.xml" "$SIM_WORK/stat-b.xml" 30 2> /dev/null \
         | awk '{ print "    | " substr($0, 1, 200) }'
     rm -f "$SIM_WORK/stat-a.xml" "$SIM_WORK/stat-b.xml"
+    echo "    ---- which threads of the process of the VM used a processor in five seconds, and how much of it as a guest:"
+    if [ -n "$pid" ]; then
+        perl "$SIMLIB/threadcpu.pl" "$pid" 5 12 2>&1 | awk '{ print "    | " substr($0, 1, 200) }'
+    else
+        echo "    | no process of the VM found"
+    fi
 
     # Last, the kernel of the guest is asked itself, by the keyboard of the VM
     # (Alt, SysRq and a key; the guests are started with sysrq_always_enabled,
@@ -234,6 +271,18 @@ diag_busy()
     done
     echo "    ---- what the kernel of the guest says when it is asked by SysRq where its processor is and what is blocked:"
     tail -n "+$((from + 1))" "$SERIAL" 2> /dev/null | tr -d '\r' | awk 'NR <= 90 { print "    | " substr($0, 1, 200) }'
+
+    # And where the threads of the process of the VM are in their own code,
+    # where there is a debugger: a thread which computes without the guest is
+    # found by that.  The process stands still meanwhile, so this comes last.
+    if [ -n "$pid" ] && command -v gdb > /dev/null 2>&1; then
+        echo "    ---- where the threads of the process of the VM are:"
+        timeout -k 5 90 gdb -batch -p "$pid" -ex "thread apply all bt 8" 2>&1 \
+            | grep -a -E '^Thread |^#[0-9]+ ' | awk 'NR <= 280 { print "    | " substr($0, 1, 170) }'
+        kill -CONT "$pid" 2> /dev/null
+    elif [ -n "$pid" ]; then
+        echo "    ---- no look at the threads of the process of the VM: no gdb here"
+    fi
     return 0
 }
 
@@ -314,15 +363,17 @@ reset_vm()
 }
 
 # How the VM and the machine it runs on are getting on, for telling a slow run
-# from a broken one: the load and the CPU time of the machine (the last number
-# of the cpu line is the time something else had its processors), the threads
-# which used most of a processor, and how far the timers VirtualBox emulates
-# are behind.  They fall behind when the thread of the CPU is late for them.
+# from a broken one: the load and the CPU time of the machine (of the cpu
+# line, the eighth number is the time something else had its processors, and
+# the last two are the time guests ran, which the first two have in them as
+# well), the threads which used most of a processor, and how far the timers
+# VirtualBox emulates are behind.  They fall behind when the thread of the
+# CPU is late for them.
 pace_note()
 {
     local lag
     echo "    ---- pace: phase $PHASE, the VM was started $(( $(date +%s) - VM_T0 )) s ago; load $(cut -d' ' -f1-4 /proc/loadavg 2> /dev/null)"
-    echo "    | $(grep -m 1 '^cpu ' /proc/stat 2> /dev/null | cut -d' ' -f1-10)"
+    echo "    | $(grep -m 1 '^cpu ' /proc/stat 2> /dev/null | cut -d' ' -f1-12)"
     echo "    | $(grep -E '^(MemAvailable|AnonHugePages)' /proc/meminfo 2> /dev/null | tr -s ' ' | tr '\n' ' ')"
     ps -eLo pcpu,comm --sort=-pcpu 2> /dev/null | head -n 6 | sed 's/^/    | /'
     lag=$(VBM_TIMEOUT=60 vbm debugvm "$VM" statistics --pattern '/TM/VirtualSync/CurrentOffset' 2> /dev/null \

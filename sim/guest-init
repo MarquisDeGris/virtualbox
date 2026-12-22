@@ -39,6 +39,10 @@ say "UP $(uname -r)"
 # How many bits of physical address the processor of the VM tells of: the
 # firmware of the VM places memory of devices by that.
 say "CPU$(awk -F: '/^address sizes/ { print $2; exit }' /proc/cpuinfo)"
+# Where the kernel has its text, which it places at random when it starts:
+# with it and the symbol table of the kernel the simulation can name the
+# function a processor of this guest is in when the guest is stuck.
+say "TEXT $(awk '$3 == "_text" { print $1; exit }' /proc/kallsyms 2> /dev/null)"
 
 for m in $(cat /modules.list 2> /dev/null); do
     insmod "/modules/$m" || say "insmod $m failed"

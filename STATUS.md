@@ -4720,12 +4720,42 @@ to 140 ms, which was when the process had ended (runs 438 to 444).
   power-off are in the kernel, in an interrupt handler which sets the
   timer of the APIC; the log of the VM and the kernel of the simulated
   host say nothing about it. What they do not tell is what kept the
-  guest busy. Two things could, and neither is shown: interrupts of
-  the drive (the device passes an INTx interrupt on as a pulse and
-  asks the device again, up to 500 times a second for a device nobody
-  deals with), or the timer of the guest, which the KVM backend of
-  upstream serves late (the phase `devtime` is left out on this tree
-  for that). The guest has the line of the drive to itself in this
+  guest busy. The counters of the VM at power-off, held against the 13
+  earlier runs of the phase whose logs of the VM are kept, say what it
+  was not. It was not a flood of interrupts of the drive (the device
+  passes an INTx interrupt on as a pulse and asks the device again, up
+  to 500 times a second for a device nobody deals with): every pulse
+  makes the thread of the processor leave KVM by a signal, and it left
+  that way 24,912 times in 685 seconds, 36 times a second with
+  everything else which wakes it. The guest took 19 interrupts of the
+  drive and acknowledged each: the exits which no counter of the VM
+  has are those acknowledgements, 39 to 41 in a whole phase in 12 of
+  the 13 earlier runs (70 in one), which is what the guest tells for
+  the line of the drive at the end of the phase. So the drive answered
+  while its driver set it up; whether a twentieth interrupt was due is
+  not known. And the guest touched no emulated device in the ten
+  minutes: the exits for I/O ports and for device memory are those of
+  one start (76,191 and 59,475, against 73,848 to 83,437 and 59,124 to
+  60,793 in the earlier runs). What is left is a guest which computes
+  where nothing comes out to VirtualBox: in its own memory, with the
+  timer of its APIC (which the kernel of the simulated host serves
+  under this backend), or in the registers of the drive, which are
+  mapped into it; or a thread of the VM process which computes on its
+  own. A reader who had not written the code went through the INTx
+  path of the device, the bridge, the I/O APIC and the KVM backend of
+  upstream with these symptoms and found no cause. Two things in the
+  KVM backend of upstream were read on the way, neither shown to
+  matter here and neither tried in a run. KVM is told the routes of
+  the I/O APIC only when the guest writes an entry as level triggered,
+  so routes of an earlier use stay, and acknowledgements come out to
+  VirtualBox for vectors which need none (the phase `intx`, which
+  resets the VM, has 2,400 to 7,100 exits without a counter in the
+  four runs on this line and about 90 on the other lines, which would
+  fit). And the backend goes into the guest without a look at the
+  requests which are queued, and a signal which arrives between its
+  look at the timers and the entry is spent, so a request, which an
+  INTx pulse is, can wait until the processor comes out for something
+  else. The guest has the line of the drive to itself in this
   phase as in `intx`: a guest without MSI does not run the slot, and
   the earlier runs show the NVMe driver alone on the line. What stands
   out among the runs: of the 22 before, three were on the development
@@ -4748,6 +4778,12 @@ to 140 ms, which was when the process had ended (runs 438 to 444).
 - If the interrupt thread does not answer in its five seconds while
   the interrupts are being switched off, the device and the thread
   disagree about the mode until the guest picks another one.
+- The interrupt thread takes an eventfd which reports an error for
+  one which has an interrupt: it reads, finds nothing and waits again,
+  which returns at once. An eventfd which stays in error would keep
+  the thread at a whole processor with no line in the log. None is
+  known to get there while the thread looks at it (found by reading on
+  2026-12-22; it goes in with the next change to the device).
 
 ### What upstream has since October, merged (2026-12-11)
 
@@ -7224,7 +7260,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-22 | Of the two runs which are left of the day after the tests, the simulation of the 7.2 line with the KVM backend goes first and the one of the development line second; the 7.1 line with the KVM backend, which waits for its simulation since 2026-12-21, waits a day more | The 7.2 line with the KVM backend is what the package for the hardware test is built from, and the development line is the one of merge request 1; nobody waits for a package of the 7.1 line |
 | 2026-12-22 | A wait for a run is a background task of the session which reports back, not an alarm set for a later time | On the night to 2026-12-22 the session stood still from 00:00 to 04:39 UTC: an alarm set for 00:07 arrived with the next timer run only, and no run was started in that time. Four of the hours of the day were lost for runs, none of the work |
 | 2026-12-22 | The simulation gets a phase which runs the device with the legacy interface of VFIO, container and group, against a real kernel (`legacy`, the last phase of the part `simhost`; meta `4aba94f`, not run yet) | A host whose kernel has no iommufd takes that interface. The testcase has it with a kernel which is made up, the simulation had it not at all. And the setting of `vfio_iommu_type1` for a host without interrupt remapping counts when a VM is built with that interface and nowhere else, so that is where the refusal of the device is tried. A fallback which the stage `unsafe_refused` had for some hours on this day took a later `plugpci` for that place, which was wrong, and is taken back (meta `628ecb9`); no run got to it |
-| 2026-12-22 | The one failure of run 497 (phase `intxslot`: a guest which uses no MSI did not come up with the device in the hot-plug capable slot) gets no run for trying it again, and nothing in the device is changed for it. The simulation notes more for a guest which does not come up (`diag_busy`: where the processor of the guest is, five times; I/O APIC, APIC, clocks and timers of the VM; the counters of the VM and of KVM which move within five seconds; and the kernel of the guest is asked by SysRq, from the keyboard of the VM, for the backtrace of its processor and its blocked tasks) | The logs of the run cannot tell whether interrupts of the drive kept the guest busy, or its timer, or something else, and a change to the device for a cause which is not shown would be a guess. The phase had passed 22 times before and is part of every run with the part simhost, so when it happens again the log has what tells those apart. The six runs of the day were used |
+| 2026-12-22 | The one failure of run 497 (phase `intxslot`: a guest which uses no MSI did not come up with the device in the hot-plug capable slot) gets no run for trying it again, and nothing in the device is changed for it. The simulation notes more for a guest which does not come up (`diag_busy`: where the processor of the guest is, five times; I/O APIC, APIC, clocks and timers of the VM; the counters of the VM and of KVM which move within five seconds; and the kernel of the guest is asked by SysRq, from the keyboard of the VM, for the backtrace of its processor and its blocked tasks) | The logs of the run cannot tell whether interrupts of the drive kept the guest busy, or its timer, or something else, and a change to the device for a cause which is not shown would be a guess. The phase had passed 22 times before and is part of every run with the part simhost, so when it happens again the log has what tells those apart. The six runs of the day were used. Later the same day the counters of the run were held against the earlier runs, and a reader who had not written the code went through the INTx path and the KVM backend of upstream: no cause, and a flood of interrupts of the drive is ruled out, so the device stays as it is. The simulation got three more notes for such a guest: the time of each thread of the VM process with the part of it the guest ran, the names of the kernel functions the processor of the guest is in, and the threads of the VM process as a debugger sees them |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
