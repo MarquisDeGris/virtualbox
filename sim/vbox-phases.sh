@@ -4656,6 +4656,64 @@ savefail_rounds()
         dmesg | grep -a -E 'segfault|general protection|VBoxHeadless|EMT' | tail -n 4 | awk '{ print "    | " substr($0, 1, 220) }'
     fi
 }
+# The same without a saving which fails.  Main neither pauses nor resumes a VM
+# for a snapshot which the user had paused before, and the resume of the user
+# is one more which the root hub of upstream passes by: so reads the code, and
+# these rounds show what a tree does.
+savepause_rounds()
+{
+    local rc st att0 att1 what
+    local upstream="a tree with the root hub of upstream"
+    wait_serial 'GUEST: k: .*usb [0-9.-]+: new ' 30 || echo "    the guest tells of no USB device"
+    att0=$(vusb_attached)
+    run controlvm "$VM" pause
+    if ! wait_state paused 20; then
+        stage "the VM is paused by its user" FAILED "it is in state '$(vmstate)'"
+        return 1
+    fi
+    VBM_TIMEOUT=300 run snapshot "$VM" take savefail-3
+    rc=$?
+    sleep 2
+    st=$(vmstate)
+    what="a snapshot of a VM which its user had paused is taken and the VM stays paused"
+    if [ "$rc" != 0 ] || [ "$st" != paused ]; then
+        stage "$what" FAILED "VBoxManage ended with $rc, the VM is in state '$st'"
+        diag
+        return 1
+    fi
+    stage "$what" ok
+    serial_mark
+    run controlvm "$VM" resume
+    guest_goes_on "the guest runs on after its user has resumed the VM" 60 || return 1
+    att1=$(vusb_attached)
+    grep -a -E "VUSB: " "$VMDIR/Logs/VBox.log" 2> /dev/null | tail -n 6 | awk '{ print "    | " substr($0, 1, 220) }'
+    what="the VM has its USB devices again after the snapshot of the paused VM"
+    if [ "$att1" -gt "$att0" ]; then
+        stage "$what" ok "devices attached, as the log of the VM tells: $att0 before it, $att1 after it"
+    elif [ "$SAVE_FAIL_FIXED" = yes ]; then
+        stage "$what" FAILED "no device was attached again"
+    else
+        stage "$what" skipped "$upstream: no device was attached again"
+    fi
+    serial_mark
+    VBM_TIMEOUT=300 run snapshot "$VM" take savefail-4
+    rc=$?
+    sleep 3
+    st=$(vmstate)
+    what="a snapshot of the running VM is taken after that and the VM runs on"
+    if [ "$rc" = 0 ] && [ "$st" = running ]; then
+        stage "$what" ok
+        guest_goes_on "the guest runs on after that snapshot" 60
+    elif [ "$SAVE_FAIL_FIXED" = yes ]; then
+        stage "$what" FAILED "VBoxManage ended with $rc, the VM is in state '$st'"
+        diag
+    else
+        stage "$what" skipped "$upstream: VBoxManage ended with $rc, the VM is in state '$st'"
+        tail -n 6 "$VMDIR/Logs/VBox.log" 2> /dev/null | awk '{ print "    | " substr($0, 1, 220) }'
+        dmesg | grep -a -E 'segfault|general protection|VBoxHeadless|EMT' | tail -n 4 | awk '{ print "    | " substr($0, 1, 220) }'
+    fi
+}
+
 phase_savefail()
 {
     local tiny="$SIM_WORK/tinysnap" s
@@ -4670,9 +4728,17 @@ phase_savefail()
     if boot "a VM with a USB controller and the USB tablet boots the guest"; then
         savefail_rounds "$tiny"
     fi
+    keep_logs -failed
     end_phase
     reset_vm
-    for s in savefail-2 savefail-1; do
+    # The second part, with a VM started anew and room in the folder.
+    mount -o remount,size=2g "$tiny"
+    if boot "the VM boots the guest again, for a snapshot of a paused VM"; then
+        savepause_rounds
+    fi
+    end_phase
+    reset_vm
+    for s in savefail-4 savefail-3 savefail-2 savefail-1; do
         if snapshot_names | grep -a -q "=\"$s\""; then
             VBM_TIMEOUT=300 run snapshot "$VM" delete "$s"
         fi

@@ -5101,8 +5101,14 @@ upstream and nothing else (1604 files, 1231 lines added, 261 removed);
 no file of this work is touched by it. The merges were made without a
 checkout (`git merge-tree`), and the copies of `main` and `VBox-7.2` in
 the fork are brought up by GitHub itself (`.ci-tools/fork-sync.sh`).
-The first build of a merged tree is the simulation run of the 7.2 line
-with the KVM backend of that evening, see "CI runs".
+The first build of a merged tree is run 498, the simulation run of the
+7.2 line with the KVM backend of that evening (see "CI runs"): the tree
+with the new library builds, the device testcases and the testcases of
+the tree pass, and the simulation on the runner passes. No VM of the
+simulation had a TPM so far, so the library was compiled and not used;
+a phase which uses it (`tpm`: a VM with TPM 1.2 and one with 2.0, each
+started, its state saved and loaded, and started again) is written and
+goes into the next simulation runs.
 
 **The 7.1 lines.** Upstream's 7.1 branch has libtpms 0.9.7 and got
 nothing. The library's project has released 0.9.8 together with
@@ -5112,7 +5118,25 @@ gets) the change from 0.9.7 to 0.9.8 is brought to
 `pci-passthrough-hotplug-7.1` and its KVM line as a commit of this
 fork: the difference of the two releases of the library applied to the
 directory of the tree, which has upstream's own changes in it. Decided
-here, provisional; not done yet.
+here, provisional.
+
+Done the same evening as one commit on `scratch/tpm098-71` (`4509e72e`,
+on `pci-passthrough-hotplug-7.1`, pushed, not built yet). The
+difference between the tags v0.9.7 and v0.9.8 of the library (fetched
+from its project, 34 files) applies to the directory of the tree
+without a conflict. Checked file by file against the two releases: 31
+of the 34 files were the files of 0.9.7 and are the files of 0.9.8
+afterwards, byte for byte; the other three (`tpm12/tpm_crypto.c`,
+`tpm2/NVMarshal.c`, `tpm_library.c`) have changes of VirtualBox, which
+are the same lines before and after, and no change of 0.9.8 falls into
+a part which VirtualBox has replaced by code of its own (`#ifndef VBOX
+... #else`). The directory is `src/libs/libtpms-0.9.8` now, with the
+three places which name it. One function of OpenSSL is new to the
+library (`CRYPTO_memcmp`), and the list of what the runtime exports on
+a Windows host has it now, as upstream did for 0.10.3; that part
+cannot be built here. Next: a build and a simulation run with the phase
+`tpm`, then `pci-passthrough-hotplug-7.1` is moved and merged into its
+KVM line.
 
 ### The host going to sleep with a device in a VM (2026-12-11)
 
@@ -5559,10 +5583,10 @@ is for VMs without a card of their own.
 | 1012 (a report of this work) | the timers of a VM with the KVM backend of upstream served when they are due, and no guru meditation where a guest has its timer interrupt come through the 8259A | written on 2026-12-22 as a change for the fork: branch `fix/nem-kvm-timer-deadline`, two commits on `main`, read three times, not built or run yet; see "Issue 1012, the change" below |
 | 1066 and 522 (bug reports of other reporters) | after `VirtualBox-*.run uninstall` the MIME database of the host is for root alone to read and a desktop finds the type of no file | the cause in report 1066 was read against the tree and the released file on 2026-12-22 and is as told; the change the reporter proposes, and one more line of the same script, as merge request [#17](https://github.com/MarquisDeGris/virtualbox/pull/17); a comment on each report (the two are the same, which neither said); not run, see "Report 1066" below |
 | 1064, 1065 (bug reports of another reporter) | the installer for Windows sets file associations where it was told not to, and takes `.vhd` away from Windows for good | looked at on 2026-12-22, not taken up: the installer for Windows is not built here, so a change to it could not even be built, let alone tried |
-| 1067 (a bug report of another reporter) | in a boot menu the Enter key of the numeric keypad ends the countdown and starts nothing | the cause was read from the BIOS on 2026-12-22, see "Report 1067" below; the simulation has a phase which sends the key to GRUB (`kpenter`, asked for by name), to run on 2026-12-23 on a tree without the change; a comment on the report after that run; the change is the branch `fix/bios-keypad-enter` (the C source only, local, not built), whose listings take a run with the 16-bit compiler, which the workflow can fetch since 2026-12-22 (no such run yet) |
+| 1067 (a bug report of another reporter) | in a boot menu the Enter key of the numeric keypad ends the countdown and starts nothing | the cause was read from the BIOS on 2026-12-22, see "Report 1067" below; the simulation has a phase which sends the key to GRUB (`kpenter`, asked for by name), and run 498 of 2026-12-24 shows the report with it on a tree with upstream's BIOS; the change is the branch `fix/bios-keypad-enter` (the C source only, local, not built), whose listings take a run with the 16-bit compiler, which the workflow can fetch since 2026-12-22 (no such run yet); a comment on the report after that run |
 | 974, 1000, 1043 (bug reports of other reporters) | the kernel modules of the Guest Additions do not build any more after a kernel update of the guest: Ubuntu 22.04 (HWE) and 24.04 with 6.8.0-149, Debian 13 with 6.12.117, CentOS Stream 10 with 6.12.0-284 | the causes looked up on 2026-12-22 (changes of kernel 6.19 in older kernels), see "Reports 974, 1000 and 1043" below; branch `scratch/kmod-v2` @ `229a206d` with three commits (pushed); a workflow which builds the modules for the kernels of distributions (`ga-kmod`). Its runs of 2026-12-24: upstream's code fails as the three reports say, with the commits all modules build for Debian 13, Ubuntu 24.04 and 22.04 HWE, CentOS Stream 9 and 10, AlmaLinux 9 and 10 and Fedora. Open: a build for the stable series of kernel.org (6.6, 6.18), then the merge request |
 | 1034 (a bug report of another reporter) | on a Linux host a desktop shows VDI, VMDK and VHD images with the icon of any hard disk although the packages install pictures for them | branch `fix/linux-icons-shared-mime-names` @ `38ee7a9f` (one commit on `main`, pushed on 2026-12-22, not built): the makefile of the Linux installer installs the same pictures also under the names a desktop asks for. Read on that day from the data file of shared-mime-info at its releases: since 2.2 it has types of its own for these formats (`application/x-vdi-disk`, `x-vmdk-disk`, `x-vhd-disk`, and `application/ovf` for an OVA archive) with the types of `virtualbox.xml` as aliases, so a file has the type of the database and its icon is asked for by that name; 2.1 does not have them. The three installers (`install.sh`, the rules for Debian, the spec for RPM) take whatever the icon directories of the build have, so the list in the makefile is the one place; kBuild makes one rule for each target name, so one picture under two names is two entries. The OVA picture goes in under `application-ovf` by the same reading, which the report does not name. Debian unstable has files of these names in one icon theme of its own directory only, none in `hicolor` (its search of package contents, same day). A merge request follows a build which shows the files in the output |
-| 1015 (a bug report of another reporter) | after a snapshot of a running VM was cancelled in the Manager, the Manager ends, and at the next snapshot the VM process ends | branch `fix/save-cancelled-usb-and-gui` @ `ecc3cc40` (two commits on `main` @ `9bdaee97`, local, not pushed, not built; a second reader is reading them). Read on 2026-12-22 from the two traces of the report and the sources, see "Report 1015" below. The VM process: for a saving the USB root hub takes the devices which have no saved state away from the guest and gives them back only when the VM is resumed after a state was saved; Main resumes a VM whose saving failed or was cancelled for another reason, so the devices stay away and the next saving detaches devices which are not attached. The Manager: closing the notification of a progress cancels it, the cancelling waits in an event loop of its own, and what is handled in there can delete the notification under its caller. The simulation has a phase for the first of the two, `savefail` (asked for by name), not run yet |
+| 1015 (a bug report of another reporter) | after a snapshot of a running VM was cancelled in the Manager, the Manager ends, and at the next snapshot the VM process ends | branch `fix/save-cancelled-usb-and-gui` @ `1811025c` (two commits on `main` @ `ef93649c`, pushed on 2026-12-24, read by two readers, not built). See "Report 1015" below. The VM process: for a saving the USB root hub takes the devices which have no saved state away from the guest and gives them back only when the VM is resumed after a state was saved; Main resumes a VM whose saving failed or was cancelled for another reason, and a VM the user had paused is resumed by the user, so the devices stay away and the next saving detaches devices which are not attached. Run 498 of 2026-12-24 shows it on a tree with upstream's root hub, without the Manager: a snapshot which fails for want of space, the guest without its tablet, the VM process gone at the next snapshot (phase `savefail`, asked for by name). The Manager: closing the notification of a progress cancels it, the cancelling waits in an event loop of its own, and what is handled in there can delete the notification under its caller; read, not run. Open: a simulation run of the branch, the merge request, a comment on the report |
 | 772, 606, 675 | JSON from the commands which have `--machinereadable`; more settings for the unattended installation of Debian; LZ4 for saved states | read on 2026-12-21, not taken up. The first is the output of `VBoxManage showvminfo` and its like made a second time, in several hundred places, to be of use (lists of adapters and folders, not the flat names of today). The second is asked of the wizard of the graphical user interface. The third changes the format of saved states, which every VM with a state depends on, for a gain nobody measured |
 | 502 | more written down about how to write a debugger plug-in and how to add something which is called by a name | a text in the header, merge request [#15](https://github.com/MarquisDeGris/virtualbox/pull/15) since 2026-12-21 (branch `doc/dbgf-plug-in`, one commit on `main`, `78be48e0`): the Doxygen group of the plug-in interface in `include/VBox/vmm/dbgf.h` says how the module is named, what its entry point is called with, what it can register (info handlers, guest OS diggers), that the commands of the console are not part of the interface, and how a plug-in is found and loaded. A comment only; checked by reading the code it tells of, no plug-in was written and loaded |
 | 183 (reported as a bug) | more than seven USB devices of the host in a VM | a text for the manual, merge request [#14](https://github.com/MarquisDeGris/virtualbox/pull/14) since 2026-12-21 (branch `doc/usb-port-count`, one commit on `main`, `4072dc27`): a section "Number of USB Ports" in "USB Settings". Each USB device takes a port of a virtual controller, the USB tablet as well; the xHCI controller has 8 ports for USB 1.1 and 2.0 devices and 6 for USB 3.0, and the numbers are configuration values (`USB2Ports`, `USB3Ports`, up to 32 together), which a developer of upstream gave in the report and the manual did not have. Checked by reading the three controllers and the USB part of the VMM; no VM was started with more ports. What the report also tells of, filters which do not take their device at the start of the VM, is not looked into |
@@ -5947,9 +5971,10 @@ Windows host with the engine of that host (1044), and two of one
 reporter about NAT with Windows 11 on a Mac with an ARM processor (1045
 and 1046).
 
-**Report 1015** (branch `fix/save-cancelled-usb-and-gui` @ `ecc3cc40`,
-two commits on `main` @ `9bdaee97`, local, not pushed, not built; a
-second reader is reading them). A report of another reporter (Fedora 44
+**Report 1015** (branch `fix/save-cancelled-usb-and-gui` @ `1811025c`,
+two commits on `main` @ `ef93649c`, pushed on 2026-12-24, not built;
+read by two readers; what the report says of the VM process is shown by
+run 498, see the end of this part). A report of another reporter (Fedora 44
 as the host, 7.2.12, no comment on it): a snapshot of a running VM is
 cancelled in the Manager, the Manager ends with SIGSEGV, and when a
 snapshot of the VM, which runs on, is taken after that, the VM process
@@ -5977,8 +6002,43 @@ acts also when the flag of `vusbR3RhSavePrep` is still set, whatever the
 reason of the resume; `vusbR3RhSavePrep` leaves a device alone which an
 earlier call has detached (a VM which stayed paused between two
 savings); `vusbHubDetach` returns for a device without a port in every
-case. A saving of a running VM which is cancelled ("live") has no resume
-and is not covered.
+case.
+
+What the first reader added (2026-12-24; a reader who had written none
+of it, with the two traces and the sources), checked by me in the
+sources where it is taken as a fact here:
+
+- The first form of the commit said that a saving of a running VM which
+  is cancelled has no resume and is not covered. There is no such case:
+  the hub's part of a saving runs only with the VM suspended, so a
+  resume always follows. The sentence is gone.
+- The trouble is wider than the report. Main does not pause, and does
+  not resume, a VM which the user had paused before the snapshot
+  (`SnapshotImpl.cpp`: the task clears its pause flag for a paused VM),
+  and the user's resume has the reason "user", which upstream's
+  `vusbRhResume` passes by as well. So by the code "pause, snapshot,
+  resume" loses the devices, and a snapshot after it ends like the
+  report, with no cancelling at all. Not run yet; the phase gets rounds
+  for it.
+- With the resume attaching devices at any resume, two things which
+  upstream has as well weigh more, because a VM can stay paused for
+  long: a device plugged in while the VM is paused got the port of a
+  kept device and overwrote its entry, and a kept device which is
+  unplugged then stayed in the table as a pointer to nothing. The
+  commit now has both: `vusbHubAttach` passes by a free port whose
+  entry is taken, `vusbPDMHubDetachDevice` clears the entry, and the
+  resume takes only devices which are detached. `vusbR3RhSavePrep` also
+  gives back the reference of its lookup for a device with a saved
+  state, which upstream keeps, one for each saving.
+- In the Manager one more caller has the same shape and is guarded now
+  (`UIChooserAbstractModel::stopCloudUpdates`, which deletes its task
+  after the cancel call while a slot deletes it as well).
+
+A second reader read these additions (the same day, another agent, the
+additions and their interplay in five sequences of pause, snapshot,
+plug and unplug): they hold, with no finding in them. What that reader
+found beside them is upstream's and not touched by the commits; one of
+it is noted for the list of things to tell upstream by mail.
 
 The Manager (trace: `UINotificationProgress::close()`, then the
 delivery of a Qt signal of an object which is gone). Closing the
@@ -6006,10 +6066,32 @@ whether devices were attached again after the first (the log of the VM)
 and whether the guest got its tablet back (the guest passes on what its
 kernel says of USB devices), and whether the VM runs on after the
 second. A tree without the change (told by its source) has what goes
-wrong told and not counted. The phase has not run yet; it shows the
-state of upstream with any tree, so it goes into the next simulation run
-which is planned anyway, and a run of the branch follows when the budget
-has room. A comment on the report waits for what the runs show.
+wrong told and not counted.
+
+**Run 498 shows the report for the VM process** (2026-12-24, the 7.2
+line with the KVM backend, whose root hub is upstream's; no Manager and
+no cancelling in it, the first saving fails for want of space):
+
+- The snapshot fails (`VERR_DISK_FULL` while the memory is written),
+  Main resumes the VM, the guest runs on.
+- No device is attached again: the log of the VM has "VUSB: Attached"
+  once, from the start. The kernel of the guest says "usb 1-1: USB
+  disconnect" at the moment of the snapshot and nothing after it: the
+  guest has lost its tablet.
+- The second snapshot, 40 seconds later with room in the folder: the
+  log of the VM ends at "Changing the VM state from 'SUSPENDED' to
+  'SAVING'", `VBoxManage` fails, the VM is "aborted", and the kernel of
+  the runner has "EMT[...]: segfault at 7fa1d3451410 ... in VBoxDD.so".
+  That is the place the second trace of the report names, reached
+  without the Manager.
+
+The three stages tell that and are not counted on such a tree. What is
+left: rounds for "pause, snapshot, resume, snapshot" in the phase; a
+simulation run of the branch, which has to show the devices coming back
+and the second snapshot taken; then the merge request, and a comment on
+the report with the way to see it without the Manager and with what
+the run of the branch showed. The Manager's part cannot be run here (no
+display in the simulation); it stays read.
 
 **Report 1067** (nothing built or run yet). A report of 2026-12-22 by
 another reporter: where a guest has a boot menu (GRUB, the Boot Manager
@@ -6067,9 +6149,16 @@ asked for by name, boots a CD with GRUB and BIOS firmware whose menu
 waits 300 seconds, sends the scan codes of the keypad key (E0 1C),
 looks whether the entry starts within 20 seconds, and if not sends the
 key of the main block. A tree without the change has the outcome told
-and not counted. To run on 2026-12-23 with the run which fetches the
-build. The report gets a comment with the cause after that run, not
-before: what a comment says in public should have been seen once.
+and not counted.
+
+**Run 498 shows the report** (2026-12-24, the 7.2 line with the KVM
+backend, which has upstream's BIOS): GRUB's menu is up, the scan codes
+of the keypad key are sent, and no entry starts within 20 seconds; the
+key of the main block starts it. The stage tells so and is not counted.
+What is left: the run of `fix/bios-keypad-enter` with the 16-bit
+compiler and this phase, which shows the change, and then the comment
+on the report with both: what a comment says in public should have
+been seen once.
 
 **Reports 974, 1000 and 1043** (branch `scratch/kmod-v2` @ `7337d38a`,
 four commits on `main` @ `ef93649c`, pushed, built for the kernels of
@@ -8230,6 +8319,7 @@ a virtual machine.
 | 495 | `scratch/unsafeirq-71` @ `9906df62` | tests | passed | 14 minutes, Intel Xeon 6975P-C. The 7.1 line with the same commit: 79 pass, the testcases of the tree which count pass (`tstRTInlineAsm` reports an error and does not count, as before), no warning for the files of this work. `pci-passthrough-hotplug-7.1` was moved to this head |
 | 496 | `scratch/unsafeirq-72kvm` @ `53af654e` | sim with the parts simhost and errhost, not strict | passed | 53 minutes, AMD EPYC 9V74. The 7.2 line with the KVM backend and the device check merged in: 249 stages, none failed, none left out. The first run of the stage which switches `allow_unsafe_interrupts` of iommufd on for one `plugpci` with the slot empty: it is refused, `VBoxManage` names the parameter, the log of the VM names the file, the slot stays empty; every other phase ran with the check in the device and the parameter off. `pci-passthrough-hotplug-7.2-kvm` was moved to this head |
 | 497 | `pci-passthrough-hotplug-v1` @ `67b9f7f8` | sim with the parts simhost and errhost, not strict | passed (1 check of the simulation fails) | 86 minutes, AMD EPYC 7763. The development line with the device check: 240 stages pass, 1 fails, 2 are left out as before (the two about the time of a guest, for the KVM backend of upstream). The first run of the phase `legacy`, and its 13 stages pass: a VM which cannot open the node of iommufd has the container and the group of the legacy interface open (`/dev/vfio/vfio` and `/dev/vfio/5`, not `/dev/iommu`; the kernel of the simulated host has `CONFIG_VFIO_CONTAINER=y`), the guest reads from the drive, `unplugpci` and `plugpci` go through and the group stays with the VM while the slot is empty, and with `allow_unsafe_interrupts` of `vfio_iommu_type1` on the VM does not start and names the file. The stage for the refusal at `plugpci` with the parameter of iommufd passes on this line as well. What fails: in the phase `intxslot` the guest which uses no MSI did not come up within 600 seconds with the device in the hot-plug capable slot, for the first time in the 23 runs with the phase whose logs are at hand. It told nothing after its list of PCI devices, with the NVMe driver bound, and the VM process used a whole processor until it was powered off. Not understood, see "What is left" |
+| 498 | `pci-passthrough-hotplug-7.2-kvm` @ `a420c6e0` | sim with the parts runner, barhost, diagself, pictick, kpenter and savefail, not strict | passed | 41 minutes, Intel Xeon 6975P-C, 2026-12-24. The first build with upstream's libtpms 0.10.3 merged in: it builds, 79 device testcases pass, the testcases of the tree which count pass. 81 stages: 77 pass, none fails, 4 are left out and tell of two reports of upstream on a tree which has upstream's code there. The first run of the phase `kpenter`: GRUB's entry does not start for the Enter key of the numeric keypad and starts for the one of the main block (report 1067). The first run of the phase `savefail`: a snapshot fails for want of space, the VM runs on without its USB tablet, and at the next snapshot the VM process ends with a segfault in `VBoxDD.so` (report 1015). The phases `pictick` and `diagself` pass |
 | `ga-kmod` 1 | `main` @ `ef93649c` (upstream's code) | the modules of the Guest Additions for the kernels of Debian 13, Ubuntu 24.04, Ubuntu 22.04 HWE, CentOS Stream 10 and Fedora, not strict | passed (the builds which fail are the result) | 4 minutes, 2026-12-24. The first run of this workflow; its runs have numbers of their own. `vboxvideo` does not build for Debian's 6.12.122 (report 1000 of upstream) and Ubuntu's 6.8.0-163 (report 974), `vboxguest` does not pass modpost for 6.12.0-295.el10 (report 1043). See "Reports 974, 1000 and 1043" |
 | `ga-kmod` 2 | `scratch/kmod-v2` @ `229a206d` | the same and CentOS Stream 9, AlmaLinux 9 and 10, kernel.org 6.6.166 and 6.18.70, not strict | passed (the two of kernel.org fail for a reason of the script) | 8 minutes, 2026-12-24. With the three commits all modules build for the kernels of the three reports and for RHEL 9.9, 9.10 and 10.3 (the video module is left out where the kernel has the DRM code of kernel 7, as upstream's installer does). The two targets of kernel.org need a repaired script |
 | `ga-kmod` 3 | `scratch/kmod-v2` @ `229a206d` | the modules of the Guest Additions for kernel.org 6.6.166, 6.12.123 and 6.18.70, AlmaLinux 10 and CentOS Stream 10, not strict | passed | 3 minutes, 2026-12-24. With the repaired script all modules build for the three releases of kernel.org (compiling alone, no symbol check). The exports of the two RHEL 10 kernels: 10.3 without a namespace, 10.4 for KVM alone |
