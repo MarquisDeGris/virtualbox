@@ -250,7 +250,9 @@ static struct file_system_type                  g_SupDrvLnxFsType =
 static __typeof__(switch_fpu_return)           *g_pfnSwitchFpuReturn;
 #endif
 
-#if RTLNX_VER_MIN(6,19,0) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
+/* Kernel 6.19 exports the two functions for CR4 to the modules of KVM alone.
+   The kernels of RHEL 10.4 and later have taken that change. */
+#if (RTLNX_VER_MIN(6,19,0) || RTLNX_RHEL_RANGE(10,4, 10,99)) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
 # define SUPDRV_LINUX_DYNAMIC_CR4_FUNCTIONS
 /** Function pointer to cr4_update_irqsoff(). */
 static __typeof__(cr4_update_irqsoff)           *g_pfnCr4UpdateIrqsoff;
@@ -432,7 +434,7 @@ DECLINLINE(RTUID) vboxdrvLinuxEuid(void)
 #endif
 
 
-#if RTLNX_VER_MIN(6,15,0) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
+#if (RTLNX_VER_MIN(6,15,0) || defined(SUPDRV_LINUX_DYNAMIC_CR4_FUNCTIONS)) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
 /**
  * Dynamically resolves a function we need.
  *
@@ -543,16 +545,18 @@ static int __init VBoxDrvLinuxInit(void)
                         /*
                          * Resolve symbols that was made difficult to access with 6.19.
                          */
-#if RTLNX_VER_MIN(6,15,0) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
+#if (RTLNX_VER_MIN(6,15,0) || defined(SUPDRV_LINUX_DYNAMIC_CR4_FUNCTIONS)) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
                         RTDBGKRNLINFO hKrnlInfo = NIL_RTDBGKRNLINFO;
+# if RTLNX_VER_MIN(6,15,0)
                         /* Needed for FPU management. */
                         supdrvLinuxFunction(NULL, "switch_fpu_return",  (PFNRT *)&g_pfnSwitchFpuReturn,  &hKrnlInfo);
+# endif
 # ifdef SUPDRV_LINUX_DYNAMIC_CR4_FUNCTIONS
                         /* Shadow CR4 */
                         supdrvLinuxFunction(NULL, "cr4_update_irqsoff", (PFNRT *)&g_pfnCr4UpdateIrqsoff, &hKrnlInfo);
                         supdrvLinuxFunction(NULL, "cr4_read_shadow",    (PFNRT *)&g_pfnCr4ReadShadow,    &hKrnlInfo);
 # endif
-# if defined(CONFIG_X86_FRED) && IS_ENABLED(CONFIG_KVM_INTEL)
+# if RTLNX_VER_MIN(6,15,0) && defined(CONFIG_X86_FRED) && IS_ENABLED(CONFIG_KVM_INTEL)
                         if (g_fFredActive)
                             supdrvLinuxFunction(NULL, MY_FRED_ENTRY_FROM_KVM, (PFNRT *)&g_pfnX86EntryFromKvm,  &hKrnlInfo);
 # endif
