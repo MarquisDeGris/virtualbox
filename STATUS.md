@@ -5103,12 +5103,42 @@ checkout (`git merge-tree`), and the copies of `main` and `VBox-7.2` in
 the fork are brought up by GitHub itself (`.ci-tools/fork-sync.sh`).
 The first build of a merged tree is run 498, the simulation run of the
 7.2 line with the KVM backend of that evening (see "CI runs"): the tree
-with the new library builds, the device testcases and the testcases of
-the tree pass, and the simulation on the runner passes. No VM of the
-simulation had a TPM so far, so the library was compiled and not used;
-a phase which uses it (`tpm`: a VM with TPM 1.2 and one with 2.0, each
-started, its state saved and loaded, and started again) is written and
-goes into the next simulation runs.
+builds, the device testcases and the testcases of the tree pass, and
+the simulation on the runner passes.
+
+**That run did not compile the new library, and no run before it
+compiled the old one.** A sentence here said it had; the log of the run
+says otherwise, read on 2026-12-24 in the evening. The `configure` of a
+maintenance branch takes the TPM library of the distribution when it
+finds one and builds the one of the tree only with `--build-libtpms`;
+the workflow installs `libtpms-dev`, so `configure` says `Checking for
+libtpms: found` and writes `SDK_VBoxLibTpms_LIBS := tpms`, and the
+makefile of `src/libs` leaves the directory of the tree out then
+(`src/libs/Makefile.kmk`, the test of `SDK_VBoxLibTpms_INCS`). The
+library of Ubuntu 24.04 on the runner was 0.9.3-0ubuntu4.24.04.1.
+Whether that package has the changes of the eight advisories was not
+looked up. The same goes for the other libraries which `configure`
+finds, in run 498: libxml2 2.9.14, zlib 1.3, liblzf, OpenSSL 3.0.13,
+curl 8.5.0, libvpx 1.14.0, libogg, libvorbis, libjpeg, liblzma and
+libpng 1.6.43 are the ones of Ubuntu, not the ones of `src/libs`. So
+every build and every package of the 7.1 and 7.2 lines so far has had
+the TPM of Ubuntu in it (the workflow has installed the package since
+its first day, and the 169 logs kept of such builds all have that line
+of `configure`), and a merge of a library of the tree has changed
+nothing in them. (The development line is different: its
+`configure.py` takes the libraries of the tree unless told otherwise.)
+
+What follows from it, decided the same evening: the workflow asks for
+the TPM library of the tree on the maintenance branches from now on
+(`--build-libtpms`; `VBOX_SYSTEM_LIBTPMS=1` among the arguments for kmk
+asks for the one of the distribution), because that library is what a
+guest with a TPM talks to, a Windows 11 guest has one, and the changes
+for the advisories are in the tree. The other libraries stay those of
+the distribution, which get their repairs from there. A run tells
+which TPM library its build has. No VM of the simulation had a TPM so
+far; a phase which uses it (`tpm`: a VM with TPM 1.2 and one with 2.0,
+each started, its state saved and loaded, and started again) is written
+and goes into the next simulation runs.
 
 **The 7.1 lines.** Upstream's 7.1 branch has libtpms 0.9.7 and got
 nothing. The library's project has released 0.9.8 together with
@@ -8065,6 +8095,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-24 | Upstream's update of the TPM library (libtpms 0.10.3) is merged into the two 7.2 lines and the development line on the day it came. For the 7.1 lines, which upstream gave nothing, the library's own release 0.9.8 (the same eight advisories) is brought in as a commit of this fork, by the rule of 2026-11-20 | A library with public advisories is not left in a line which is offered for use. Decided here, provisional |
 | 2026-12-24 | The host driver not building for the RHEL 10.4 kernel of CentOS Stream 10 is reported to upstream (report 1071), and reports 974 and 1000 got a comment each | It is upstream's code, it is seen in a run of this fork with upstream's `main` and nothing of this work in it (`ga-kmod` run 4), anyone can see it with two lines in a container, and no report had it: the user's rule of 2026-11-27 for what can be reproduced and is not a matter of this setup. It is a build failure and no matter of security. The comments say what the runs showed and name the entries of upstream which already have parts of it (812 and 886, 918 and 955), found by a search before writing; the comment on 1000 was cut down to that cross-reference and the data for it. Decided here, provisional |
 | 2026-12-24 | A change of an open pull request of upstream which a run here can check is taken into a branch of the fork by a merge of its author's own commit (fetched under `refs/remotes/upstream/pr-<number>`), never as a copy under another name, and with a phase of the simulation which shows the defect on a tree without it. First: pull request 1030 (report 1029, the x2APIC switched off), on `scratch/main-next` together with the branch for report 1015, so that one run has both | A check by a run is what this work can add to a change somebody else wrote, and the reports it is for stay open meanwhile. One run for two changes because of the hours of a week. Provisional: decided without the user, as asked on 2026-12-22 |
+| 2026-12-24 | The builds of the maintenance lines (7.1, 7.2) compile the TPM library of the tree from now on (`--build-libtpms` in the workflow; `VBOX_SYSTEM_LIBTPMS=1` among the arguments for kmk asks for the one of the distribution). The other libraries which `configure` finds stay those of the distribution | Until now every such build had the TPM library of Ubuntu in it (0.9.3 on the runner) and none had compiled the one of the tree, which a sentence of this file had claimed for run 498. The TPM is what a guest talks to, the changes for the advisories of December are in the tree, and what is merged should be what is built and tested. The other libraries get their repairs with the distribution. Provisional: decided without the user, as asked on 2026-12-22 |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -8515,7 +8546,7 @@ a virtual machine.
 | 495 | `scratch/unsafeirq-71` @ `9906df62` | tests | passed | 14 minutes, Intel Xeon 6975P-C. The 7.1 line with the same commit: 79 pass, the testcases of the tree which count pass (`tstRTInlineAsm` reports an error and does not count, as before), no warning for the files of this work. `pci-passthrough-hotplug-7.1` was moved to this head |
 | 496 | `scratch/unsafeirq-72kvm` @ `53af654e` | sim with the parts simhost and errhost, not strict | passed | 53 minutes, AMD EPYC 9V74. The 7.2 line with the KVM backend and the device check merged in: 249 stages, none failed, none left out. The first run of the stage which switches `allow_unsafe_interrupts` of iommufd on for one `plugpci` with the slot empty: it is refused, `VBoxManage` names the parameter, the log of the VM names the file, the slot stays empty; every other phase ran with the check in the device and the parameter off. `pci-passthrough-hotplug-7.2-kvm` was moved to this head |
 | 497 | `pci-passthrough-hotplug-v1` @ `67b9f7f8` | sim with the parts simhost and errhost, not strict | passed (1 check of the simulation fails) | 86 minutes, AMD EPYC 7763. The development line with the device check: 240 stages pass, 1 fails, 2 are left out as before (the two about the time of a guest, for the KVM backend of upstream). The first run of the phase `legacy`, and its 13 stages pass: a VM which cannot open the node of iommufd has the container and the group of the legacy interface open (`/dev/vfio/vfio` and `/dev/vfio/5`, not `/dev/iommu`; the kernel of the simulated host has `CONFIG_VFIO_CONTAINER=y`), the guest reads from the drive, `unplugpci` and `plugpci` go through and the group stays with the VM while the slot is empty, and with `allow_unsafe_interrupts` of `vfio_iommu_type1` on the VM does not start and names the file. The stage for the refusal at `plugpci` with the parameter of iommufd passes on this line as well. What fails: in the phase `intxslot` the guest which uses no MSI did not come up within 600 seconds with the device in the hot-plug capable slot, for the first time in the 23 runs with the phase whose logs are at hand. It told nothing after its list of PCI devices, with the NVMe driver bound, and the VM process used a whole processor until it was powered off. Not understood, see "What is left" |
-| 498 | `pci-passthrough-hotplug-7.2-kvm` @ `a420c6e0` | sim with the parts runner, barhost, diagself, pictick, kpenter and savefail, not strict | passed | 41 minutes, Intel Xeon 6975P-C, 2026-12-24. The first build with upstream's libtpms 0.10.3 merged in: it builds, 79 device testcases pass, the testcases of the tree which count pass. 81 stages: 77 pass, none fails, 4 are left out and tell of two reports of upstream on a tree which has upstream's code there. The first run of the phase `kpenter`: GRUB's entry does not start for the Enter key of the numeric keypad and starts for the one of the main block (report 1067). The first run of the phase `savefail`: a snapshot fails for want of space, the VM runs on without its USB tablet, and at the next snapshot the VM process ends with a segfault in `VBoxDD.so` (report 1015). The phases `pictick` and `diagself` pass |
+| 498 | `pci-passthrough-hotplug-7.2-kvm` @ `a420c6e0` | sim with the parts runner, barhost, diagself, pictick, kpenter and savefail, not strict | passed | 41 minutes, Intel Xeon 6975P-C, 2026-12-24. The first build of the tree with upstream's libtpms 0.10.3 merged in, which did not compile that library (the build took the one of Ubuntu, 0.9.3, see "Merged the same day"): it builds, 79 device testcases pass, the testcases of the tree which count pass. 81 stages: 77 pass, none fails, 4 are left out and tell of two reports of upstream on a tree which has upstream's code there. The first run of the phase `kpenter`: GRUB's entry does not start for the Enter key of the numeric keypad and starts for the one of the main block (report 1067). The first run of the phase `savefail`: a snapshot fails for want of space, the VM runs on without its USB tablet, and at the next snapshot the VM process ends with a segfault in `VBoxDD.so` (report 1015). The phases `pictick` and `diagself` pass |
 | `ga-kmod` 1 | `main` @ `ef93649c` (upstream's code) | the modules of the Guest Additions for the kernels of Debian 13, Ubuntu 24.04, Ubuntu 22.04 HWE, CentOS Stream 10 and Fedora, not strict | passed (the builds which fail are the result) | 4 minutes, 2026-12-24. The first run of this workflow; its runs have numbers of their own. `vboxvideo` does not build for Debian's 6.12.122 (report 1000 of upstream) and Ubuntu's 6.8.0-163 (report 974), `vboxguest` does not pass modpost for 6.12.0-295.el10 (report 1043). See "Reports 974, 1000 and 1043" |
 | `ga-kmod` 2 | `scratch/kmod-v2` @ `229a206d` | the same and CentOS Stream 9, AlmaLinux 9 and 10, kernel.org 6.6.166 and 6.18.70, not strict | passed (the two of kernel.org fail for a reason of the script) | 8 minutes, 2026-12-24. With the three commits all modules build for the kernels of the three reports and for RHEL 9.9, 9.10 and 10.3 (the video module is left out where the kernel has the DRM code of kernel 7, as upstream's installer does). The two targets of kernel.org need a repaired script |
 | `ga-kmod` 3 | `scratch/kmod-v2` @ `229a206d` | the modules of the Guest Additions for kernel.org 6.6.166, 6.12.123 and 6.18.70, AlmaLinux 10 and CentOS Stream 10, not strict | passed | 3 minutes, 2026-12-24. With the repaired script all modules build for the three releases of kernel.org (compiling alone, no symbol check). The exports of the two RHEL 10 kernels: 10.3 without a namespace, 10.4 for KVM alone |

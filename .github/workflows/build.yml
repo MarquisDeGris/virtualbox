@@ -273,8 +273,14 @@ jobs:
             # VBOX_WITH_VMSVGA3D=1 among the arguments for kmk.  It keeps DXVK,
             # which is what renders for the graphics adapter of a VM on a Linux
             # host; "Local configuration" below does the rest.
-            for o in --disable-java --disable-kmods --disable-dxvk --with-kvm; do
+            # --build-libtpms is for the TPM library of the tree: this configure
+            # takes the one of the distribution when it finds one, and the
+            # packages above install it (run 498 was built with libtpms 0.9.3 of
+            # Ubuntu while its tree had 0.10.3).  VBOX_SYSTEM_LIBTPMS=1 among
+            # the arguments for kmk asks for the one of the distribution.
+            for o in --disable-java --disable-kmods --disable-dxvk --with-kvm --build-libtpms; do
               case "$o ${{ inputs.kmk_args }}" in "--disable-dxvk "*VBOX_WITH_VMSVGA3D=1*) continue ;; esac
+              case "$o ${{ inputs.kmk_args }}" in "--build-libtpms "*VBOX_SYSTEM_LIBTPMS=1*) continue ;; esac
               if grep -q -E "^ +${o}\)|\|${o}\)|^ +${o}\|" configure; then opts="$opts $o"; fi
             done
             # Where kBuild is: the configure of 7.1 looks one directory too high

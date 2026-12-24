@@ -194,8 +194,9 @@
 #
 #   1g. A VM with a TPM, 1.2 and 2.0 (SIM_PARTS has "tpm", asked for by name):
 #      one phase more on the runner, see phase_tpm in vbox-phases.sh.  It is
-#      about the TPM library of the tree: a start, the state of the VM saved
-#      and loaded, a second start.
+#      about the TPM library of the build, which the run tells (the one of
+#      the tree or the one of the distribution): a start, the state of the VM
+#      saved and loaded, a second start.
 #
 #   1h. The x2APIC of a VM switched off (SIM_PARTS has "x2apic", asked for by
 #      name): one phase more on the runner, see phase_x2apic in
@@ -728,6 +729,16 @@ echo "the USB root hub of the tree gives its devices back after a saving which f
 x2apic_off_fixed=no
 grep -q -s 'Turning the x2APIC off' "$WS/src/VBox/Main/src-server/PlatformX86Impl.cpp" && x2apic_off_fixed=yes
 echo "Main of the tree leaves the APIC of a VM on when its x2APIC is switched off: $x2apic_off_fixed"
+# Which TPM library the build has.  The configure of a maintenance branch
+# takes the one of the distribution when it finds one and writes a line for
+# it; the one of the tree is built into a library of its own.
+if [ ! -f "$WS/AutoConfig.kmk" ]; then
+    echo "the TPM library of the build: not told, there is no AutoConfig.kmk"
+elif grep -q -E '^ *SDK_VBoxLibTpms_LIBS' "$WS/AutoConfig.kmk"; then
+    echo "the TPM library of the build is not the one of the tree: $(grep -m 1 -E '^ *SDK_VBoxLibTpms_LIBS' "$WS/AutoConfig.kmk" | tr -s ' ')"
+else
+    echo "the TPM library of the build is the one of the tree: $(ls "$WS"/out/*/*/lib/VBox-libtpms* 2> /dev/null | head -n 1 | awk -F/ '{ print $NF }')"
+fi
 # The time of day in front of the lines of the log of a VM, on every tree: see
 # phase_logtime.
 runner_phases="$runner_phases logtime"
