@@ -6523,7 +6523,7 @@ search of the tracker should have been done on the 22nd, before the
 causes were looked up a second time.
 
 **Report 1029 and pull request 1030 of upstream** (`scratch/main-next` @
-`c2e39fd6`, pushed on 2026-12-24, not built). The report, of 2026-12-03:
+`afe4e910`, pushed on 2026-12-24, not built). The report, of 2026-12-03:
 `VBoxManage modifyvm --x2apic off` switches the APIC of the VM off as
 well, and a VM for a guest of 64 bit, with more than one processor or
 with an I/O APIC does not start without it. Read in the source on
@@ -6540,8 +6540,10 @@ it boots the guest; a tree without the change, told by its source,
 shows what the report says, which is told and not counted. And the
 commit of the pull request is merged, as its author made it, onto the
 branch for report 1015: that is `scratch/main-next`, for one run of the
-simulation with the phases `savefail`, `tpm` and `x2apic`. The phase is
-not run yet. The lines for use do not get the change this way, as a
+simulation with the phases `savefail`, `tpm` and `x2apic`. The branch
+for report 1057 (`fix/hda-position-buffer-upper-half`) is merged onto
+it as well: its phase `hdapos` has not run yet, and it runs by itself
+on a tree which has that change. The phase `x2apic` is not run yet. The lines for use do not get the change this way, as a
 merge would bring `main` along; that is decided after the run.
 
 **Report 1066** (`fix/linux-uninstall-mime-umask` @ `e8afe6bb`, two
