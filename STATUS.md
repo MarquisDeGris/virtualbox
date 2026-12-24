@@ -5975,6 +5975,50 @@ Windows host with the engine of that host (1044), and two of one
 reporter about NAT with Windows 11 on a Mac with an ARM processor (1045
 and 1046).
 
+**The tracker was read up to issue 1071 on 2026-12-24.** New since
+1046, besides the entries which have a part of their own here (1053,
+1055, 1057, 1066, 1067 and this work's 1071): a mouse pointer
+which is not shown (1047, 1063), VRDP with a client for Android (1048),
+disk plugins which do not load with hardening, with a pull request of
+the reporter (1049, 1050), message boxes of the user interface while a
+VM is paused (1051), a Windows guest on a Windows host which freezes
+(1052), Windows 7 which does not take the Guest Additions of 7.2.24
+(1054), what a Kali guest sees of the wireless network of the host
+(1056), drag and drop and the file manager (1058, 1059), a pull request
+for the manual (1061), a Proxmox guest which stops with nested
+virtualization on 7.2.24 and not on 7.2.8, on an Arch host (1062), file
+associations of the installer (1064, 1065), a Windows guest which
+freezes with the engine of a Windows host, with a memory image read by
+its reporter (1068), the TPM in the firmware's menu (1069), and a VM
+with a TPM 1.2 which ends at its start on a Windows host (1070; the
+driver of the emulated TPM was read without a finding, and the phase
+`tpm` of the simulation starts such a VM on Linux once it is run). None is
+a request, none is about a device of the host in a VM, and none was
+looked into here but 1051 and 1060. Three name 7.2.24, the release the
+7.2 lines here have (1052, 1054, 1062); none of the three has an answer.
+For 1051 the place of the second of its two messages was read
+(`UIMachineWindow.cpp`, `UISession.cpp`, `ConsoleImpl.cpp` of `main`):
+when the window of a VM is closed, the user interface asks Main whether
+the guest has entered ACPI mode, before it pauses the VM for the
+dialog; `Console::getGuestEnteredACPIMode()` answers for a VM which
+runs (or teleports, or takes a live snapshot) and returns an error for
+a paused one, and `UISession::acquireWhetherGuestEnteredACPIMode()`
+shows every error as a message. So closing the window of a VM which is
+paused already should show that message each time; read, not tried,
+and no change was written, as the builds here are without the user
+interface (`configure --build-headless`). The first message of the
+report (a query of the display) was not traced.
+Report 1060 says that Windows guests end after the login while a USB
+headset is plugged into the Linux host, not attached to a VM. Its two
+logs were read: the build is the one of Gentoo (7.2.22, kernel 7.3.8),
+the sound of the host goes through ALSA to PipeWire, the list of ALSA
+devices has 37 entries with the headset and 28 without, and the log of
+the VM which ends stops with the line of the ALSA backend opening the
+output (`ALSA: Using output device "default"`), where the other log
+goes on. That says where the log ends and not why. The code which opens
+a stream in `DrvHostAudioAlsa.cpp` was read without a finding, a
+runner has no such device, and nothing was written to the report.
+
 **Report 1015** (branch `fix/save-cancelled-usb-and-gui` @ `1811025c`,
 two commits on `main` @ `ef93649c`, pushed on 2026-12-24, not built;
 read by two readers; what the report says of the VM process is shown by
