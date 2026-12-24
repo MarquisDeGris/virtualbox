@@ -5070,6 +5070,50 @@ Oracle asks of contributors cannot be signed under a pseudonym (see
 contributions would be a place for one. That is looked at when there
 is such a place.
 
+### What upstream has since 7.2.24, merged (2026-12-24)
+
+Upstream's commits of 2026-12-23 and 2026-12-24 are one thing: the TPM
+library libtpms in version 0.10.3 in the place of 0.10.2. Five commits
+on `main` (up to `ef93649c`), four on `VBox-7.2` (up to `2a9a6e32`):
+the directory of the library under a new name, `Config.kmk` and
+`src/libs/Makefile.kmk` for it, and for Windows hosts the list of
+OpenSSL functions the runtime exports (`VBoxRT-openssl-3.0.def`).
+`VBox-7.1` has no new commit (`e307f442`).
+
+What 0.10.3 is, from the release notes and the advisories of the
+library's project (public since 2026-12-02): besides some two dozen
+other entries it has eight which carry an advisory. In the emulation of
+TPM 2.0: state of SMAC objects missing when the state is saved
+(GHSA-m5jc-r52r-v223), reads outside a buffer when a state is unpacked
+(GHSA-3j28-cv9j-8gmr), a check of the size which is left in a buffer
+(CVE-2026-85769), the decoding of OAEP made nearer to constant time
+(CVE-2026-6727), an object cleared when it is flushed (CVE-2026-6726).
+In the emulation of TPM 1.2: an offset which overflowed in the NVRAM
+commands (GHSA-mj5h-vxqm-vjf9, rated high by the project), the number
+of entries of a list in `CMK_CreateBlob` (GHSA-q844-94j6-gj2p), and CBC
+input which is not a multiple of the block size (GHSA-627q-vjcr-3fjj).
+
+**Merged the same day** into `pci-passthrough-hotplug-7.2`
+(`b103cd19`), from there into `pci-passthrough-hotplug-7.2-kvm`
+(`a420c6e0`), and `main` into `pci-passthrough-hotplug-v1`
+(`12c46d48`). All three merges are clean, and each is the change of
+upstream and nothing else (1604 files, 1231 lines added, 261 removed);
+no file of this work is touched by it. The merges were made without a
+checkout (`git merge-tree`), and the copies of `main` and `VBox-7.2` in
+the fork are brought up by GitHub itself (`.ci-tools/fork-sync.sh`).
+The first build of a merged tree is the simulation run of the 7.2 line
+with the KVM backend of that evening, see "CI runs".
+
+**The 7.1 lines.** Upstream's 7.1 branch has libtpms 0.9.7 and got
+nothing. The library's project has released 0.9.8 together with
+0.10.3, and its change list names the same eight advisories. By the
+rule of 2026-11-20 (the 7.1 lines of this fork get what the 7.2 line
+gets) the change from 0.9.7 to 0.9.8 is brought to
+`pci-passthrough-hotplug-7.1` and its KVM line as a commit of this
+fork: the difference of the two releases of the library applied to the
+directory of the tree, which has upstream's own changes in it. Decided
+here, provisional; not done yet.
+
 ### The host going to sleep with a device in a VM (2026-12-11)
 
 The plan and the hardware test name a sleep of the host (PLAN.md, the
@@ -5516,7 +5560,7 @@ is for VMs without a card of their own.
 | 1066 and 522 (bug reports of other reporters) | after `VirtualBox-*.run uninstall` the MIME database of the host is for root alone to read and a desktop finds the type of no file | the cause in report 1066 was read against the tree and the released file on 2026-12-22 and is as told; the change the reporter proposes, and one more line of the same script, as merge request [#17](https://github.com/MarquisDeGris/virtualbox/pull/17); a comment on each report (the two are the same, which neither said); not run, see "Report 1066" below |
 | 1064, 1065 (bug reports of another reporter) | the installer for Windows sets file associations where it was told not to, and takes `.vhd` away from Windows for good | looked at on 2026-12-22, not taken up: the installer for Windows is not built here, so a change to it could not even be built, let alone tried |
 | 1067 (a bug report of another reporter) | in a boot menu the Enter key of the numeric keypad ends the countdown and starts nothing | the cause was read from the BIOS on 2026-12-22, see "Report 1067" below; the simulation has a phase which sends the key to GRUB (`kpenter`, asked for by name), to run on 2026-12-23 on a tree without the change; a comment on the report after that run; the change is the branch `fix/bios-keypad-enter` (the C source only, local, not built), whose listings take a run with the 16-bit compiler, which the workflow can fetch since 2026-12-22 (no such run yet) |
-| 974, 1000, 1043 (bug reports of other reporters) | the kernel modules of the Guest Additions do not build any more after a kernel update of the guest: Ubuntu 22.04 (HWE) and 24.04 with 6.8.0-149, Debian 13 with 6.12.117, CentOS Stream 10 with 6.12.0-284 | the causes looked up on 2026-12-22 (changes of kernel 6.19 in older kernels), see "Reports 974, 1000 and 1043" below; branch `fix/ga-kmod-distro-kernels` with three commits, local, not built; a workflow which builds the modules for the kernels of distributions (`ga-kmod`), first runs on 2026-12-23 |
+| 974, 1000, 1043 (bug reports of other reporters) | the kernel modules of the Guest Additions do not build any more after a kernel update of the guest: Ubuntu 22.04 (HWE) and 24.04 with 6.8.0-149, Debian 13 with 6.12.117, CentOS Stream 10 with 6.12.0-284 | the causes looked up on 2026-12-22 (changes of kernel 6.19 in older kernels), see "Reports 974, 1000 and 1043" below; branch `scratch/kmod-v2` @ `229a206d` with three commits (pushed); a workflow which builds the modules for the kernels of distributions (`ga-kmod`). Its runs of 2026-12-24: upstream's code fails as the three reports say, with the commits all modules build for Debian 13, Ubuntu 24.04 and 22.04 HWE, CentOS Stream 9 and 10, AlmaLinux 9 and 10 and Fedora. Open: a build for the stable series of kernel.org (6.6, 6.18), then the merge request |
 | 1034 (a bug report of another reporter) | on a Linux host a desktop shows VDI, VMDK and VHD images with the icon of any hard disk although the packages install pictures for them | branch `fix/linux-icons-shared-mime-names` @ `38ee7a9f` (one commit on `main`, pushed on 2026-12-22, not built): the makefile of the Linux installer installs the same pictures also under the names a desktop asks for. Read on that day from the data file of shared-mime-info at its releases: since 2.2 it has types of its own for these formats (`application/x-vdi-disk`, `x-vmdk-disk`, `x-vhd-disk`, and `application/ovf` for an OVA archive) with the types of `virtualbox.xml` as aliases, so a file has the type of the database and its icon is asked for by that name; 2.1 does not have them. The three installers (`install.sh`, the rules for Debian, the spec for RPM) take whatever the icon directories of the build have, so the list in the makefile is the one place; kBuild makes one rule for each target name, so one picture under two names is two entries. The OVA picture goes in under `application-ovf` by the same reading, which the report does not name. Debian unstable has files of these names in one icon theme of its own directory only, none in `hicolor` (its search of package contents, same day). A merge request follows a build which shows the files in the output |
 | 1015 (a bug report of another reporter) | after a snapshot of a running VM was cancelled in the Manager, the Manager ends, and at the next snapshot the VM process ends | branch `fix/save-cancelled-usb-and-gui` @ `ecc3cc40` (two commits on `main` @ `9bdaee97`, local, not pushed, not built; a second reader is reading them). Read on 2026-12-22 from the two traces of the report and the sources, see "Report 1015" below. The VM process: for a saving the USB root hub takes the devices which have no saved state away from the guest and gives them back only when the VM is resumed after a state was saved; Main resumes a VM whose saving failed or was cancelled for another reason, so the devices stay away and the next saving detaches devices which are not attached. The Manager: closing the notification of a progress cancels it, the cancelling waits in an event loop of its own, and what is handled in there can delete the notification under its caller. The simulation has a phase for the first of the two, `savefail` (asked for by name), not run yet |
 | 772, 606, 675 | JSON from the commands which have `--machinereadable`; more settings for the unattended installation of Debian; LZ4 for saved states | read on 2026-12-21, not taken up. The first is the output of `VBoxManage showvminfo` and its like made a second time, in several hundred places, to be of use (lists of adapters and folders, not the flat names of today). The second is asked of the wizard of the graphical user interface. The third changes the format of saved states, which every VM with a state depends on, for a gain nobody measured |
@@ -6027,8 +6071,11 @@ and not counted. To run on 2026-12-23 with the run which fetches the
 build. The report gets a comment with the cause after that run, not
 before: what a comment says in public should have been seen once.
 
-**Reports 974, 1000 and 1043** (branch `fix/ga-kmod-distro-kernels`,
-three commits on `main` @ `9bdaee97`, local, not pushed, not built).
+**Reports 974, 1000 and 1043** (branch `scratch/kmod-v2` @ `229a206d`,
+three commits on `main` @ `ef93649c`, pushed, built for the kernels of
+eight distributions on 2026-12-24, see the runs at the end of this
+part; `fix/ga-kmod-distro-kernels` is to carry the same chain for the
+merge request and has an older one until then).
 Three reports of other reporters with the same shape: after an update
 of the kernel of the guest the kernel modules of the Guest Additions do
 not build any more. 974: Ubuntu 22.04 with the HWE kernel and 24.04,
@@ -6090,11 +6137,103 @@ the list ships (6.6). No kernel is started and no module loaded. From
 kernel 7 on the video module is left out, as the makefile above the
 modules does. A run is one job and takes minutes; it counts against
 the budget for runs like the others (`ci-budget.pl` counts both
-workflows since this day). Planned for 2026-12-23: one run on `main`
-(the three reports as they are, and the two facts above), then the
-branch pushed and one run on it with `strict`, then a merge request in
-the fork and a short comment on each of the three reports with what
-the runs showed.
+workflows since this day).
+
+**The runs of 2026-12-24** (the session stood still on the 23rd).
+
+*Run 1 of `ga-kmod`* (`main` @ `ef93649c`, upstream's code, the five
+default targets, 4 minutes) shows the three reports as they are:
+
+| target | kernel | vboxguest | vboxsf | vboxvideo |
+|---|---|---|---|---|
+| Debian 13 | 6.12.122 | ok | ok | FAILED: "too few arguments to function 'drm_fb_helper_restore_fbdev_mode_unlocked'" (`vbox_main.c`), report 1000 |
+| Ubuntu 24.04, and 22.04 with the HWE kernel | 6.8.0-163 | ok | ok | FAILED: "implicit declaration of function 'drm_fb_helper_alloc_info'" (`vbox_fb.c`), report 974 |
+| CentOS Stream 10 | 6.12.0-295.el10 | FAILED: modpost, "module vboxguest uses symbol __flush_tlb_all from namespace module:kvm,kvm-amd,kvm-intel, but does not import it", report 1043 | FAILED for want of vboxguest | FAILED, but see below |
+| Fedora | 7.3.10 | ok | ok | left out (kernel 7) |
+
+and the facts which were open: Ubuntu's 6.8.0-163 has the version code
+of 6.8.12 and `UTS_UBUNTU_RELEASE_ABI` 163; the kernel of CentOS Stream
+10 calls itself RHEL 10.4 (`RHEL_MAJOR` 10, `RHEL_MINOR` 4) with the
+version code of 6.12.0.
+
+Two things the run corrected:
+
+- The first commit as it was written on the 22nd would not have
+  compiled. The video module does not include the header of the runtime
+  with the version macros: `vbox_drv.h` has a copy of them, and the copy
+  has no macros for the numbers of Ubuntu. The commit now adds those to
+  the copy (the same text as `iprt/linux/version.h`, with
+  `generated/utsrelease.h` for the number).
+- The video module failing on CentOS Stream 10 is no defect of the
+  kind: upstream does not build it there. `vboxadd.sh` leaves
+  `vboxvideo` out when the makefile of the kernel has a
+  `RHEL_DRM_VERSION` of 7 or more (the DRM code of kernel 7 in a kernel
+  which calls itself 6.12 or 5.14), as it does from kernel 7 on. The
+  script of the workflow follows that rule since this run (it reads the
+  number from the headers of the kernel it builds for; `vboxadd.sh`
+  reads it from the kernel which runs).
+
+*Run 2 of `ga-kmod`* (`scratch/kmod-v2` @ `229a206d`, ten targets, 8
+minutes):
+
+| target | kernel | vboxguest | vboxsf | vboxvideo |
+|---|---|---|---|---|
+| Debian 13 | 6.12.122 | ok | ok | ok |
+| Ubuntu 24.04, and 22.04 with the HWE kernel | 6.8.0-163 | ok | ok | ok |
+| CentOS Stream 10 | 6.12.0-295.el10 (RHEL 10.4, DRM 7) | ok | ok | left out |
+| AlmaLinux 10 | 6.12.0-264.29.1.el10_3 (RHEL 10.3, DRM 7) | ok | ok | left out |
+| CentOS Stream 9 | 5.14.0-775.el9 (RHEL 9.10, DRM 7) | ok | ok | left out |
+| AlmaLinux 9 | 5.14.0-741.38.1.el9_9 (RHEL 9.9, DRM 7) | ok | ok | left out |
+| Fedora | 7.3.10 | ok | ok | left out |
+| kernel.org 6.6.166 and 6.18.70 | | FAILED | FAILED | FAILED |
+
+So the three reports are repaired for the kernels they name, and the
+kernels of RHEL 9 and of the released RHEL 10.3 build as before. The
+two targets of kernel.org failed for a reason of the script, not of the
+modules: a kernel tree which was only prepared has no list of exported
+symbols, and modpost takes every symbol of the kernel for missing; and
+`defconfig` has no fbdev emulation, so the lines in question were not
+compiled the way a distribution compiles them. Both are repaired in the
+script (a tree without that list is built with
+`KBUILD_MODPOST_WARN=1`, and the fbdev emulation is switched on); the
+ranges for 6.6 from .151 and 6.18 from .44 and .55 are therefore not
+shown by a build yet. That is the next run.
+
+A reader who had written none of it read the three commits against the
+kernel sources (CentOS Stream's at its build numbers, kernel.org's
+stable releases). Checked by me in the files the reader fetched: the
+kernels of CentOS Stream 10 are RHEL 10.3 up to build 264 and 10.4
+from 265 (that 10.3 begins with build 212 is the reader's); `__flush_tlb_all` is exported for KVM alone from build
+254 in that source; `RHEL_DRM_VERSION` is 7 from build 264. The reader
+proposed to begin the range for the pointer at 10.3 for that; not
+taken, because the released 10.3 kernel of AlmaLinux (264.29.1) builds
+with the direct call in run 2. The next run prints the lines of
+`Module.symvers` for both kernels, which settles it. The reader's other
+findings are in the kernel's and upstream's code and not in the
+commits; they are not checked by me and listed for later: on kernels
+from 6.12 on `vbox_driver_lastclose` is never called; the stub of
+`drm_fb_helper_restore_fbdev_mode_unlocked` for a kernel without fbdev
+emulation keeps one parameter; in the video module of upstream a
+suspend of the guest with 6.17 and later reads a NULL pointer of the
+helper, and `fb_deferred_io_init` is called twice from 5.19 on.
+
+**The modules of a Linux host.** The same reading found that the two
+functions for CR4 (`cr4_update_irqsoff`, `cr4_read_shadow`) are
+exported for KVM alone from build 254 of the CentOS Stream 10 kernel as
+well (checked in the fetched `common.c` of builds 253 and 254), while
+`SUPDrv-linux.c` takes them by a looked-up pointer for 6.19 and later
+only. If that holds, `vboxdrv` does not build on a host with a RHEL
+10.4 kernel, in the way report 1043 shows it for the guest. No report
+of upstream says so (searched on 2026-12-24), and it is not shown by a
+build. The workflow builds the modules of a host as well from now on
+(input `modules` = `host`: `vboxdrv`, `vboxnetflt`, `vboxnetadp`); a
+run of it comes after the next one of the guest modules, and what it
+shows decides whether a commit for the host driver follows.
+
+What follows: the run with the kernels of kernel.org, the host run,
+then the final chain on `fix/ga-kmod-distro-kernels`, a merge request
+in the fork, and a short comment on each of the three reports with
+what the runs showed.
 
 **Report 1066** (`fix/linux-uninstall-mime-umask` @ `e8afe6bb`, two
 commits on `main` @ `9bdaee97`, merge request #17; not run). A report
@@ -7600,6 +7739,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-22 | A run can build the BIOS of a VM from its C sources: with `VBOX_WITH_OPEN_WATCOM=1` among the arguments for kmk the workflow fetches Open Watcom 1.9, builds with it, has the listings of the BIOS written anew and keeps them with the logs. The change for report 1067 is a commit on the branch `fix/bios-keypad-enter` (local), and one run with the compiler and the phase `kpenter` is to build it, test it and make its listings (2026-12-25 or later, by the budget) | A change of the BIOS is no change for a build without the compiler unless the listings come with it, and nothing here could make them. The tree is for Open Watcom 1.9, which its project offers as a release file; it is fetched inside the run only. The file is not held to a hash before its first run, which prints the hash; that follows. A build with the compiler does not save its output for the builds which reuse output. What STATUS said on the same day about a check of the listings in a build with the compiler was wrong and is corrected in the section |
 | 2026-12-22 | The reports about kernel modules of the Guest Additions which do not build after a kernel update of the guest (974, 1000, 1043 of upstream) are taken up, with a workflow of its own which builds the modules for the kernels of the distributions in containers (`ga-kmod`). Its runs count against the same budget. Where a version number cannot tell whether a kernel has a change (Ubuntu's kernels with numbers of their own) the code stays as it was (decided here, provisional) | Many guests are hit by each of them, the causes are known from the kernel's own history, and nobody of the project has answered. A build of VirtualBox does not show them: the modules are built in the guest, for its kernel. A wrong guess for a kernel without the change would be a driver which takes a null pointer when it starts, which is worse than a module which is not built. |
 | 2026-12-24 | Report 1015 of upstream (the Manager and then the VM process end after a snapshot was cancelled) is taken up as an ordinary bug: two repairs on a branch of the fork, a phase of the simulation which makes a saving fail (`savefail`, asked for by name). The copies of upstream's branches in the fork (`main`, `VBox-7.2`) are brought up to upstream by GitHub's own function for forks from now on (`fork-sync.sh`), not by a push from this machine (decided here, provisional) | Both traces of the report are of code the owner of the VM reaches from the host alone (a snapshot and its cancelling), and the report is public with them, so nothing is given away by repairing it in the open. A saving which fails is something the simulation can make happen without a race: a folder too small for the state. A copy of a branch has no commits of its own, so bringing it up is a fast-forward wherever it is done, and done by GitHub no objects have to come through this machine, whose clone has no file contents of its own |
+| 2026-12-24 | Upstream's update of the TPM library (libtpms 0.10.3) is merged into the two 7.2 lines and the development line on the day it came. For the 7.1 lines, which upstream gave nothing, the library's own release 0.9.8 (the same eight advisories) is brought in as a commit of this fork, by the rule of 2026-11-20 | A library with public advisories is not left in a line which is offered for use. Decided here, provisional |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
@@ -8050,6 +8190,8 @@ a virtual machine.
 | 495 | `scratch/unsafeirq-71` @ `9906df62` | tests | passed | 14 minutes, Intel Xeon 6975P-C. The 7.1 line with the same commit: 79 pass, the testcases of the tree which count pass (`tstRTInlineAsm` reports an error and does not count, as before), no warning for the files of this work. `pci-passthrough-hotplug-7.1` was moved to this head |
 | 496 | `scratch/unsafeirq-72kvm` @ `53af654e` | sim with the parts simhost and errhost, not strict | passed | 53 minutes, AMD EPYC 9V74. The 7.2 line with the KVM backend and the device check merged in: 249 stages, none failed, none left out. The first run of the stage which switches `allow_unsafe_interrupts` of iommufd on for one `plugpci` with the slot empty: it is refused, `VBoxManage` names the parameter, the log of the VM names the file, the slot stays empty; every other phase ran with the check in the device and the parameter off. `pci-passthrough-hotplug-7.2-kvm` was moved to this head |
 | 497 | `pci-passthrough-hotplug-v1` @ `67b9f7f8` | sim with the parts simhost and errhost, not strict | passed (1 check of the simulation fails) | 86 minutes, AMD EPYC 7763. The development line with the device check: 240 stages pass, 1 fails, 2 are left out as before (the two about the time of a guest, for the KVM backend of upstream). The first run of the phase `legacy`, and its 13 stages pass: a VM which cannot open the node of iommufd has the container and the group of the legacy interface open (`/dev/vfio/vfio` and `/dev/vfio/5`, not `/dev/iommu`; the kernel of the simulated host has `CONFIG_VFIO_CONTAINER=y`), the guest reads from the drive, `unplugpci` and `plugpci` go through and the group stays with the VM while the slot is empty, and with `allow_unsafe_interrupts` of `vfio_iommu_type1` on the VM does not start and names the file. The stage for the refusal at `plugpci` with the parameter of iommufd passes on this line as well. What fails: in the phase `intxslot` the guest which uses no MSI did not come up within 600 seconds with the device in the hot-plug capable slot, for the first time in the 23 runs with the phase whose logs are at hand. It told nothing after its list of PCI devices, with the NVMe driver bound, and the VM process used a whole processor until it was powered off. Not understood, see "What is left" |
+| `ga-kmod` 1 | `main` @ `ef93649c` (upstream's code) | the modules of the Guest Additions for the kernels of Debian 13, Ubuntu 24.04, Ubuntu 22.04 HWE, CentOS Stream 10 and Fedora, not strict | passed (the builds which fail are the result) | 4 minutes, 2026-12-24. The first run of this workflow; its runs have numbers of their own. `vboxvideo` does not build for Debian's 6.12.122 (report 1000 of upstream) and Ubuntu's 6.8.0-163 (report 974), `vboxguest` does not pass modpost for 6.12.0-295.el10 (report 1043). See "Reports 974, 1000 and 1043" |
+| `ga-kmod` 2 | `scratch/kmod-v2` @ `229a206d` | the same and CentOS Stream 9, AlmaLinux 9 and 10, kernel.org 6.6.166 and 6.18.70, not strict | passed (the two of kernel.org fail for a reason of the script) | 8 minutes, 2026-12-24. With the three commits all modules build for the kernels of the three reports and for RHEL 9.9, 9.10 and 10.3 (the video module is left out where the kernel has the DRM code of kernel 7, as upstream's installer does). The two targets of kernel.org need a repaired script |
 
 
 Since 2026-12-12 GitHub refuses to start a run of the workflow, with
@@ -8076,4 +8218,6 @@ had 15 of them. 139 of the runs ended as failed, nearly all of those in
 November. There is a budget for runs from here on, see the decision of
 2026-12-14.
 
-Run numbers are those GitHub shows for the `build` workflow.
+Run numbers are those GitHub shows for the `build` workflow; the runs
+of the `ga-kmod` workflow have numbers of their own and are named with
+it.
