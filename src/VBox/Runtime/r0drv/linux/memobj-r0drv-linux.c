@@ -47,7 +47,7 @@
 #include <iprt/mem.h>
 #include <iprt/process.h>
 #include <iprt/string.h>
-#if RTLNX_VER_MIN(6,19,0) && (defined(RT_ARCH_X86) || defined(RT_ARCH_AMD64))
+#if (RTLNX_VER_MIN(6,19,0) || RTLNX_RHEL_RANGE(10,4, 10,99)) && (defined(RT_ARCH_X86) || defined(RT_ARCH_AMD64))
 # include <iprt/mp.h>
 # include <iprt/asm-amd64-x86.h>
 # ifndef X86_CPUID_FEATURE_EDX_PGE /* can't include iprt/x86.h here */
@@ -2260,7 +2260,7 @@ DECLHIDDEN(int) rtR0MemObjNativeMapUser(PPRTR0MEMOBJINTERNAL ppMem, RTR0MEMOBJ p
 /*
  * Wrapper around __flush_tlb_all and fallback code for 4.19+.
  */
-# if RTLNX_VER_MIN(6,19,0)
+# if RTLNX_VER_MIN(6,19,0) || RTLNX_RHEL_RANGE(10,4, 10,99)
 
 static DECLCALLBACK(void) rtR0MemObjLinuxFlushTlbAllOnEach(RTCPUID idCpu, void *pvUser1, void *pvUser2)
 {
@@ -2290,7 +2290,7 @@ static DECLCALLBACK(void) rtR0MemObjLinuxFlushTlbAllOnEachInvPcid(RTCPUID idCpu,
 
 static void rtR0MemObjLinuxFlushTlbAll(void)
 {
-# if RTLNX_VER_MIN(6,19,0)
+# if RTLNX_VER_MIN(6,19,0) || RTLNX_RHEL_RANGE(10,4, 10,99)
     if (RT_LIKELY(RT_VALID_PTR(g_pfnLinuxFlushTlbAll)))
         RTLNX_CET_UNSAFE_CALL(g_pfnLinuxFlushTlbAll, g_pfnLinuxFlushTlbAll());
     else

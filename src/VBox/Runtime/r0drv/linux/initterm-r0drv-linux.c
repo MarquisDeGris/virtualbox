@@ -72,7 +72,7 @@ bool g_fLnxIsCetSupported = false;
 /** Whether CET is enabled. */
 bool g_fLnxIsCetEnabled  = false;
 
-#if RTLNX_VER_MIN(6,19,0) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
+#if (RTLNX_VER_MIN(6,19,0) || RTLNX_RHEL_RANGE(10,4, 10,99)) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
 /** Pointer to __flush_tlb_all kernel symbol. */
 __typeof__(__flush_tlb_all) *g_pfnLinuxFlushTlbAll;
 #endif
@@ -168,7 +168,7 @@ DECLHIDDEN(int) rtR0InitNative(void)
      *         Which means it's needed for 5.10.  The symbol was exported
      *         before 2.6.25.
      *
-     *      - __flush_tlb_all is restricted since 6.19 (x86 & amd64).
+     *      - __flush_tlb_all is restricted since 6.19 and in RHEL 10.4 (x86 & amd64).
      */
 #if RTLNX_VER_MIN(5,10,0) /* (this works back to 2.30 in theory) */
     {
@@ -179,7 +179,7 @@ DECLHIDDEN(int) rtR0InitNative(void)
             g_pLnxInitMm = (struct mm_struct *)RTR0DbgKrnlInfoGetSymbol(hKrnlInfo, NULL,  "init_mm");
             //printk("rtR0InitNative: g_pLnxInitMm=%#lx\n", (unsigned long)g_pLnxInitMm);
             printk(KERN_INFO "rtR0InitNative: g_pLnxInitMm=%p\n", g_pLnxInitMm);
-# if RTLNX_VER_MIN(6,19,0) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
+# if (RTLNX_VER_MIN(6,19,0) || RTLNX_RHEL_RANGE(10,4, 10,99)) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
             g_pfnLinuxFlushTlbAll = (__typeof__(g_pfnLinuxFlushTlbAll))RTR0DbgKrnlInfoGetFunction(hKrnlInfo, NULL,
                                                                                                    "__flush_tlb_all");
 # endif
@@ -188,7 +188,7 @@ DECLHIDDEN(int) rtR0InitNative(void)
         else
             printk(KERN_WARNING "rtR0InitNative: RTR0DbgKrnlInfoOpen failed: %d\n", rc2);
 
-# if RTLNX_VER_MIN(6,19,0) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
+# if (RTLNX_VER_MIN(6,19,0) || RTLNX_RHEL_RANGE(10,4, 10,99)) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
         if (!RT_VALID_PTR(g_pfnLinuxFlushTlbAll))
             g_pfnLinuxFlushTlbAll = (__typeof__(g_pfnLinuxFlushTlbAll))__symbol_get("__flush_tlb_all");
         if (!RT_VALID_PTR(g_pfnLinuxFlushTlbAll))
@@ -215,7 +215,7 @@ DECLHIDDEN(void) rtR0TermNative(void)
     g_prtR0LnxWorkQueue = NULL;
 #endif
 
-#if RTLNX_VER_MIN(6,19,0) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
+#if (RTLNX_VER_MIN(6,19,0) || RTLNX_RHEL_RANGE(10,4, 10,99)) && (defined(RT_ARCH_AMD64) || defined(RT_ARCH_X86))
     /* Don't bother putting __flush_tlb_all, it's in kernel text and we
        probably got it via kallsyms anyway. */
     g_pfnLinuxFlushTlbAll = NULL;
