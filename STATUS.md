@@ -6432,8 +6432,12 @@ Upstream has pull request 956 of a kernel developer for it, of
 four files of `vboxsf`, for `PageWriteback()` which is gone and for the
 `mnt_idmap` which became `const` in the callbacks of a file system. Its
 commit applies to today's `main` without a conflict; the branch
-`scratch/linux-7.4` is `main` with that commit, its author kept and the
-place it is from named in the message. The plan: one `ga-kmod` run of
+`scratch/linux-7.4` (`4af6f576`, pushed) is a merge of that commit as
+its author made it (`b5e5161d`) into `main`. (A copy of the commit with
+its author in it is what the push guard of this work refuses, rightly:
+only the commits of upstream may leave with another identity than the
+one of this work, and the commit of a pull request of upstream is one.)
+The plan: one `ga-kmod` run of
 that branch with the modules of guest and host together (the workflow
 can do both in one run since that evening, input `modules` = `all`)
 for 7.4 of kernel.org, openSUSE Tumbleweed and Fedora's development
