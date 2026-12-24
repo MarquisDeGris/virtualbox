@@ -108,7 +108,15 @@ void UIProgressTask::cancel()
 {
     if (m_pProgressObject)
     {
+        /* The progress-object waits in an event-loop of its own for the
+         * progress to end.  What is handled in there can delete this task:
+         * when the end of the listening arrives in the same round, the owner
+         * of the task takes the progress for finished and closes itself.
+         * So guard ourself, as the progress-object does for itself: */
+        QPointer<UIProgressTask> guard = this;
         m_pProgressObject->cancel();
+        if (guard.isNull())
+            return;
         /* Notify external listeners: */
         emit sigProgressCanceled();
     }

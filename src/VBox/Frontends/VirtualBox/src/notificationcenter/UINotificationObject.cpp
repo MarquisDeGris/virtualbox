@@ -25,6 +25,9 @@
  * SPDX-License-Identifier: GPL-3.0-only
  */
 
+/* Qt includes: */
+#include <QPointer>
+
 /* GUI includes: */
 #include "UIExtraDataManager.h"
 #include "UINotificationObject.h"
@@ -130,7 +133,16 @@ void UINotificationProgress::close()
 {
     /* Cancel task: */
     if (m_pTask)
+    {
+        /* The cancel call handles events while it waits for the progress to
+         * end, and sltHandleProgressFinished can be among them: it calls us
+         * again, the model deletes us on that call, and we come back here
+         * as a deleted object.  So guard ourself: */
+        QPointer<UINotificationProgress> guard = this;
         m_pTask->cancel();
+        if (guard.isNull())
+            return;
+    }
     /* Call to base-class: */
     UINotificationObject::close();
 }

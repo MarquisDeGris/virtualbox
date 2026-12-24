@@ -26,6 +26,7 @@
  */
 
 /* Qt includes: */
+#include <QPointer>
 #include <QRegularExpression>
 #include <QThread>
 
@@ -1920,10 +1921,13 @@ void UIChooserAbstractModel::stopCloudUpdates(bool fForced /* = false */)
             AssertPtrReturnVoid(pTask);
 
             /* Wait for cloud profile refresh task to complete,
-             * then delete the task itself manually: */
+             * then delete the task itself manually.  The cancel call
+             * handles events while it waits, and a task which finishes
+             * in there is deleted by the slot for that, so guard it: */
+            QPointer<UIProgressTaskReadCloudMachineList> pGuard = pTask;
             if (!fForced)
                 pTask->cancel();
-            delete pTask;
+            delete pGuard.data();
         }
         /* For machines: */
         else
