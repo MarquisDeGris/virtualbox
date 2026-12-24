@@ -954,7 +954,7 @@ start()
     test "$(setup_complete)" = "1" || setup
 
     # Warn if Secure Boot setup not yet complete.
-    if test "$(kernel_requires_module_signature)" = "1" && test -z "$DEB_KEY_ENROLLED"; then
+    if test "$(kernel_requires_module_signature "$(uname -r)")" = "1" && test -z "$DEB_KEY_ENROLLED"; then
         if test -n "$HAVE_DEB_KEY"; then
             log "You must re-start your system to finish secure boot set-up."
         else

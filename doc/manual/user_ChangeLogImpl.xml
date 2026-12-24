@@ -118,6 +118,12 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Linux Guest Additions: Fixed the hint about signing the kernel
+          modules for Secure Boot never being logged when the service
+          starts</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
