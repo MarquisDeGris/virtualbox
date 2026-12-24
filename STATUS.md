@@ -6027,7 +6027,7 @@ with a TPM 1.2 which ends at its start on a Windows host (1070; the
 driver of the emulated TPM was read without a finding, and the phase
 `tpm` of the simulation starts such a VM on Linux once it is run). None is
 a request, none is about a device of the host in a VM, and none was
-looked into here but 1051 and 1060. Three name 7.2.24, the release the
+looked into here but 1051, 1060 and 1069. Three name 7.2.24, the release the
 7.2 lines here have (1052, 1054, 1062); none of the three has an answer.
 For 1051 the place of the second of its two messages was read
 (`UIMachineWindow.cpp`, `UISession.cpp`, `ConsoleImpl.cpp` of `main`):
@@ -6041,6 +6041,14 @@ paused already should show that message each time; read, not tried,
 and no change was written, as the builds here are without the user
 interface (`configure --build-headless`). The first message of the
 report (a query of the display) was not traced.
+Report 1069 says that the choice of the TPM in the menu of the firmware
+(2.0 or 1.2) is not kept. Read in the tree on 2026-12-24
+(`src/VBox/Devices/EFI/Firmware/SecurityPkg/Tcg/Tcg2Config/Tcg2ConfigDriver.c`,
+lines 342 to 387): at every boot the driver of that page sets the stored
+choice to the TPM which the firmware detected and writes it back, so the
+choice cannot stay; which TPM a VM has is its setting
+(`modifyvm --tpm-type none|1.2|2.0`). The report got a comment saying so
+(2026-12-24, about 21:25 UTC); nothing to change here.
 Report 1060 says that Windows guests end after the login while a USB
 headset is plugged into the Linux host, not attached to a VM. Its two
 logs were read: the build is the one of Gentoo (7.2.22, kernel 7.3.8),
