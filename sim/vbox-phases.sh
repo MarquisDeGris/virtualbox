@@ -4953,6 +4953,108 @@ phase_x2apic()
 }
 
 
+# The NVRAM of a VM with EFI and a snapshot of the running VM (report 832 of
+# upstream is about boot entries which are gone after a snapshot).  What the
+# firmware and the guest write to the NVRAM while the VM runs is in the memory
+# of the VM process, which writes the NVRAM file of the VM when the VM is
+# powered off.  Here the VM starts with a variable store which has nothing in
+# it; the firmware puts its variables there, so the file has changed after a
+# run, or what the VM wrote is not in it.  A plain run comes first and tells
+# whether that holds on this machine.  Then the same with a snapshot of the
+# running VM in between: a tree with the Main of upstream leaves the file as
+# it was, which is told and not counted, and a tree with the change for it is
+# told by its source (SIM_NVRAM_SNAP_FIXED).
+NVRAM_SNAP_FIXED=${SIM_NVRAM_SNAP_FIXED:-no}
+
+nvram_file()
+{
+    local f
+    f=$(vbm showvminfo "$VM" --machinereadable 2> /dev/null | awk -F'"' '/^NvramFile=/ { print $2 }')
+    [ -n "$f" ] || f="$VMDIR/$VM.nvram"
+    echo "$f"
+}
+
+# The NVRAM file as a short checksum and the number of lines the listing of
+# its variables has; "none" without a file.  Only for a VM which is off.
+nvram_sum() # <file>
+{
+    if [ -e "$1" ]; then
+        echo "$(sha256sum "$1" | awk '{ print substr($1, 1, 16) }')/$(vbm modifynvram "$VM" listvars 2> /dev/null | grep -c .)"
+    else
+        echo none
+    fi
+}
+
+phase_nvsnap()
+{
+    local upstream="a tree with the Main of upstream, as report 832 there says" f s0 s1 what
+    PHASE=nvsnap
+    reset_vm
+    f=$(nvram_file)
+    echo "    the NVRAM file of the VM is ${f##*/}"
+
+    # A plain run.
+    what="what the VM wrote to its NVRAM is in the file after a plain run"
+    rm -f "$f"
+    run modifynvram "$VM" inituefivarstore
+    s0=$(nvram_sum "$f")
+    if ! boot "a VM with an empty variable store boots the guest"; then
+        end_phase
+        reset_vm
+        return
+    fi
+    power_off
+    settle
+    s1=$(nvram_sum "$f")
+    echo "    the file before the run: $s0, after it: $s1"
+    if [ "$s0" = none ] || [ "$s1" = none ] || [ "$s1" = "$s0" ]; then
+        stage "$what" skipped "the file is as before the run, so a run of this firmware tells nothing here"
+        end_phase
+        return
+    fi
+    stage "$what" ok "before $s0, after $s1"
+    keep_logs -plain
+
+    # The same with a snapshot of the running VM in between.
+    what="what the VM wrote to its NVRAM is in the file after a run with a snapshot of the running VM"
+    reset_vm
+    rm -f "$f"
+    run modifynvram "$VM" inituefivarstore
+    s0=$(nvram_sum "$f")
+    if ! boot "the VM boots the guest with an empty variable store again"; then
+        end_phase
+        reset_vm
+        return
+    fi
+    if ! VBM_TIMEOUT=300 run snapshot "$VM" take nvsnap-live --live; then
+        stage "$what" skipped "there is no snapshot of the running VM"
+        end_phase
+        reset_vm
+        return
+    fi
+    guest_goes_on "the guest keeps running after the snapshot"
+    power_off
+    settle
+    s1=$(nvram_sum "$f")
+    echo "    the file before the run: $s0, after it: $s1"
+    if [ "$s1" != none ] && [ "$s1" != "$s0" ]; then
+        stage "$what" ok "before $s0, after $s1"
+    elif [ "$NVRAM_SNAP_FIXED" = yes ]; then
+        stage "$what" FAILED "the file is as before the run: $s1"
+    else
+        stage "$what" skipped "$upstream: the file is as before the run, $s1"
+    fi
+    keep_logs -live
+
+    # The next start is one from that file.
+    boot "the VM boots the guest from the file it was left with"
+    end_phase
+    reset_vm
+    VBM_TIMEOUT=300 run snapshot "$VM" delete nvsnap-live
+    echo "    the file at the end: $(nvram_sum "$f")"
+}
+
+
 # win-phases.sh takes the functions above and has phases of its own.
 [ -n "${SIM_LIB_ONLY:-}" ] && return 0
 
@@ -4995,6 +5097,7 @@ if setup; then
             savefail)    phase_savefail ;;
             tpm)         phase_tpm ;;
             x2apic)      phase_x2apic ;;
+            nvsnap)      phase_nvsnap ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;
