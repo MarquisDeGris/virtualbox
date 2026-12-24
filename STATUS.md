@@ -6591,6 +6591,44 @@ x2APIC on and off to begin with, and a tree which claims the change and
 does not have it). The lines for use do not get the change this way, as a
 merge would bring `main` along; that is decided after the run.
 
+**Reports 832 and 981** (nothing built or run; the phase is on `meta`
+since `cb0ddae`). Two reports of upstream's tracker, for 7.2.16 and
+7.1.12, neither with an answer: after a snapshot of a VM with EFI the
+boot entries which the guest had written are gone. Read in the source of
+`main` on 2026-12-24, in `src/VBox/Main/src-all/NvramStoreImpl.cpp`: the
+VM process holds the content of the NVRAM in memory and writes the
+`.nvram` file when the last driver instance of the store is destructed,
+unless the content counts as saved. `NvramStore::i_SsmSaveExec()` sets
+that mark (`fSsmSaved`, line 1730) at every save of the state, nothing
+takes it back, and `i_drvDestruct()` (lines 1880 to 1900) leaves the file
+alone then. A snapshot of a running VM saves the state and the VM runs
+on (`SSMAFTER_CONTINUE`, `VMR3.cpp` line 1781, `ConsoleImpl.cpp` line
+7581), so what the firmware and the guest write to the NVRAM in that run
+of the VM, before the snapshot and after it, is not in the file after
+the power off. That fits what report 832 says; no run has shown it yet.
+A second thing was read in the same file and is not shown either: the
+API server keeps what it once read of an NVRAM file
+(`getUefiVariableStore`, which `showvminfo` asks for) and writes it back
+with every save of the settings of the VM (`i_saveSettings()`, lines
+1461 to 1479, and `i_saveStore()`, 1208 to 1296). With the commands of
+VBoxManage that rewrites what is there; whether a front end can get an
+older copy written over a newer file was not found out, and nothing is
+changed for it.
+What is done here: the simulation has a phase for it, asked for by name
+(`nvsnap`). Its VM has EFI. The phase gives the VM an empty variable
+store (`modifynvram inituefivarstore`), boots the guest, powers the VM
+off and looks whether the file has changed: once plainly, which tells
+whether the firmware writes anything at all on that machine, and once
+with `snapshot take --live` in between. A tree with the code of
+upstream, told by its source, shows what the report says, which is told
+and not counted; a tree which has the change and leaves the file as it
+was fails. The script was gone through on 2026-12-24 with stand-ins for
+VirtualBox, in four cases. A change for the code is written and was read
+by a second reader, whose points are taken in. It is not on the fork and
+stays local until 2027-01-18 (Decisions). Next: one run with the parts
+`runner,nvsnap` on the code of upstream, and when it shows what the
+report says, a comment on report 832 with the cause.
+
 **Report 1066** (`fix/linux-uninstall-mime-umask` @ `e8afe6bb`, two
 commits on `main` @ `9bdaee97`, merge request #17; not run). A report
 of 2026-12-22 by another reporter: after the generic installer for
@@ -8099,6 +8137,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-24 | The host driver not building for the RHEL 10.4 kernel of CentOS Stream 10 is reported to upstream (report 1071), and reports 974 and 1000 got a comment each | It is upstream's code, it is seen in a run of this fork with upstream's `main` and nothing of this work in it (`ga-kmod` run 4), anyone can see it with two lines in a container, and no report had it: the user's rule of 2026-11-27 for what can be reproduced and is not a matter of this setup. It is a build failure and no matter of security. The comments say what the runs showed and name the entries of upstream which already have parts of it (812 and 886, 918 and 955), found by a search before writing; the comment on 1000 was cut down to that cross-reference and the data for it. Decided here, provisional |
 | 2026-12-24 | A change of an open pull request of upstream which a run here can check is taken into a branch of the fork by a merge of its author's own commit (fetched under `refs/remotes/upstream/pr-<number>`), never as a copy under another name, and with a phase of the simulation which shows the defect on a tree without it. First: pull request 1030 (report 1029, the x2APIC switched off), on `scratch/main-next` together with the branch for report 1015, so that one run has both | A check by a run is what this work can add to a change somebody else wrote, and the reports it is for stay open meanwhile. One run for two changes because of the hours of a week. Provisional: decided without the user, as asked on 2026-12-22 |
 | 2026-12-24 | The builds of the maintenance lines (7.1, 7.2) compile the TPM library of the tree from now on (`--build-libtpms` in the workflow; `VBOX_SYSTEM_LIBTPMS=1` among the arguments for kmk asks for the one of the distribution). The other libraries which `configure` finds stay those of the distribution | Until now every such build had the TPM library of Ubuntu in it (0.9.3 on the runner) and none had compiled the one of the tree, which a sentence of this file had claimed for run 498. The TPM is what a guest talks to, the changes for the advisories of December are in the tree, and what is merged should be what is built and tested. The other libraries get their repairs with the distribution. Provisional: decided without the user, as asked on 2026-12-22 |
+| 2026-12-24 | The change for reports 832 and 981 of upstream (the NVRAM file after a snapshot of a running VM) stays local until 2027-01-18; until then the simulation only shows what the code of upstream does | A part of it goes with the changes which are held back until that date. Provisional: decided without the user, as asked on 2026-12-22 |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
