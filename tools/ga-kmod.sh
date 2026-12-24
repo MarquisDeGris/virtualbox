@@ -39,6 +39,7 @@ target_def()
         # The kernel of this one is built with gcc-12, which its headers ask for by name.
         ubuntu2204hwe) IMAGE=ubuntu:22.04;    KIND=apt; PKGS="linux-headers-generic-hwe-22.04 gcc-12" ;;
         centos10)      IMAGE=quay.io/centos/centos:stream10; KIND=dnf; PKGS="kernel-devel" ;;
+        centos9)       IMAGE=quay.io/centos/centos:stream9;  KIND=dnf; PKGS="kernel-devel" ;;
         alma10)        IMAGE=almalinux:10;    KIND=dnf; PKGS="kernel-devel" ;;
         alma9)         IMAGE=almalinux:9;     KIND=dnf; PKGS="kernel-devel" ;;
         alma8)         IMAGE=almalinux:8;     KIND=dnf; PKGS="kernel-devel" ;;
@@ -139,13 +140,22 @@ for kdir in /lib/modules/*/build /usr/src/kernels/* /usr/src/vanilla/*; do
         echo "FACT $kver $(grep -A 1 'int drm_fb_helper_restore_fbdev_mode_unlocked' "$f" | head -n 2 | tr -s ' \t\n' ' ')"
         break
     done
+    # The kernels of RHEL take the graphics stack of newer kernels and tell
+    # its level in their Makefile; vboxadd.sh goes by that, see below.
+    grep -s -h 'RHEL_DRM_' "$kdir/Makefile" "$kdir/Makefile.rhelver" | while read -r line; do echo "FACT $kver $line"; done
+    rdrm=$(grep -s -h -E '^RHEL_DRM_VERSION *=' "$kdir/Makefile" "$kdir/Makefile.rhelver" | awk -F= '{ gsub(/ /, "", $2); print $2; exit }')
     work=/work$n
     cp -r /src "$work"
     for m in vboxguest vboxsf vboxvideo; do
         [ -d "$work/$m" ] || continue
         # As the Makefile above the modules does it: from kernel 7 on the
-        # video module is left to the kernel's own driver.
+        # video module is left to the kernel's own driver.  And as vboxadd.sh
+        # does it for a kernel of RHEL with the graphics stack of kernel 7.
         if [ "$m" = vboxvideo ] && [ "${kver%%.*}" -ge 7 ] 2> /dev/null; then
+            echo "RESULT $kver $m left-out"
+            continue
+        fi
+        if [ "$m" = vboxvideo ] && [ "${rdrm:-0}" -ge 7 ] 2> /dev/null; then
             echo "RESULT $kver $m left-out"
             continue
         fi
