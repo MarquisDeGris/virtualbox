@@ -6167,7 +6167,11 @@ does. Read from three sources, for a VM with BIOS firmware:
 
 So the change is a few lines in the two functions of the BIOS, for
 both keys. It is a commit of `keyboard.c` on the branch
-`fix/bios-keypad-enter` (on `main`; local, neither pushed nor built).
+`fix/bios-keypad-enter` (on `main` @ `9bdaee97`; on the fork at
+`f40a3127` as looked up on 2026-12-24, not built; a second commit of
+2026-12-22 on it lets the same two functions keep the character E0h
+where it comes without a scan code, typed as a number with Alt, which
+is from reading alone).
 It is no change for a user yet, for how the BIOS is built: a build
 without the 16-bit compiler (Open Watcom 1.9) assembles the BIOS from
 three generated listings in the tree (`VBoxBiosAlternative*.asm`) and
@@ -6543,7 +6547,11 @@ branch for report 1015: that is `scratch/main-next`, for one run of the
 simulation with the phases `savefail`, `tpm` and `x2apic`. The branch
 for report 1057 (`fix/hda-position-buffer-upper-half`) is merged onto
 it as well: its phase `hdapos` has not run yet, and it runs by itself
-on a tree which has that change. The phase `x2apic` is not run yet. The lines for use do not get the change this way, as a
+on a tree which has that change. The phase `x2apic` is not run yet;
+its script was gone through on 2026-12-24 with a stand-in for
+`VBoxManage`, in five cases (a tree with and without the change, the
+x2APIC on and off to begin with, and a tree which claims the change and
+does not have it). The lines for use do not get the change this way, as a
 merge would bring `main` along; that is decided after the run.
 
 **Report 1066** (`fix/linux-uninstall-mime-umask` @ `e8afe6bb`, two
