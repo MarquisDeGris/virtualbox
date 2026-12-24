@@ -52,6 +52,8 @@ target_def()
         alma9)         IMAGE=almalinux:9;     KIND=dnf; PKGS="kernel-devel" ;;
         alma8)         IMAGE=almalinux:8;     KIND=dnf; PKGS="kernel-devel" ;;
         fedora)        IMAGE=fedora:latest;   KIND=dnf; PKGS="kernel-devel" ;;
+        # What Fedora will ship next: the kernel is a release candidate or newer.
+        rawhide)       IMAGE=fedora:rawhide;  KIND=dnf; PKGS="kernel-devel" ;;
         leap156)       IMAGE=opensuse/leap:15.6;    KIND=zypper; PKGS="kernel-default-devel" ;;
         leap160)       IMAGE=opensuse/leap:16.0;    KIND=zypper; PKGS="kernel-default-devel" ;;
         tumbleweed)    IMAGE=opensuse/tumbleweed;   KIND=zypper; PKGS="kernel-default-devel" ;;

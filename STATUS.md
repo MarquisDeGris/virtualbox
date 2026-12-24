@@ -6424,6 +6424,23 @@ at all, and Fedora with 7.3), then the change of that one line on a
 branch and a run of it, then the merge request and, if the run of
 `main` showed it, a report to upstream.
 
+**Kernel 7.4** (looked at on 2026-12-24, nothing built yet). 7.4 is the
+newest release of kernel.org since these days, and `main` of upstream
+has no test for it (the newest one is for 7.3, in the shared folders).
+Upstream has pull request 956 of a kernel developer for it, of
+2026-11-05, not merged (its author has not signed Oracle's agreement):
+four files of `vboxsf`, for `PageWriteback()` which is gone and for the
+`mnt_idmap` which became `const` in the callbacks of a file system. Its
+commit applies to today's `main` without a conflict; the branch
+`scratch/linux-7.4` is `main` with that commit, its author kept and the
+place it is from named in the message. The plan: one `ga-kmod` run of
+that branch with the modules of guest and host together (the workflow
+can do both in one run since that evening, input `modules` = `all`)
+for 7.4 of kernel.org, openSUSE Tumbleweed and Fedora's development
+branch (a new target, `rawhide`), which tells what else 7.4 takes, for
+the Guest Additions and for a host; then what is missing on the branch,
+and a merge request.
+
 **What the tracker had and this part did not know until that evening.**
 The search by the names of the two functions, done before the comments,
 found five more entries: report 812 (6.18.44, the `fb_info` change)

@@ -14,7 +14,7 @@ on:
         required: true
         default: main
       targets:
-        description: "Guest systems, with blanks. Empty: debian13 ubuntu2404 ubuntu2204hwe centos10 fedora. Also: debian12 ubuntu2404hwe ubuntu2204 alma10 alma9 alma8 leap156 leap160 tumbleweed, and kernel-<version> for a release of kernel.org (compile check)"
+        description: "Guest systems, with blanks. Empty: debian13 ubuntu2404 ubuntu2204hwe centos10 fedora. Also: debian12 ubuntu2404hwe ubuntu2204 alma10 alma9 alma8 rawhide leap156 leap160 tumbleweed, and kernel-<version> for a release of kernel.org (compile check)"
         required: false
         default: ""
       strict:
@@ -22,7 +22,7 @@ on:
         required: false
         default: "no"
       modules:
-        description: "guest (default): the modules of the Guest Additions. host: the modules of a Linux host (vboxdrv, vboxnetflt, vboxnetadp)"
+        description: "guest (default): the modules of the Guest Additions. host: the modules of a Linux host (vboxdrv, vboxnetflt, vboxnetadp). all: both"
         required: false
         default: "guest"
       extra:
@@ -64,6 +64,15 @@ jobs:
           git log -1 --format='%H %s'
           if [ "$GA_KMOD_MODULES" = host ]; then
             sh src/VBox/HostDrivers/linux/export_modules.sh --folder "$RUNNER_TEMP/kmod-src"
+          elif [ "$GA_KMOD_MODULES" = all ]; then
+            # Each script into a folder of its own (the one for a host empties
+            # its folder first), then the three folders of the guest modules,
+            # which have all their files in them, next to those of the host.
+            sh src/VBox/HostDrivers/linux/export_modules.sh --folder "$RUNNER_TEMP/kmod-src"
+            sh src/VBox/Additions/linux/export_modules.sh --folder "$RUNNER_TEMP/kmod-src-guest"
+            for m in vboxguest vboxsf vboxvideo; do
+              cp -r "$RUNNER_TEMP/kmod-src-guest/$m" "$RUNNER_TEMP/kmod-src/$m"
+            done
           else
             sh src/VBox/Additions/linux/export_modules.sh --folder "$RUNNER_TEMP/kmod-src"
           fi
