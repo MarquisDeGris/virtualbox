@@ -29,7 +29,7 @@ kmsg()
 {
     kall=$(dmesg | wc -l)
     if [ "$kall" -gt "$kseen" ]; then
-        dmesg | sed -n "$((kseen + 1)),${kall}p" | grep -E '_OSC|PNP0A0|pciehp|nvme|usb [0-9.-]+: (new |USB disconnect)|AER|DPC|Timeout|nobody cared|Disabling IRQ|no space|failed to assign|can.t assign|can.t claim' \
+        dmesg | sed -n "$((kseen + 1)),${kall}p" | grep -E '_OSC|PNP0A0|pciehp|nvme|usb [0-9.-]+: (new |USB disconnect)|tpm_tis|tpm_crb|tpm tpm0|ACPI: (TPM2|TCPA) |AER|DPC|Timeout|nobody cared|Disabling IRQ|no space|failed to assign|can.t assign|can.t claim' \
             | cut -c1-200 | while read -r l; do say "k: $l"; done
         kseen=$kall
     fi
@@ -186,6 +186,58 @@ dmi_try()
     say "DMI done"
 }
 dmi_try
+
+# The TPM of the VM, where it has one (the phase "tpm" of the simulation; a
+# guest without one says nothing here): its version, PCR 0, which the firmware
+# measures into, and PCR 16, which is there for trying things out.  The guest
+# extends PCR 16 once at its start, with the command as the specification of
+# the version writes it (TPM2_PCR_Extend with an empty password, TPM_Extend
+# for 1.2) and a digest of bytes 0x5a; "want16" is the value PCR 16 has after
+# that when it was zero before, worked out here, and "answer" is the start of
+# what the TPM said to the command (tag, length, result).
+tpm_dir=/sys/class/tpm/tpm0
+tpm_want=
+tpm_ans=
+tpm_pcr() # <number>
+{
+    for a in pcr-sha256 pcr-sha1; do
+        if [ -r "$tpm_dir/$a/$1" ]; then
+            tr -d ' \n' < "$tpm_dir/$a/$1" 2> /dev/null | tr 'A-F' 'a-f'
+            return 0
+        fi
+    done
+    echo none
+}
+tpm_extend()
+{
+    [ -e "$tpm_dir" ] && [ -c /dev/tpm0 ] || return 0
+    case "$(cat "$tpm_dir/tpm_version_major" 2> /dev/null)" in
+        2)
+            z=$(printf '%032d' 0 | tr 0 Z)
+            c='\200\002\000\000\000\101\000\000\001\202\000\000\000\020\000\000\000\011\100\000\000\011\000\000\000\000\000\000\000\000\001\000\013'
+            tpm_want=$( { head -c 32 /dev/zero; printf '%s' "$z"; } | sha256sum | awk '{ print $1 }')
+            ;;
+        1)
+            z=$(printf '%020d' 0 | tr 0 Z)
+            c='\000\301\000\000\000\042\000\000\000\024\000\000\000\020'
+            tpm_want=$( { head -c 20 /dev/zero; printf '%s' "$z"; } | sha1sum | awk '{ print $1 }')
+            ;;
+        *)
+            return 0
+            ;;
+    esac
+    # In a shell of its own: one which cannot open the device ends there.
+    tpm_ans=$( ( exec 3<> /dev/tpm0 || exit 0
+                 printf "$c$z" >&3
+                 dd bs=4096 count=1 <&3 ) 2> /dev/null | od -An -tx1 | tr -d ' \n' | awk '{ print substr($0, 1, 20) }')
+}
+tpm_say() # <when>
+{
+    [ -e "$tpm_dir" ] || return 0
+    say "TPM $1 version=$(cat "$tpm_dir/tpm_version_major" 2> /dev/null) pcr0=$(tpm_pcr 0) pcr16=$(tpm_pcr 16) want16=${tpm_want:-none} answer=${tpm_ans:-none}"
+}
+tpm_extend
+tpm_say boot
 
 # The drive: whatever has the class of an NVMe controller.
 finddev()
@@ -380,6 +432,7 @@ while :; do
         # the power button is one of them.  And with the time the kernel has
         # been up, which tells how long a round of this loop takes.
         say "ALIVE $tick sci=$(grep ' acpi$' /proc/interrupts | awk '{ print $2 }') up=$(cut -d' ' -f1 /proc/uptime)"
+        tpm_say "$tick"
     fi
     tick=$((tick + 1))
     sleep 1

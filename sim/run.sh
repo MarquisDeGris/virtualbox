@@ -192,6 +192,11 @@
 #      runner, see phase_savefail in vbox-phases.sh.  It is about the USB
 #      root hub of the tree.
 #
+#   1g. A VM with a TPM, 1.2 and 2.0 (SIM_PARTS has "tpm", asked for by name):
+#      one phase more on the runner, see phase_tpm in vbox-phases.sh.  It is
+#      about the TPM library of the tree: a start, the state of the VM saved
+#      and loaded, a second start.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -321,6 +326,9 @@ finish()
         missing=1
     fi
     if has_part savefail && ! grep -q '^runner/savefail: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part tpm && ! grep -q '^runner/tpm: ' "$STAGES"; then
         missing=1
     fi
     if [ "$STRICT" = linux ]; then
@@ -730,6 +738,8 @@ has_part kpenter && runner_phases="$runner_phases kpenter"
 # A saving of the state which fails, with USB devices in the VM, asked for by
 # name, see phase_savefail.
 has_part savefail && runner_phases="$runner_phases savefail"
+# A VM with a TPM, asked for by name, see phase_tpm.
+has_part tpm && runner_phases="$runner_phases tpm"
 # The HDA sound device and the address of its position buffer, see
 # phase_hdapos: on a tree which has the change for it, told by its source, and
 # where it is asked for by name, which shows what a tree without it does.

@@ -4687,6 +4687,142 @@ phase_savefail()
 }
 
 
+# The TPM of a VM.  Its emulation is a library in the VM process (libtpms),
+# which packs its state into bytes and unpacks it again: what it keeps for
+# good at every start of the VM, the rest when the state of the VM is saved
+# and loaded.  The guest tells of its TPM when it is up and with every tenth
+# "ALIVE" (see guest-init): the version, PCR 0, which the firmware measures
+# into, and PCR 16, which the guest has extended once with a value it knows.
+tpm_line() # <the label of the line, as a regex>
+{
+    serial_new | grep -a -E "GUEST: TPM $1 version=" | tail -n 1
+}
+
+tpm_field() # <line> <name>
+{
+    echo "$1" | tr ' ' '\n' | awk -F= -v n="$2" '$1 == n { print $2; exit }'
+}
+
+tpm_log()
+{
+    grep -a -i -E 'tpm' "$VMDIR/Logs/VBox.log" 2> /dev/null | tail -n 12 | awk '{ print "    | " substr($0, 1, 220) }'
+}
+
+tpm_rounds() # <2.0|1.2, as VBoxManage takes it> <2|1, as the guest tells it>
+{
+    local type=$1 major=$2 l l2 l3 pcr0 pcr16 want ans what
+    if ! run modifyvm "$VM" --tpm-type "$type"; then
+        stage "a VM gets a TPM $type" FAILED "VBoxManage refuses it"
+        return 1
+    fi
+    if ! boot "a VM with a TPM $type boots the guest"; then
+        tpm_log
+        return 1
+    fi
+    # The line about the TPM comes before the first "ALIVE".
+    wait_serial "$ALIVE_RE" 60
+    serial_show 'GUEST: (k: .*(tpm|TPM|TCPA)|TPM )' 8
+    l=$(tpm_line boot)
+    if [ "$(tpm_field "$l" version)" != "$major" ]; then
+        stage "the guest finds the TPM $type of the VM" FAILED "${l:-the guest tells of no TPM}"
+        tpm_log
+        return 1
+    fi
+    stage "the guest finds the TPM $type of the VM" ok
+    pcr0=$(tpm_field "$l" pcr0)
+    pcr16=$(tpm_field "$l" pcr16)
+    want=$(tpm_field "$l" want16)
+    ans=$(tpm_field "$l" answer)
+    what="the firmware of the VM has measured into the TPM $type"
+    case "$pcr0" in
+        ''|none) stage "$what" skipped "the guest cannot read PCR 0" ;;
+        *[!0]*)  stage "$what" ok ;;
+        *)       stage "$what" skipped "PCR 0 is zero" ;;
+    esac
+    what="a PCR of the TPM $type which the guest extends has the value which follows from that"
+    if [ -n "$want" ] && [ "$want" != none ] && [ "$pcr16" = "$want" ]; then
+        stage "$what" ok
+    else
+        stage "$what" FAILED "PCR 16 is ${pcr16:-not told}, to be ${want:-not told}; the TPM answered ${ans:-nothing}"
+    fi
+
+    # The state of the VM saved and loaded: the PCRs are in what the library
+    # packs for that.
+    VBM_TIMEOUT=300 run controlvm "$VM" savestate
+    if [ $? -ne 0 ] || ! wait_state saved 60; then
+        stage "the state of a VM with a TPM $type is saved" FAILED "the VM is in state '$(vmstate)'"
+        diag
+        tpm_log
+        return 1
+    fi
+    stage "the state of a VM with a TPM $type is saved" ok
+    keep_logs "-$major-saved"
+    what="the saved state is loaded and the TPM $type has the PCR values it had"
+    if ! start_vm; then
+        stage "$what" FAILED "the VM does not start"
+        diag
+        tpm_log
+        return 1
+    fi
+    # The file of the serial port is new with every start, so a line with a
+    # number of the guest's rounds is one from after the load.
+    if ! wait_serial 'GUEST: TPM [0-9]+ version=' 120; then
+        stage "$what" FAILED "the guest says nothing of its TPM"
+        diag
+        tpm_log
+        return 1
+    fi
+    l2=$(tpm_line '[0-9]+')
+    if serial_has "$UP_RE"; then
+        stage "$what" FAILED "the guest booted anew"
+    elif [ "$(tpm_field "$l2" pcr0)" = "$pcr0" ] && [ "$(tpm_field "$l2" pcr16)" = "$pcr16" ]; then
+        stage "$what" ok
+    else
+        stage "$what" FAILED "PCR 0 and 16 before: $pcr0 $pcr16, after: $(tpm_field "$l2" pcr0) $(tpm_field "$l2" pcr16)"
+        tpm_log
+    fi
+    keep_logs "-$major-loaded"
+
+    # A second start: the library unpacks what it has kept for good.
+    power_off
+    what="at a second start the guest finds the TPM $type again and extends a PCR as before"
+    if ! start_vm || ! wait_serial "$ALIVE_RE" "$BOOT_WAIT" 1; then
+        stage "$what" FAILED "the VM does not start or the guest does not come up"
+        diag
+        tpm_log
+        return 1
+    fi
+    l3=$(tpm_line boot)
+    if [ "$(tpm_field "$l3" version)" = "$major" ] && [ -n "$want" ] && [ "$(tpm_field "$l3" pcr16)" = "$want" ]; then
+        if [ "$(tpm_field "$l3" pcr0)" = "$pcr0" ]; then
+            stage "$what" ok "PCR 0 is what it was at the first start"
+        else
+            stage "$what" ok "PCR 0 is not what it was at the first start: $pcr0 then, $(tpm_field "$l3" pcr0) now"
+        fi
+    else
+        stage "$what" FAILED "${l3:-the guest tells of no TPM}"
+        tpm_log
+    fi
+    keep_logs "-$major"
+}
+
+# TPM 1.2 first, in a VM which never had a TPM (report 1070 of upstream is a
+# VM process which ends at such a start, on a Windows host), then 2.0 in the
+# VM which had the other one before.
+phase_tpm()
+{
+    PHASE=tpm
+    reset_vm
+    tpm_rounds 1.2 1
+    end_phase
+    reset_vm
+    tpm_rounds 2.0 2
+    end_phase
+    reset_vm
+    run modifyvm "$VM" --tpm-type none
+}
+
+
 # win-phases.sh takes the functions above and has phases of its own.
 [ -n "${SIM_LIB_ONLY:-}" ] && return 0
 
@@ -4727,6 +4863,7 @@ if setup; then
             diagself)    phase_diagself ;;
             kpenter)     phase_kpenter ;;
             savefail)    phase_savefail ;;
+            tpm)         phase_tpm ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;
