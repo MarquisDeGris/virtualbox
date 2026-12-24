@@ -118,6 +118,13 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Linux Guest Additions: Fixed the vboxvideo kernel module being
+          built or left out by the rules for the running kernel when the
+          modules are built for another kernel, for example one which was
+          just installed</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
