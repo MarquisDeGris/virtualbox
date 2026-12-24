@@ -92,6 +92,12 @@ to look at, Windows as the guest.
   branch for 7.1 with the KVM backend, the slot being empty). A TPM in a
   VM which has a device in the slot has not been tried anywhere, and
   neither has Secure Boot, which Windows 11 asks for as well.
+  The TPM in that run was the library of Ubuntu on the build machine
+  (libtpms 0.9.3), which is what every build and every package of the
+  workflow for the 7.1 and 7.2 lines had until 2026-12-24. Since then
+  the workflow builds the library of the tree for those lines; no
+  package made that way exists yet ([STATUS.md](STATUS.md), "That run
+  did not compile the new library").
 - A function whose driver uses INTx, the old kind of PCI interrupt, gets
   each of its interrupts, on all branches since 2026-11-22
   ([STATUS.md](STATUS.md), "INTx (WP8)"). It is slower with INTx than a
