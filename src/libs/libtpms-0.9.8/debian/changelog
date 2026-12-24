@@ -1,0 +1,161 @@
+libtpms (0.9.8) RELEASED; urgency=high
+
+  * tpm2: Validate hierarchy policy hash algorithms when loading state
+  * tpm2: Validate authHashAlg when unmarshalling a SESSION
+  * tpm2: Validate auditHashAlg when unmarshalling PERSISTENT_DATA
+  * tpm2: Validate s_evictNvEnd when unmarshalling the volatile state
+  * tpm2: Fix integer encoding and input validation in TpmASN1
+  * tpm2: Fix bit shift and length checks in ASN1GetBitStringValue
+  * tpm2: Treat HASH_STATE of type HASH/HMAC with invalid hashAlg as empty
+  * tpm2: Normalize unsupported hashAlg in HASH_STATE_Unmarshal
+  * tpm2: Validate s_freeSessionSlots when unmarshalling the volatile state
+  * tpm2: Support marshalling and unmarshalling of SMAC state (GHSA-m5jc-r52r-v223)
+  * tpm2: Clear partially restored objects on unmarshalling failure
+  * tpm2: Unmarshal nullSeedCompatLevel into the given state (BUGFIX)
+  * tpm2: Reject sequence objects when referenced in certain operations
+  * GHSA-3j28-cv9j-8gmr:
+    * tpm2: validate hash context num and md_len on unmarshal
+    * tpm2: Check for *size >= 0 before casting it to UINT32
+    * tpm2: Guard unmarshalling of hash state by rc == TPM_SUCCESS check
+    * tpm2: Change offset from UINT16 to size_t to avoid integer overflow
+    * tpm2: Set rc value in case of unexpected value of elements
+    * tpm2: Add checks for *size < 0 before casting it to UINT32
+  * tpm2: Check size of remaining buffer to avoid out-of-bounds access (CVE-2026-85769)
+  * tpm12: Avoid NULL pointer dereference in TPM_DelegateUpdateVerification
+  * tpm12: Check key != NULL instead of handle != 0 in TPM_KeyHandleEntry_Delete
+  * tpm12: Clean up allocated structure on error in TPM_PCRInfo*_CreateFromBuffer
+  * tpm12: only roll back entries LoadContext actually added
+  * tpm12: reject empty decrypted data
+  * tpm12: Reject zero-length input in AES TPM_SymmetricKeyData_Decrypt
+  * tpm12: Use uint32_t for outParamStart/End in TPM_Process_PcrReset
+  * tpm12: Limit the lockout wait time shift in TPM_Authdata_GetState
+  * tpm12: Check for end of input in TPM_PKCS1_PaddingType1Check (FreeBL)
+  * tpm12: Reset nvIndexCount if loading of TPM_NV_INDEX_ENTRIES fails to allocate
+  * tpm12: mask ADIP scheme byte of entityType in TPM_Process_DSAP
+  * tpm12: check buffer size before tag read in Seal and ActivateIdentity
+  * tpm12: Cast uint32_t to uint64_t to avoid integer overflow through addition (GHSA-mj5h-vxqm-vjf9)
+  * tpm12: Check stream_size first before accessing element of stream
+  * tpm12: Mark '1' as unsigned to allow for 31 bit shift
+  * tpm12: Address a FIXME to limit MSAlist number and wrong memory allocation (GHSA-q844-94j6-gj2p)
+  * tpm12: reject non-block-aligned CBC input in TPM_SymmetricKeyData_Decrypt (GHSA-627q-vjcr-3fjj)
+  * tpm2: Improve OaepDecode constant-timeness (CVE-2026-6727)
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Mon, 30 Nov 2026 00:00:00 -0500
+
+libtpms (0.9.7) RELEASED; urgency=high
+
+  * tpm2: Fix potential out-of-bound access & abort due to HMAC signing issue (CVE-2025-49133)
+  * tpm2: Remove assigned-to value to offset because it is unused (Coverity)
+  * tpm2: Insert assert ensuring *buflen != BUFLEN_EMPTY_BUFFER (Coverity)
+  * tpm2: Address Coverity Issue by casting '1' before shift (CID 1470813)
+  * tpm2: Filter bad input values to avoid underflow in FindNthSetBit (Coverity)
+  * tpm2: Address a possible unsigned integer underflow (Coverity)
+  * tpm2: Remove assigned to value to offset because it is unused (Coverity)
+  * tpm2: Initialize eccPublic before passing to TPMS_ECC_POINT_Unmarshal (Coverity)
+  * tpm2: Preserve more *target and restore them if needed (Coverity)
+  * tpm2: Return TPM_RC_VALUE upon decryption failure
+  * tpm12: Replace include of engine.h with err.h
+  * tpm2: Fix issue in CryptParameterEncryption() (TPM 2 errata v1.4)
+  * tpm2: Sync fix in TPM2_PolicyAuthorize() with upstream
+  * tpm2: Sync CryptParameterDecrypt implementation  with upstream
+  * tpm2: Fix issue related to CryptGenerateKeyDes (TPM 2 errata v1.4)
+  * tpm2: Check size of TPM2B_NAME buffer before reading 2 bytes from it
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Tue, 10 Jun 2025 00:00:00 -0500
+
+libtpms (0.9.6) RELEASED; urgency=high
+
+  * tpm2: Check size of buffer before accessing it (CVE-2023-1017 & -1018)
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Tue, 28 Feb 2023 09:00:00 -0500
+
+libtpms (0.9.5) RELEASED; urgency=medium
+
+  * tpm2: Do not set RSA_FLAG_NO_BLINDING on RSA keys anymore
+  * tpm2: Fix a potential overflow expression (coverity)
+  * tpm2: Fix size check in CryptSecretDecrypt
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Fri, 01 Jul 2022 09:00:00 -0500
+
+libtpms (0.9.4) RELEASED; urgency=medium
+
+  * tpm: #undef printf in case it is #define'd (OSS-Fuzz)
+  * tpm2: Check return code of BN_div()
+  * tpm2: Initialize variables due to gcc complaint (s390x, false positive)
+  * tpm12: Initialize variables due to gcc complaint (s390x, false positive)
+  * build-sys: Fix configure script to support _FORTIFY_SOURCE=3
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Mon, 25 Apr 2022 09:00:00 -0500
+
+libtpms (0.9.3) RELEASED; urgency=medium
+
+  * build-sys: Add probing for -fstack-protector
+  * tpm2: Do not call EVP_PKEY_CTX_set0_rsa_oaep_label() for label of size (OSSL 3)
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Mon, 07 Mar 2022 09:00:00 -0500
+
+libtpms (0.9.2) RELEASED; urgency=medium
+
+  * tpm2: When writing state initialize s_ContextSlotMask if not set
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Thu, 06 Jan 2022 09:00:00 -0500
+
+libtpms (0.9.1) RELEASED; urgency=medium
+
+  * tpm2: Do not write permanent state if only clock changed
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Wed, 24 Nov 2021 09:00:00 -0500
+
+libtpms (0.9.0) RELEASED; urgency=medium
+
+  * Stable release
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Wed, 29 Sep 2021 09:00:00 -0500
+
+libtpms (0.9.0~dev1) UNRELEASED; urgency=medium
+
+  * Developer release 1
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Wed, 24 Feb 2021 13:48:00 -0500
+
+libtpms (0.8.0) RELEASED; urgency=medium
+
+  * Stable release
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Wed, 24 Feb 2021 10:55:00 -0500
+
+libtpms (0.8.0~dev1) UNRELEASED; urgency=medium
+
+  * Developer release 1
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Fri, 19 Jul 2019 13:38:08 -0500
+
+libtpms (0.7.0-1) RELEASED; urgency=medium
+
+  * Stable release
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Thu, 18 Jul 2019 16:26:00 -0500
+
+libtpms (0.7.0~dev1) UNRELEASED; urgency=medium
+
+  * Stable release
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Mon, 14 Jan 2019 10:25:08 -0500
+
+libtpms (0.6.0-1) RELEASED; urgency=medium
+
+  * Stable release
+
+ -- Stefan Berger <stefanb@linux.ibm.com>  Wed, 09 Jan 2019 12:28:12 -0500
+
+libtpms (0.6.0-1~dev1) RELEASED; urgency=medium
+
+  * Developer release 1
+
+ -- Stefan Berger <stefanb@linux.vnet.ibm.com>  Mon, 13 Nov 2017 13:03:00 -0500
+
+libtpms (0.6.0) UNRELEASED; urgency=medium
+
+  * Initial Release.
+
+ -- Stefan Berger <stefanb@linux.vnet.ibm.com>  Tue, 12 Jan 2016 11:28:33 -0500
