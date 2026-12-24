@@ -4889,6 +4889,70 @@ phase_tpm()
 }
 
 
+# Report 1029 of upstream: "modifyvm --x2apic off" switches the APIC of the VM
+# off as well, and a VM for a guest of 64 bit does not start without an APIC.
+# Pull request 1030 there has a change for it; a tree which has it is told by
+# its source (SIM_X2APIC_OFF_FIXED).  A tree without it shows what the report
+# says, which is told and not counted.
+X2APIC_OFF_FIXED=${SIM_X2APIC_OFF_FIXED:-no}
+
+apic_settings()
+{
+    vbm showvminfo "$VM" --machinereadable 2> /dev/null \
+        | awk -F'"' '/^apic=/ { a = $2 } /^x2apic=/ { x = $2 } END { printf "apic=%s x2apic=%s\n", a, x }'
+}
+
+phase_x2apic()
+{
+    local upstream="a tree with the Main of upstream, as report 1029 there says" before after what x
+    PHASE=x2apic
+    reset_vm
+    before=$(apic_settings)
+    echo "    the settings before: $before"
+    x=${before##*x2apic=}
+    [ "$x" = on ] || x=off
+    what="the APIC of a VM stays on when its x2APIC is switched off"
+    case "$before" in
+        apic=on\ *)
+            ;;
+        *)
+            stage "$what" skipped "the VM has no APIC to begin with: $before"
+            end_phase
+            return 0
+            ;;
+    esac
+    run modifyvm "$VM" --x2apic off
+    after=$(apic_settings)
+    echo "    the settings after it: $after"
+    if [ "$after" = "apic=on x2apic=off" ]; then
+        stage "$what" ok "$after"
+        if boot "a VM with the x2APIC switched off boots the guest"; then
+            grep -a -i -m 4 'x2apic' "$VMDIR/Logs/VBox.log" | awk '{ print "    | " substr($0, 1, 160) }'
+            guest_goes_on "the guest keeps running without the x2APIC"
+        fi
+    else
+        if [ "$X2APIC_OFF_FIXED" = yes ]; then
+            stage "$what" FAILED "$after"
+        else
+            stage "$what" skipped "$upstream: $after"
+        fi
+        # What the report says of a VM with these settings: it does not start.
+        if start_vm; then
+            echo "    the VM starts with these settings"
+        else
+            echo "    the VM does not start with these settings"
+        fi
+    fi
+    end_phase
+    reset_vm
+    # As it was.  The x2APIC first: switching it off takes the APIC along on a
+    # tree without the change.
+    run modifyvm "$VM" --x2apic "$x"
+    run modifyvm "$VM" --apic on
+    echo "    the settings at the end: $(apic_settings)"
+}
+
+
 # win-phases.sh takes the functions above and has phases of its own.
 [ -n "${SIM_LIB_ONLY:-}" ] && return 0
 
@@ -4930,6 +4994,7 @@ if setup; then
             kpenter)     phase_kpenter ;;
             savefail)    phase_savefail ;;
             tpm)         phase_tpm ;;
+            x2apic)      phase_x2apic ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;

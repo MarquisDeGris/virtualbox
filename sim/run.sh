@@ -197,6 +197,10 @@
 #      about the TPM library of the tree: a start, the state of the VM saved
 #      and loaded, a second start.
 #
+#   1h. The x2APIC of a VM switched off (SIM_PARTS has "x2apic", asked for by
+#      name): one phase more on the runner, see phase_x2apic in
+#      vbox-phases.sh.  It is about the settings of a VM in Main.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -326,6 +330,9 @@ finish()
         missing=1
     fi
     if has_part savefail && ! grep -q '^runner/savefail: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part x2apic && ! grep -q '^runner/x2apic: ' "$STAGES"; then
         missing=1
     fi
     if has_part tpm && ! grep -q '^runner/tpm: ' "$STAGES"; then
@@ -716,6 +723,11 @@ echo "the BIOS of the tree gives keypad Enter as Enter to INT 16h function 00h: 
 save_fail_fixed=no
 grep -q -s 'the flag of vusbR3RhSavePrep is what tells' "$WS/src/VBox/Devices/USB/DrvVUSBRootHub.cpp" && save_fail_fixed=yes
 echo "the USB root hub of the tree gives its devices back after a saving which failed: $save_fail_fixed"
+# The settings of a VM in Main and an x2APIC which is switched off: see
+# phase_x2apic.
+x2apic_off_fixed=no
+grep -q -s 'Turning the x2APIC off' "$WS/src/VBox/Main/src-server/PlatformX86Impl.cpp" && x2apic_off_fixed=yes
+echo "Main of the tree leaves the APIC of a VM on when its x2APIC is switched off: $x2apic_off_fixed"
 # The time of day in front of the lines of the log of a VM, on every tree: see
 # phase_logtime.
 runner_phases="$runner_phases logtime"
@@ -740,6 +752,8 @@ has_part kpenter && runner_phases="$runner_phases kpenter"
 has_part savefail && runner_phases="$runner_phases savefail"
 # A VM with a TPM, asked for by name, see phase_tpm.
 has_part tpm && runner_phases="$runner_phases tpm"
+# The x2APIC of a VM switched off, asked for by name, see phase_x2apic.
+has_part x2apic && runner_phases="$runner_phases x2apic"
 # The HDA sound device and the address of its position buffer, see
 # phase_hdapos: on a tree which has the change for it, told by its source, and
 # where it is asked for by name, which shows what a tree without it does.
@@ -795,7 +809,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed SIM_SAVE_FAIL_FIXED=$save_fail_fixed \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed SIM_SAVE_FAIL_FIXED=$save_fail_fixed SIM_X2APIC_OFF_FIXED=$x2apic_off_fixed \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases

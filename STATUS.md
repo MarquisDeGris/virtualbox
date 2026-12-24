@@ -6522,6 +6522,28 @@ kernel.org), which shows the ranges from both sides by builds. The
 search of the tracker should have been done on the 22nd, before the
 causes were looked up a second time.
 
+**Report 1029 and pull request 1030 of upstream** (`scratch/main-next` @
+`c2e39fd6`, pushed on 2026-12-24, not built). The report, of 2026-12-03:
+`VBoxManage modifyvm --x2apic off` switches the APIC of the VM off as
+well, and a VM for a guest of 64 bit, with more than one processor or
+with an I/O APIC does not start without it. Read in the source on
+2026-12-24: `PlatformX86::setCPUProperty()` in
+`src/VBox/Main/src-server/PlatformX86Impl.cpp` gives `fAPIC` the value
+it gives `fX2APIC`, on `main` and `VBox-7.2` (line 412 of both) and on
+`VBox-7.1` (line 405). The pull request of the reporter has one commit
+(`51e5b9b4`): the APIC is set only when the x2APIC is switched on, with
+a testcase in `tstVBoxAPI.cpp` and an entry for the change log.
+What is done here: the simulation has a phase for it, asked for by name
+(`x2apic`). It switches the x2APIC of the VM off, reads the two
+settings back from `showvminfo`, and on a tree where the APIC stays on
+it boots the guest; a tree without the change, told by its source,
+shows what the report says, which is told and not counted. And the
+commit of the pull request is merged, as its author made it, onto the
+branch for report 1015: that is `scratch/main-next`, for one run of the
+simulation with the phases `savefail`, `tpm` and `x2apic`. The phase is
+not run yet. The lines for use do not get the change this way, as a
+merge would bring `main` along; that is decided after the run.
+
 **Report 1066** (`fix/linux-uninstall-mime-umask` @ `e8afe6bb`, two
 commits on `main` @ `9bdaee97`, merge request #17; not run). A report
 of 2026-12-22 by another reporter: after the generic installer for
@@ -8028,6 +8050,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-24 | Report 1015 of upstream (the Manager and then the VM process end after a snapshot was cancelled) is taken up as an ordinary bug: two repairs on a branch of the fork, a phase of the simulation which makes a saving fail (`savefail`, asked for by name). The copies of upstream's branches in the fork (`main`, `VBox-7.2`) are brought up to upstream by GitHub's own function for forks from now on (`fork-sync.sh`), not by a push from this machine (decided here, provisional) | Both traces of the report are of code the owner of the VM reaches from the host alone (a snapshot and its cancelling), and the report is public with them, so nothing is given away by repairing it in the open. A saving which fails is something the simulation can make happen without a race: a folder too small for the state. A copy of a branch has no commits of its own, so bringing it up is a fast-forward wherever it is done, and done by GitHub no objects have to come through this machine, whose clone has no file contents of its own |
 | 2026-12-24 | Upstream's update of the TPM library (libtpms 0.10.3) is merged into the two 7.2 lines and the development line on the day it came. For the 7.1 lines, which upstream gave nothing, the library's own release 0.9.8 (the same eight advisories) is brought in as a commit of this fork, by the rule of 2026-11-20 | A library with public advisories is not left in a line which is offered for use. Decided here, provisional |
 | 2026-12-24 | The host driver not building for the RHEL 10.4 kernel of CentOS Stream 10 is reported to upstream (report 1071), and reports 974 and 1000 got a comment each | It is upstream's code, it is seen in a run of this fork with upstream's `main` and nothing of this work in it (`ga-kmod` run 4), anyone can see it with two lines in a container, and no report had it: the user's rule of 2026-11-27 for what can be reproduced and is not a matter of this setup. It is a build failure and no matter of security. The comments say what the runs showed and name the entries of upstream which already have parts of it (812 and 886, 918 and 955), found by a search before writing; the comment on 1000 was cut down to that cross-reference and the data for it. Decided here, provisional |
+| 2026-12-24 | A change of an open pull request of upstream which a run here can check is taken into a branch of the fork by a merge of its author's own commit (fetched under `refs/remotes/upstream/pr-<number>`), never as a copy under another name, and with a phase of the simulation which shows the defect on a tree without it. First: pull request 1030 (report 1029, the x2APIC switched off), on `scratch/main-next` together with the branch for report 1015, so that one run has both | A check by a run is what this work can add to a change somebody else wrote, and the reports it is for stay open meanwhile. One run for two changes because of the hours of a week. Provisional: decided without the user, as asked on 2026-12-22 |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |
