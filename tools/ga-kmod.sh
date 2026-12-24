@@ -9,7 +9,10 @@
 # installer of the Guest Additions does in a guest after a kernel update.
 #
 # The sources are what src/VBox/Additions/linux/export_modules.sh --folder
-# writes.  A target is a name from target_def below; without targets those of
+# writes.  With what src/VBox/HostDrivers/linux/export_modules.sh --folder
+# writes it is the modules of a Linux host instead (vboxdrv, vboxnetflt,
+# vboxnetadp), for the same kernels: the folder tells which.
+# A target is a name from target_def below; without targets those of
 # DEFAULT are taken.  A target kernel-<version>, such as kernel-6.6.166, is
 # that release of kernel.org, configured with defconfig and prepared for
 # modules: the modules are compiled for it, and as it has no list of the
@@ -53,7 +56,7 @@ target_def()
 }
 
 SRC=$1; OUT=$2
-if [ ! -d "$SRC/vboxguest" ] || [ -z "$OUT" ]; then
+if { [ ! -d "$SRC/vboxguest" ] && [ ! -d "$SRC/vboxdrv" ]; } || [ -z "$OUT" ]; then
     echo "usage: $0 <folder with the exported module sources> <output folder> [target ...]" >&2
     exit 2
 fi
@@ -164,7 +167,7 @@ for kdir in /lib/modules/*/build /usr/src/kernels/* /usr/src/vanilla/*; do
     fi
     work=/work$n
     cp -r /src "$work"
-    for m in vboxguest vboxsf vboxvideo; do
+    for m in vboxguest vboxsf vboxvideo vboxdrv vboxnetflt vboxnetadp; do
         [ -d "$work/$m" ] || continue
         # As the Makefile above the modules does it: from kernel 7 on the
         # video module is left to the kernel's own driver.  And as vboxadd.sh
@@ -177,10 +180,17 @@ for kdir in /lib/modules/*/build /usr/src/kernels/* /usr/src/vanilla/*; do
             echo "RESULT $kver $m left-out"
             continue
         fi
+        # A module which uses another one of these gets the list of that
+        # one's symbols.
         extra=
-        if [ "$m" = vboxsf ] && [ -f "$work/vboxguest/Module.symvers" ]; then
-            cp "$work/vboxguest/Module.symvers" "$work/vboxsf/"
-            extra="KBUILD_EXTRA_SYMBOLS=$work/vboxsf/Module.symvers"
+        base=
+        case "$m" in
+            vboxsf)                base=vboxguest ;;
+            vboxnetflt|vboxnetadp) base=vboxdrv ;;
+        esac
+        if [ -n "$base" ] && [ -f "$work/$base/Module.symvers" ]; then
+            cp "$work/$base/Module.symvers" "$work/$m/base.symvers"
+            extra="KBUILD_EXTRA_SYMBOLS=$work/$m/base.symvers"
         fi
         log="/out/$kver-$m.log"
         if make -C "$work/$m" -j"$(nproc)" CC="$cc" KERN_VER="$kver" KERN_DIR="$kdir" $extra $mpw > "$log" 2>&1 && [ -f "$work/$m/$m.ko" ]; then

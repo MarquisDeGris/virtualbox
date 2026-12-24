@@ -21,6 +21,10 @@ on:
         description: "no (default) or yes. With yes the run fails if a module does not build or a guest system cannot be tried"
         required: false
         default: "no"
+      modules:
+        description: "guest (default): the modules of the Guest Additions. host: the modules of a Linux host (vboxdrv, vboxnetflt, vboxnetadp)"
+        required: false
+        default: "guest"
       extra:
         description: "Packages to install in addition, as target=package[,package] with blanks: for a kernel which is not the newest of its distribution (optional)"
         required: false
@@ -50,9 +54,15 @@ jobs:
             tools
 
       - name: Export the module sources
+        env:
+          GA_KMOD_MODULES: ${{ inputs.modules }}
         run: |
           git log -1 --format='%H %s'
-          sh src/VBox/Additions/linux/export_modules.sh --folder "$RUNNER_TEMP/kmod-src"
+          if [ "$GA_KMOD_MODULES" = host ]; then
+            sh src/VBox/HostDrivers/linux/export_modules.sh --folder "$RUNNER_TEMP/kmod-src"
+          else
+            sh src/VBox/Additions/linux/export_modules.sh --folder "$RUNNER_TEMP/kmod-src"
+          fi
           ls "$RUNNER_TEMP/kmod-src"
           find "$RUNNER_TEMP/kmod-src" -type f | wc -l
 
