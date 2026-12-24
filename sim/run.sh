@@ -187,6 +187,11 @@
 #      on the runner, see phase_kpenter in vbox-phases.sh.  It is about the
 #      BIOS of the tree.
 #
+#   1f. A saving of the state which fails, with USB devices in the VM
+#      (SIM_PARTS has "savefail", asked for by name): one phase more on the
+#      runner, see phase_savefail in vbox-phases.sh.  It is about the USB
+#      root hub of the tree.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -313,6 +318,9 @@ finish()
         missing=1
     fi
     if has_part kpenter && ! grep -q '^runner/kpenter: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part savefail && ! grep -q '^runner/savefail: ' "$STAGES"; then
         missing=1
     fi
     if [ "$STRICT" = linux ]; then
@@ -695,6 +703,11 @@ echo "the KVM backend of the tree enters the guest with the deadline of the next
 kp_enter_fixed=no
 grep -q -s 'scan_code == 0xE0 && ascii_code == 0x2F' "$WS/src/VBox/Devices/PC/BIOS/keyboard.c" && kp_enter_fixed=yes
 echo "the BIOS of the tree gives keypad Enter as Enter to INT 16h function 00h: $kp_enter_fixed"
+# The USB root hub of the tree and a saving of the state which fails: see
+# phase_savefail.
+save_fail_fixed=no
+grep -q -s 'the flag of vusbR3RhSavePrep is what tells' "$WS/src/VBox/Devices/USB/DrvVUSBRootHub.cpp" && save_fail_fixed=yes
+echo "the USB root hub of the tree gives its devices back after a saving which failed: $save_fail_fixed"
 # The time of day in front of the lines of the log of a VM, on every tree: see
 # phase_logtime.
 runner_phases="$runner_phases logtime"
@@ -714,6 +727,9 @@ has_part diagself && runner_phases="$runner_phases diagself"
 # A boot menu and the Enter key of the numeric keypad, asked for by name, see
 # phase_kpenter.
 has_part kpenter && runner_phases="$runner_phases kpenter"
+# A saving of the state which fails, with USB devices in the VM, asked for by
+# name, see phase_savefail.
+has_part savefail && runner_phases="$runner_phases savefail"
 # The HDA sound device and the address of its position buffer, see
 # phase_hdapos: on a tree which has the change for it, told by its source, and
 # where it is asked for by name, which shows what a tree without it does.
@@ -769,7 +785,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed SIM_SAVE_FAIL_FIXED=$save_fail_fixed \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases

@@ -5518,6 +5518,7 @@ is for VMs without a card of their own.
 | 1067 (a bug report of another reporter) | in a boot menu the Enter key of the numeric keypad ends the countdown and starts nothing | the cause was read from the BIOS on 2026-12-22, see "Report 1067" below; the simulation has a phase which sends the key to GRUB (`kpenter`, asked for by name), to run on 2026-12-23 on a tree without the change; a comment on the report after that run; the change is the branch `fix/bios-keypad-enter` (the C source only, local, not built), whose listings take a run with the 16-bit compiler, which the workflow can fetch since 2026-12-22 (no such run yet) |
 | 974, 1000, 1043 (bug reports of other reporters) | the kernel modules of the Guest Additions do not build any more after a kernel update of the guest: Ubuntu 22.04 (HWE) and 24.04 with 6.8.0-149, Debian 13 with 6.12.117, CentOS Stream 10 with 6.12.0-284 | the causes looked up on 2026-12-22 (changes of kernel 6.19 in older kernels), see "Reports 974, 1000 and 1043" below; branch `fix/ga-kmod-distro-kernels` with three commits, local, not built; a workflow which builds the modules for the kernels of distributions (`ga-kmod`), first runs on 2026-12-23 |
 | 1034 (a bug report of another reporter) | on a Linux host a desktop shows VDI, VMDK and VHD images with the icon of any hard disk although the packages install pictures for them | branch `fix/linux-icons-shared-mime-names` @ `38ee7a9f` (one commit on `main`, pushed on 2026-12-22, not built): the makefile of the Linux installer installs the same pictures also under the names a desktop asks for. Read on that day from the data file of shared-mime-info at its releases: since 2.2 it has types of its own for these formats (`application/x-vdi-disk`, `x-vmdk-disk`, `x-vhd-disk`, and `application/ovf` for an OVA archive) with the types of `virtualbox.xml` as aliases, so a file has the type of the database and its icon is asked for by that name; 2.1 does not have them. The three installers (`install.sh`, the rules for Debian, the spec for RPM) take whatever the icon directories of the build have, so the list in the makefile is the one place; kBuild makes one rule for each target name, so one picture under two names is two entries. The OVA picture goes in under `application-ovf` by the same reading, which the report does not name. Debian unstable has files of these names in one icon theme of its own directory only, none in `hicolor` (its search of package contents, same day). A merge request follows a build which shows the files in the output |
+| 1015 (a bug report of another reporter) | after a snapshot of a running VM was cancelled in the Manager, the Manager ends, and at the next snapshot the VM process ends | branch `fix/save-cancelled-usb-and-gui` @ `ecc3cc40` (two commits on `main` @ `9bdaee97`, local, not pushed, not built; a second reader is reading them). Read on 2026-12-22 from the two traces of the report and the sources, see "Report 1015" below. The VM process: for a saving the USB root hub takes the devices which have no saved state away from the guest and gives them back only when the VM is resumed after a state was saved; Main resumes a VM whose saving failed or was cancelled for another reason, so the devices stay away and the next saving detaches devices which are not attached. The Manager: closing the notification of a progress cancels it, the cancelling waits in an event loop of its own, and what is handled in there can delete the notification under its caller. The simulation has a phase for the first of the two, `savefail` (asked for by name), not run yet |
 | 772, 606, 675 | JSON from the commands which have `--machinereadable`; more settings for the unattended installation of Debian; LZ4 for saved states | read on 2026-12-21, not taken up. The first is the output of `VBoxManage showvminfo` and its like made a second time, in several hundred places, to be of use (lists of adapters and folders, not the flat names of today). The second is asked of the wizard of the graphical user interface. The third changes the format of saved states, which every VM with a state depends on, for a gain nobody measured |
 | 502 | more written down about how to write a debugger plug-in and how to add something which is called by a name | a text in the header, merge request [#15](https://github.com/MarquisDeGris/virtualbox/pull/15) since 2026-12-21 (branch `doc/dbgf-plug-in`, one commit on `main`, `78be48e0`): the Doxygen group of the plug-in interface in `include/VBox/vmm/dbgf.h` says how the module is named, what its entry point is called with, what it can register (info handlers, guest OS diggers), that the commands of the console are not part of the interface, and how a plug-in is found and loaded. A comment only; checked by reading the code it tells of, no plug-in was written and loaded |
 | 183 (reported as a bug) | more than seven USB devices of the host in a VM | a text for the manual, merge request [#14](https://github.com/MarquisDeGris/virtualbox/pull/14) since 2026-12-21 (branch `doc/usb-port-count`, one commit on `main`, `4072dc27`): a section "Number of USB Ports" in "USB Settings". Each USB device takes a port of a virtual controller, the USB tablet as well; the xHCI controller has 8 ports for USB 1.1 and 2.0 devices and 6 for USB 3.0, and the numbers are configuration values (`USB2Ports`, `USB3Ports`, up to 32 together), which a developer of upstream gave in the report and the manual did not have. Checked by reading the three controllers and the USB part of the VMM; no VM was started with more ports. What the report also tells of, filters which do not take their device at the start of the VM, is not looked into |
@@ -5901,6 +5902,70 @@ came, none of them for this work: a Windows guest which stops on a
 Windows host with the engine of that host (1044), and two of one
 reporter about NAT with Windows 11 on a Mac with an ARM processor (1045
 and 1046).
+
+**Report 1015** (branch `fix/save-cancelled-usb-and-gui` @ `ecc3cc40`,
+two commits on `main` @ `9bdaee97`, local, not pushed, not built; a
+second reader is reading them). A report of another reporter (Fedora 44
+as the host, 7.2.12, no comment on it): a snapshot of a running VM is
+cancelled in the Manager, the Manager ends with SIGSEGV, and when a
+snapshot of the VM, which runs on, is taken after that, the VM process
+ends. The report has a trace of each. Both were read from the sources on
+2026-12-22; nothing of it was run.
+
+The VM process (trace: `vusbHubDetach` called by `vusbR3RhSavePrep`).
+Before a state is saved the USB root hub detaches every device which has
+no saved state of its own (`DrvVUSBRootHub.cpp`, `vusbR3RhSavePrep`):
+the devices of the host, and of the emulated ones all but the mass
+storage device (it alone sets `PDM_USBREG_SAVED_STATE_SUPPORTED`), so
+the tablet and the keyboard too. It keeps their pointers in its table
+of ports for attaching them again and sets a flag which stops the
+processing of frames. Attaching them again and clearing the flag is
+done by `vusbRhResume`, and only when the VM is resumed with the reason
+"a state was saved". When the saving fails or is cancelled, Main resumes
+the VM it had paused with another reason (`Console::i_saveState`:
+`VMRESUMEREASON_STATE_RESTORED`). What follows from the code: the guest
+has lost those devices until the VM is started anew, the hub processes
+no frames, and the next saving calls `vusbHubDetach` for a device whose
+port is -1; the check at its start lets that pass unless a state is
+being loaded, and the -1 goes on as the number of a port, to the
+controller and into the bitmap of free ports. The commit: `vusbRhResume`
+acts also when the flag of `vusbR3RhSavePrep` is still set, whatever the
+reason of the resume; `vusbR3RhSavePrep` leaves a device alone which an
+earlier call has detached (a VM which stayed paused between two
+savings); `vusbHubDetach` returns for a device without a port in every
+case. A saving of a running VM which is cancelled ("live") has no resume
+and is not covered.
+
+The Manager (trace: `UINotificationProgress::close()`, then the
+delivery of a Qt signal of an object which is gone). Closing the
+notification of a progress cancels its task (`UIProgressTask::cancel()`),
+and that calls `UIProgressObject::cancel()`, which waits in an event
+loop of its own until the progress has ended. The events of the progress
+arrive queued in the thread of the GUI, so they are handled inside that
+loop; when the one which says that the listening has ended is among
+them, the task takes the progress for finished and tells the
+notification, which finds no error in a progress which was cancelled,
+closes itself a second time, and is deleted by the model on that inner
+call, with its task. Back from the loop the two outer functions go on
+with objects which are gone: `cancel()` emits a signal, `close()` calls
+its base class. `UIProgressObject::cancel()` guards itself against this
+with a `QPointer`; the commit gives the two callers above it the same
+guard. That both events arrive in one round of that loop is a matter of
+timing, and it is reasoned from the code, not seen.
+
+The simulation gets a phase for the first of the two (`savefail`, asked
+for by name, `phase_savefail` in `sim/vbox-phases.sh`): a VM with the
+OHCI controller and the USB tablet, its snapshot folder on a file system
+of 8 MB, which the state does not fit in; a snapshot, which fails; then
+the file system is made large and a second snapshot is taken. It tells
+whether devices were attached again after the first (the log of the VM)
+and whether the guest got its tablet back (the guest passes on what its
+kernel says of USB devices), and whether the VM runs on after the
+second. A tree without the change (told by its source) has what goes
+wrong told and not counted. The phase has not run yet; it shows the
+state of upstream with any tree, so it goes into the next simulation run
+which is planned anyway, and a run of the branch follows when the budget
+has room. A comment on the report waits for what the runs show.
 
 **Report 1067** (nothing built or run yet). A report of 2026-12-22 by
 another reporter: where a guest has a boot menu (GRUB, the Boot Manager
@@ -7534,6 +7599,7 @@ harness since WP5, saved states since the fourth part of WP6.
 | 2026-12-22 | The work does not stop for want of planned work or of runs: when the list is empty or the runs of the day are used, it goes on with what advances VirtualBox as a whole. In this order: reading the code a guest reaches for defects (kept private, as the rules of upstream ask), reports and requests of the tracker, then what else is useful and can be checked. The timer of the session fires every hour, where it was every five | The user's word of 2026-12-22: go on until a limit ends it, and where nothing is planned, advance VirtualBox as a whole. It lifts none of the rules: no real name, nothing installed on the machine the work is done on, the budget of runner hours, nothing about a possible vulnerability in public text, and only what can be reproduced is reported upstream |
 | 2026-12-22 | A run can build the BIOS of a VM from its C sources: with `VBOX_WITH_OPEN_WATCOM=1` among the arguments for kmk the workflow fetches Open Watcom 1.9, builds with it, has the listings of the BIOS written anew and keeps them with the logs. The change for report 1067 is a commit on the branch `fix/bios-keypad-enter` (local), and one run with the compiler and the phase `kpenter` is to build it, test it and make its listings (2026-12-25 or later, by the budget) | A change of the BIOS is no change for a build without the compiler unless the listings come with it, and nothing here could make them. The tree is for Open Watcom 1.9, which its project offers as a release file; it is fetched inside the run only. The file is not held to a hash before its first run, which prints the hash; that follows. A build with the compiler does not save its output for the builds which reuse output. What STATUS said on the same day about a check of the listings in a build with the compiler was wrong and is corrected in the section |
 | 2026-12-22 | The reports about kernel modules of the Guest Additions which do not build after a kernel update of the guest (974, 1000, 1043 of upstream) are taken up, with a workflow of its own which builds the modules for the kernels of the distributions in containers (`ga-kmod`). Its runs count against the same budget. Where a version number cannot tell whether a kernel has a change (Ubuntu's kernels with numbers of their own) the code stays as it was (decided here, provisional) | Many guests are hit by each of them, the causes are known from the kernel's own history, and nobody of the project has answered. A build of VirtualBox does not show them: the modules are built in the guest, for its kernel. A wrong guess for a kernel without the change would be a driver which takes a null pointer when it starts, which is worse than a module which is not built. |
+| 2026-12-24 | Report 1015 of upstream (the Manager and then the VM process end after a snapshot was cancelled) is taken up as an ordinary bug: two repairs on a branch of the fork, a phase of the simulation which makes a saving fail (`savefail`, asked for by name). The copies of upstream's branches in the fork (`main`, `VBox-7.2`) are brought up to upstream by GitHub's own function for forks from now on (`fork-sync.sh`), not by a push from this machine (decided here, provisional) | Both traces of the report are of code the owner of the VM reaches from the host alone (a snapshot and its cancelling), and the report is public with them, so nothing is given away by repairing it in the open. A saving which fails is something the simulation can make happen without a race: a folder too small for the state. A copy of a branch has no commits of its own, so bringing it up is a fast-forward wherever it is done, and done by GitHub no objects have to come through this machine, whose clone has no file contents of its own |
 | 2026-11-23 | No second run is started for a branch and a flavor while one is in flight | The workflow cancels the older one then, which is what happened to run 298. Two runs of the same code at a time take two names for the commit |
 | 2026-11-20 | The simulation gets checks for what is not part of the work and a VM for it needs all the same: a network behind NAT, an appliance exported and imported, a TPM 2.0 in the VM with Windows; and the workflow runs the testcases of the host services | The branches for 7.1 carry changes to these parts taken over from 7.2, which no check went through; and a Windows 11 guest, which is what the hot-plug is for, does not run without a TPM |
 | 2026-11-13 | Unbuilt code is reviewed by independent readers and every point is checked against the code before anything is changed | No compiler and no test run are to be had for now; a second pair of eyes finds what the author no longer sees, and a reviewer can be wrong (one point was: the lock of a getter in Main) |

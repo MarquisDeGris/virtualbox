@@ -4556,6 +4556,137 @@ phase_kpenter()
 }
 
 
+# A saving of the state which does not come to its end, and the USB devices
+# of the VM: report 1015 of the tracker of upstream (a snapshot of a running
+# VM is cancelled in the Manager, and the VM process ends at the next
+# snapshot).  For a saving the root hub takes the devices which have no saved
+# state of their own away from the guest, the emulated tablet among them, and
+# gives them back when the VM is resumed after the state was saved.  When the
+# saving fails the VM is resumed for another reason, the devices stay away,
+# and the next saving meets them as they are.  The phase has a VM with a USB
+# controller and the USB tablet, and its snapshot folder on a file system
+# which is too small for the state: it takes a snapshot, which fails, makes
+# the file system large and takes a second one.  Asked for by name (SIM_PARTS
+# has "savefail").  A tree whose root hub has no change for it has this told
+# and not counted.
+SAVE_FAIL_FIXED=${SIM_SAVE_FAIL_FIXED:-no}
+vusb_attached()
+{
+    local n
+    n=$(grep -a -c 'VUSB: Attached ' "$VMDIR/Logs/VBox.log" 2> /dev/null)
+    echo "${n:-0}"
+}
+snapshot_names()
+{
+    vbm snapshot "$VM" list --machinereadable 2> /dev/null | grep -a '^SnapshotName'
+}
+savefail_rounds()
+{
+    local tiny=$1 rc st att0 att1 guest_usb=no what
+    local upstream="a tree with the root hub of upstream, as report 1015 there says"
+    # The guest passes on what its kernel says of USB devices every ten rounds.
+    if wait_serial 'GUEST: k: .*usb [0-9.-]+: new ' 30; then
+        guest_usb=yes
+        serial_show 'GUEST: k: .*usb [0-9.-]+: ' 6
+    else
+        echo "    the guest tells of no USB device, what it has of USB is not looked at"
+    fi
+    att0=$(vusb_attached)
+    serial_mark
+    VBM_TIMEOUT=300 run snapshot "$VM" take savefail-1
+    rc=$?
+    sleep 3
+    st=$(vmstate)
+    grep -a -E "VUSB: |VERR_DISK_FULL|to 'SAVING'|SSM: .*(ail|ancel)" "$VMDIR/Logs/VBox.log" 2> /dev/null | tail -n 20 \
+        | awk '{ print "    | " substr($0, 1, 220) }'
+    what="a snapshot fails whose folder is too small for the state"
+    if [ "$rc" = 0 ]; then
+        stage "$what" skipped "it was taken, $(du -sk "$tiny" | awk '{ print $1 }') KiB are in the folder"
+        return 0
+    fi
+    if ! grep -a -q "to 'SAVING'" "$VMDIR/Logs/VBox.log" 2> /dev/null; then
+        stage "$what" skipped "it failed before the saving of the state began"
+        return 0
+    fi
+    stage "$what" ok "VBoxManage ended with $rc, the VM is in state '$st'"
+    if [ "$st" = paused ]; then
+        echo "    the VM is paused after it and is resumed"
+        run controlvm "$VM" resume
+        sleep 2
+    fi
+    guest_goes_on "the guest runs on after the snapshot which failed" 60 || return 1
+    att1=$(vusb_attached)
+    what="the VM has its USB devices again after the snapshot which failed"
+    if [ "$att1" -gt "$att0" ]; then
+        stage "$what" ok "devices attached, as the log of the VM tells: $att0 before it, $att1 after it"
+    elif [ "$SAVE_FAIL_FIXED" = yes ]; then
+        stage "$what" FAILED "no device was attached again"
+    else
+        stage "$what" skipped "$upstream: no device was attached again"
+    fi
+    if [ "$guest_usb" = yes ]; then
+        what="the guest has its USB tablet again after the snapshot which failed"
+        if ! wait_serial 'GUEST: k: .*usb [0-9.-]+: USB disconnect' 40; then
+            stage "$what" skipped "the guest tells of no device which has gone"
+        elif wait_serial 'GUEST: k: .*usb [0-9.-]+: new ' 30; then
+            stage "$what" ok
+        elif [ "$SAVE_FAIL_FIXED" = yes ]; then
+            stage "$what" FAILED "the tablet has gone and not come back"
+        else
+            stage "$what" skipped "$upstream: the tablet has gone and not come back"
+        fi
+        serial_show 'GUEST: k: .*usb [0-9.-]+: ' 6
+    fi
+    mount -o remount,size=2g "$tiny"
+    serial_mark
+    VBM_TIMEOUT=300 run snapshot "$VM" take savefail-2
+    rc=$?
+    sleep 3
+    st=$(vmstate)
+    what="a second snapshot is taken after it and the VM runs on"
+    if [ "$rc" = 0 ] && [ "$st" = running ]; then
+        stage "$what" ok
+        guest_goes_on "the guest runs on after the second snapshot" 60
+    elif [ "$SAVE_FAIL_FIXED" = yes ]; then
+        stage "$what" FAILED "VBoxManage ended with $rc, the VM is in state '$st'"
+        diag
+    else
+        stage "$what" skipped "$upstream: VBoxManage ended with $rc, the VM is in state '$st'"
+        tail -n 12 "$VMDIR/Logs/VBox.log" 2> /dev/null | awk '{ print "    | " substr($0, 1, 220) }'
+        dmesg | grep -a -E 'segfault|general protection|VBoxHeadless|EMT' | tail -n 4 | awk '{ print "    | " substr($0, 1, 220) }'
+    fi
+}
+phase_savefail()
+{
+    local tiny="$SIM_WORK/tinysnap" s
+    PHASE=savefail
+    reset_vm
+    mkdir -p "$tiny"
+    if ! mount -t tmpfs -o size=8m,mode=0700 tmpfs "$tiny"; then
+        stage "a file system which is too small for the state of the VM" skipped "it cannot be mounted"
+        return 0
+    fi
+    run modifyvm "$VM" --usb-ohci on --mouse usbtablet --snapshotfolder "$tiny"
+    if boot "a VM with a USB controller and the USB tablet boots the guest"; then
+        savefail_rounds "$tiny"
+    fi
+    end_phase
+    reset_vm
+    for s in savefail-2 savefail-1; do
+        if snapshot_names | grep -a -q "=\"$s\""; then
+            VBM_TIMEOUT=300 run snapshot "$VM" delete "$s"
+        fi
+    done
+    if [ -n "$(snapshot_names)" ]; then
+        echo "    a snapshot is left, its folder stays where it is"
+    else
+        run modifyvm "$VM" --snapshotfolder default
+        umount "$tiny" 2> /dev/null
+    fi
+    run modifyvm "$VM" --usb-ohci off --mouse ps2
+}
+
+
 # win-phases.sh takes the functions above and has phases of its own.
 [ -n "${SIM_LIB_ONLY:-}" ] && return 0
 
@@ -4595,6 +4726,7 @@ if setup; then
             pictick)     phase_pictick ;;
             diagself)    phase_diagself ;;
             kpenter)     phase_kpenter ;;
+            savefail)    phase_savefail ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;
