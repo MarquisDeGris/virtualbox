@@ -5116,8 +5116,11 @@ libtpms: found` and writes `SDK_VBoxLibTpms_LIBS := tpms`, and the
 makefile of `src/libs` leaves the directory of the tree out then
 (`src/libs/Makefile.kmk`, the test of `SDK_VBoxLibTpms_INCS`). The
 library of Ubuntu 24.04 on the runner was 0.9.3-0ubuntu4.24.04.1.
-Whether that package has the changes of the eight advisories was not
-looked up. The same goes for the other libraries which `configure`
+That package is of July 2025 (Ubuntu's notice USN-7617-1, for one
+advisory of that year,
+<https://ubuntu.com/security/notices/USN-7617-1>), and it is what the
+archive of Ubuntu 24.04 gave the runner on 2026-12-24: it is older than
+the advisories of December 2026, so their changes are not in it. The same goes for the other libraries which `configure`
 finds, in run 498: libxml2 2.9.14, zlib 1.3, liblzf, OpenSSL 3.0.13,
 curl 8.5.0, libvpx 1.14.0, libogg, libvorbis, libjpeg, liblzma and
 libpng 1.6.43 are the ones of Ubuntu, not the ones of `src/libs`. So
