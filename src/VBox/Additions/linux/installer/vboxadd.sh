@@ -71,21 +71,37 @@ VBOXSERVICE_PIDFILE="/var/run/vboxadd-service.sh"
 QUIET=
 test -z "${TARGET_VER}" && TARGET_VER=`uname -r`
 
-# We deprecate vboxvideo for Linux kernel 7.0 and newer.
-KERN_MAJ=$(uname -r | cut -d . -f1)
-KERN_MIN=$(uname -r | cut -d . -f2)
-have_vboxvideo_build=1
-if test -n "$KERN_MAJ" -a -n "$KERN_MIN"; then
-    [ $KERN_MAJ -ge 7 -a $KERN_MIN -ge 0 ] && have_vboxvideo_build=
-fi
-# Special case for RHEL kernels when they backport DRM stack from recent kernels.
-RHEL_MAKEFILE="/lib/modules/"$(uname -r)"/build/Makefile"
-if test -f "$RHEL_MAKEFILE"; then
-    RHEL_DRM_VERSION=$(grep RHEL_DRM_VERSION "$RHEL_MAKEFILE" | sed -e 's/ //g' | cut -d '=' -f2)
-    if test -n "$RHEL_DRM_VERSION"; then
-        [ $RHEL_DRM_VERSION -ge 7 ] && have_vboxvideo_build=
+# We deprecate vboxvideo for Linux kernel 7.0 and newer.  This goes by the
+# kernel the modules are built for, which is not always the one which is
+# running: the hook for a kernel which was just installed, "quicksetup all",
+# TARGET_VER from the environment.
+#
+# $1: Kernel version, as in /lib/modules.
+# Returns 0 if vboxvideo is to be built for that kernel, 1 otherwise.
+kernel_has_vboxvideo_build()
+{
+    vbox_kern_ver="$1"
+    vbox_kern_maj="${vbox_kern_ver%%.*}"
+    case "$vbox_kern_maj" in
+        ''|*[!0-9]*) ;;
+        *) [ "$vbox_kern_maj" -lt 7 ] || return 1 ;;
+    esac
+    # Special case for RHEL kernels when they backport DRM stack from recent kernels.
+    vbox_rhel_makefile="/lib/modules/$vbox_kern_ver/build/Makefile"
+    if test -f "$vbox_rhel_makefile"; then
+        vbox_rhel_drm=$(grep '^RHEL_DRM_VERSION' "$vbox_rhel_makefile" | head -n 1 | tr -d ' \t')
+        vbox_rhel_drm="${vbox_rhel_drm#*=}"
+        case "$vbox_rhel_drm" in
+            ''|*[!0-9]*) ;;
+            *) [ "$vbox_rhel_drm" -lt 7 ] || return 1 ;;
+        esac
     fi
-fi
+    return 0
+}
+
+# The same for the running kernel, for the check whether vboxvideo is loaded.
+have_vboxvideo_build=
+kernel_has_vboxvideo_build "$(uname -r)" && have_vboxvideo_build=1
 
 export VBOX_KBUILD_TYPE
 export USERNAME
@@ -472,7 +488,7 @@ sign_modules()
     # Make list of mudules to sign.
     MODULE_LIST="vboxguest vboxsf"
     # vboxvideo might not present on for older kernels.
-    [ -n "$have_vboxvideo_build" -a -f "/lib/modules/"$KERN_VER"/misc/vboxvideo.ko" ] && MODULE_LIST="$MODULE_LIST vboxvideo"
+    kernel_has_vboxvideo_build "$KERN_VER" && [ -f "/lib/modules/$KERN_VER/misc/vboxvideo.ko" ] && MODULE_LIST="$MODULE_LIST vboxvideo"
 
     # Sign kernel modules if kernel configuration requires it.
     if test "$(kernel_requires_module_signature $KERN_VER)" = "1"; then
@@ -598,7 +614,7 @@ setup_modules()
     echo "override vboxguest * misc" > /etc/depmod.d/vboxvideo-upstream.conf
     echo "override vboxsf * misc" >> /etc/depmod.d/vboxvideo-upstream.conf
 
-    if [ -n "$have_vboxvideo_build" ]; then
+    if kernel_has_vboxvideo_build "$KERN_VER"; then
         log "Building the graphics driver module."
         if ! myerr=`$BUILDINTMP \
             --use-module-symvers /tmp/vboxguest-Module.symvers \
@@ -608,9 +624,16 @@ setup_modules()
             log "$myerr"
             log "Look at $LOG to find out what went wrong"
         fi
-
-        echo "override vboxvideo * misc" >> /etc/depmod.d/vboxvideo-upstream.conf
     fi
+
+    # The file is one for all kernels: the line for vboxvideo is there as long
+    # as the module is installed for one of them.
+    for vbox_video_mod in /lib/modules/*/misc/vboxvideo.ko*; do
+        if test -e "$vbox_video_mod"; then
+            echo "override vboxvideo * misc" >> /etc/depmod.d/vboxvideo-upstream.conf
+            break
+        fi
+    done
 
     if [ $? -eq 0 ]; then
         sign_modules "${KERN_VER}"
