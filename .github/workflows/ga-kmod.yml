@@ -84,6 +84,9 @@ jobs:
           GA_KMOD_STRICT: ${{ inputs.strict }}
           GA_KMOD_EXTRA: ${{ inputs.extra }}
           GA_KMOD_TARGETS: ${{ inputs.targets }}
+          # With the tree, the script of the Guest Additions which builds
+          # the modules in a guest is tried as well (see the script).
+          GA_KMOD_TREE: ${{ github.workspace }}
         run: bash ci-meta/tools/ga-kmod.sh "$RUNNER_TEMP/kmod-src" "$GITHUB_WORKSPACE/kmod-out" $GA_KMOD_TARGETS
 
       - name: Upload logs

@@ -21,6 +21,11 @@
 # words of the form target=package[,package]: for a kernel which is not the
 # newest of its distribution.  The modules are built for every kernel whose
 # headers are there after the install.
+# GA_KMOD_TREE is the source tree the modules come from.  With it and the
+# guest modules, the script of the Guest Additions which builds the modules
+# in a guest (vboxadd.sh) is tried as well: its rule for the video module on
+# the headers of each kernel, and the script itself for each kernel of a
+# distribution, see ga_trial below.
 #
 # The result is <output folder>/summary.txt with a line for each target,
 # kernel and module, the logs are next to it.  Exit code 0, unless
@@ -74,6 +79,16 @@ mkdir -p "$OUT"
 : > "$OUT/summary.txt"
 echo "==== machine: $MACHINE"
 
+# The two scripts of the tree which build the modules in a guest.
+gamount=
+if [ -d "$SRC/vboxguest" ] && [ -f "${GA_KMOD_TREE:-}/src/VBox/Additions/linux/installer/vboxadd.sh" ] \
+   && [ -f "$GA_KMOD_TREE/src/VBox/HostDrivers/linux/build_in_tmp" ]; then
+    mkdir -p "$OUT/ga-script"
+    cp "$GA_KMOD_TREE/src/VBox/Additions/linux/installer/vboxadd.sh" "$GA_KMOD_TREE/src/VBox/HostDrivers/linux/build_in_tmp" "$OUT/ga-script/"
+    gamount="-v $OUT/ga-script:/ga-script:ro"
+    echo "==== vboxadd.sh of the tree is tried as well"
+fi
+
 # What runs in each container.  /src has the sources (read only), /out takes
 # the logs.  Arguments: the kind of the package manager, then the packages.
 cat > "$OUT/inner.sh" << 'INNER'
@@ -125,6 +140,75 @@ if [ $? != 0 ]; then
     tail -n 15 /out/install.log
     exit 3
 fi
+
+# vboxadd.sh of the tree, if it was handed in.  A tree with the function
+# kernel_has_vboxvideo_build tells for a kernel by its version whether the
+# video module is built for it; the function is taken out of the script to
+# be asked here.  A tree without it decides by the kernel which runs.
+: > /tmp/ga-rule.sh
+if [ -e /ga-script/vboxadd.sh ] && [ -d /src/vboxguest ]; then
+    awk '/^kernel_has_vboxvideo_build\(\)/ { f = 1 } f { print } f && /^}/ { exit }' /ga-script/vboxadd.sh > /tmp/ga-rule.sh
+    if [ -s /tmp/ga-rule.sh ]; then
+        echo "NOTE vboxadd.sh of this tree has a rule for the video module by the version of a kernel"
+    else
+        echo "NOTE vboxadd.sh of this tree decides about the video module by the kernel which runs, here $(uname -r): told, not counted"
+    fi
+fi
+
+ga_has() # <kernel version> <module>: the module is installed for that kernel
+{
+    for ga_f in "/lib/modules/$1/misc/$2".ko*; do
+        [ -e "$ga_f" ] && return 0
+    done
+    return 1
+}
+
+# vboxadd.sh itself, as the hook for a kernel which was just installed calls
+# it ("quicksetup <version>"), with an installation of the Guest Additions
+# which is the module sources and the two scripts and nothing else.  The
+# kernel which runs here is the one of the runner, so this is a build for
+# another kernel than the running one.  What the script does about the video
+# module is compared with what is right for that kernel ($2), and counted
+# for a tree which has the rule by version.  The rest is told: in a container
+# the script cannot do all it does in a guest.
+ga_trial() # <kernel version> <build|leave-out>
+{
+    ga=/opt/VBoxGuestAdditions-trial
+    if [ ! -e /var/lib/VBoxGuestAdditions/config ]; then
+        mkdir -p "$ga/src/vboxguest-trial" "$ga/other" /var/lib/VBoxGuestAdditions \
+            && cp -r /src/vboxguest /src/vboxsf /src/vboxvideo "$ga/src/vboxguest-trial/" \
+            && cp /ga-script/build_in_tmp "$ga/src/vboxguest-trial/build_in_tmp" \
+            && chmod 755 "$ga/src/vboxguest-trial/build_in_tmp" \
+            && printf '#!/bin/sh\nexit 0\n' > "$ga/other/check_module_dependencies.sh" \
+            && chmod 755 "$ga/other/check_module_dependencies.sh" \
+            && printf 'INSTALL_DIR=%s\nINSTALL_VER=trial\n' "$ga" > /var/lib/VBoxGuestAdditions/config \
+            || { echo "FACT $1 vboxadd.sh quicksetup: not tried, the stand-in for an installation could not be made"; return 0; }
+    fi
+    rm -f /var/log/vboxadd-setup.log /tmp/vboxguest-Module.symvers
+    timeout -k 10 420 sh /ga-script/vboxadd.sh quicksetup "$1" > "/out/$1-vboxadd.log" 2>&1
+    garc=$?
+    { echo "---- /var/log/vboxadd-setup.log"; cat /var/log/vboxadd-setup.log; } >> "/out/$1-vboxadd.log" 2>&1
+    gamain=no; ga_has "$1" vboxguest && gamain=yes
+    gasf=no; ga_has "$1" vboxsf && gasf=yes
+    gavideo=no; ga_has "$1" vboxvideo && gavideo=yes
+    if grep -q 'Building the graphics driver module' "/out/$1-vboxadd.log"; then gatried=build; else gatried=leave-out; fi
+    echo "FACT $1 vboxadd.sh quicksetup with kernel $(uname -r) running: exit code $garc; installed: vboxguest $gamain, vboxsf $gasf, vboxvideo $gavideo; the video module: $gatried"
+    if [ "$gasf" != yes ]; then
+        # The script ends before the video module when one of the first two
+        # does not build.
+        echo "FACT $1 vboxadd.sh quicksetup did not get to the video module"
+        grep -E 'error:|ERROR:|\*\*\*' "/out/$1-vboxadd.log" | head -n 5 | while read -r line; do echo "WHY $1 vboxadd-quicksetup: $line"; done
+    elif [ ! -s /tmp/ga-rule.sh ]; then
+        echo "FACT $1 vboxadd.sh quicksetup: right for this kernel is $2 (told, not counted)"
+    elif [ "$gatried" = "$2" ]; then
+        echo "RESULT $1 vboxadd-quicksetup ok"
+    else
+        echo "RESULT $1 vboxadd-quicksetup FAILED"
+        echo "WHY $1 vboxadd-quicksetup: right for this kernel is $2, the script did $gatried"
+    fi
+    return 0
+}
+
 n=0
 seen=
 for kdir in /lib/modules/*/build /usr/src/kernels/* /usr/src/vanilla/*; do
@@ -208,6 +292,28 @@ for kdir in /lib/modules/*/build /usr/src/kernels/* /usr/src/vanilla/*; do
             grep -E 'error:|ERROR:|\*\*\*' "$log" | head -n 8 | while read -r line; do echo "WHY $kver $m: $line"; done
         fi
     done
+    # The script of the Guest Additions for this kernel, see above.  The
+    # function and the script look for the headers below /lib/modules.
+    if [ -e /ga-script/vboxadd.sh ] && [ -d "$work/vboxguest" ]; then
+        [ -e "/lib/modules/$kver/build" ] || { mkdir -p "/lib/modules/$kver" && ln -s "$kdir" "/lib/modules/$kver/build"; }
+        want=build
+        [ "${kver%%.*}" -ge 7 ] 2> /dev/null && want=leave-out
+        [ "${rdrm:-0}" -ge 7 ] 2> /dev/null && want=leave-out
+        if [ -s /tmp/ga-rule.sh ]; then
+            if ( . /tmp/ga-rule.sh; kernel_has_vboxvideo_build "$kver" ); then says=build; else says=leave-out; fi
+            if [ "$says" = "$want" ]; then
+                echo "RESULT $kver vboxadd-rule ok"
+            else
+                echo "RESULT $kver vboxadd-rule FAILED"
+                echo "WHY $kver vboxadd-rule: right for this kernel is $want, the function says $says"
+            fi
+        fi
+        if [ "$kind" = vanilla ]; then
+            echo "FACT $kver vboxadd.sh quicksetup: not tried for a kernel without a list of its symbols"
+        else
+            ga_trial "$kver" "$want"
+        fi
+    fi
 done
 [ "$n" != 0 ] || { echo "NO-KERNEL"; exit 4; }
 exit 0
@@ -231,12 +337,12 @@ for t in $targets; do
     echo "==== $t: $IMAGE with $PKGS$extra"
     start=$(date +%s)
     timeout -k 10 900 docker run --rm --name "kmod-$t" -v "$SRC":/src:ro -v "$OUT/$t":/out -v "$OUT/inner.sh":/inner.sh:ro \
-        "$IMAGE" sh /inner.sh "$KIND" $PKGS $extra > "$OUT/$t/run.log" 2>&1
+        $gamount "$IMAGE" sh /inner.sh "$KIND" $PKGS $extra > "$OUT/$t/run.log" 2>&1
     rc=$?
     echo "exit code $rc after $(( $(date +%s) - start )) seconds"
     # The time limit ends the client of docker, not what runs in the container.
     docker rm -f "kmod-$t" > /dev/null 2>&1
-    grep -E '^(KERNEL|FACT|RESULT|WHY|INSTALL-FAILED|NO-KERNEL)' "$OUT/$t/run.log" | short
+    grep -E '^(KERNEL|NOTE|FACT|RESULT|WHY|INSTALL-FAILED|NO-KERNEL)' "$OUT/$t/run.log" | short
     if grep -q '^RESULT ' "$OUT/$t/run.log"; then
         awk -v t="$t" '/^RESULT / { print t, $2, $3, $4 }' "$OUT/$t/run.log" >> "$OUT/summary.txt"
         # What ran in the container did not come to its end: the lines above
