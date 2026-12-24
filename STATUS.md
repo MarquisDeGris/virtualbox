@@ -6495,7 +6495,11 @@ can do both in one run since that evening, input `modules` = `all`)
 for 7.4 of kernel.org, openSUSE Tumbleweed and Fedora's development
 branch (a new target, `rawhide`), which tells what else 7.4 takes, for
 the Guest Additions and for a host; then what is missing on the branch,
-and a merge request.
+and a merge request. To spend one run on it and not two, the run takes
+`scratch/kmod-next` (`caa7e1ab`, pushed on 2026-12-24): the branch of
+merge request 18 with that commit merged onto it, built for 7.4 and for
+the releases on both sides of the version numbers the four commits of
+the merge request test for.
 
 **What the tracker had and this part did not know until that evening.**
 The search by the names of the two functions, done before the comments,
