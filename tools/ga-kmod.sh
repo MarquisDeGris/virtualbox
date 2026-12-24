@@ -80,6 +80,11 @@ vanilla()
         tar -xJf /tmp/linux.tar.xz -C "$d" --strip-components=1 || return 1
         rm -f /tmp/linux.tar.xz
         make -C "$d" -s defconfig || return 1
+        # defconfig has no framebuffer devices and with that no fbdev
+        # emulation of DRM, which every kernel of a distribution has and
+        # which the video module is written for.
+        "$d/scripts/config" --file "$d/.config" --enable FB --enable DRM_FBDEV_EMULATION || return 1
+        make -C "$d" -s olddefconfig || return 1
         make -C "$d" -s -j"$(nproc)" modules_prepare || return 1
     done
 }
@@ -144,6 +149,19 @@ for kdir in /lib/modules/*/build /usr/src/kernels/* /usr/src/vanilla/*; do
     # its level in their Makefile; vboxadd.sh goes by that, see below.
     grep -s -h 'RHEL_DRM_' "$kdir/Makefile" "$kdir/Makefile.rhelver" | while read -r line; do echo "FACT $kver $line"; done
     rdrm=$(grep -s -h -E '^RHEL_DRM_VERSION *=' "$kdir/Makefile" "$kdir/Makefile.rhelver" | awk -F= '{ gsub(/ /, "", $2); print $2; exit }')
+    # How the kernel exports three functions which the modules of VirtualBox
+    # call and which kernel 6.19 exports to KVM alone: the third field is
+    # the namespace.  A kernel of kernel.org as it is prepared here has no
+    # such list, and what its modules use of the kernel is not checked.
+    mpw=
+    if [ -s "$kdir/Module.symvers" ]; then
+        for s in __flush_tlb_all cr4_update_irqsoff cr4_read_shadow; do
+            echo "FACT $kver Module.symvers: $(awk -v s="$s" '$2 == s { print $2, $4, ($5 == "" ? "(no namespace)" : $5); f = 1 } END { if (!f) print s, "is not exported" }' "$kdir/Module.symvers")"
+        done
+    else
+        echo "FACT $kver no Module.symvers: the symbols the modules use are not checked"
+        mpw="KBUILD_MODPOST_WARN=1"
+    fi
     work=/work$n
     cp -r /src "$work"
     for m in vboxguest vboxsf vboxvideo; do
@@ -165,7 +183,7 @@ for kdir in /lib/modules/*/build /usr/src/kernels/* /usr/src/vanilla/*; do
             extra="KBUILD_EXTRA_SYMBOLS=$work/vboxsf/Module.symvers"
         fi
         log="/out/$kver-$m.log"
-        if make -C "$work/$m" -j"$(nproc)" CC="$cc" KERN_VER="$kver" KERN_DIR="$kdir" $extra > "$log" 2>&1 && [ -f "$work/$m/$m.ko" ]; then
+        if make -C "$work/$m" -j"$(nproc)" CC="$cc" KERN_VER="$kver" KERN_DIR="$kdir" $extra $mpw > "$log" 2>&1 && [ -f "$work/$m/$m.ko" ]; then
             echo "RESULT $kver $m ok"
         else
             echo "RESULT $kver $m FAILED"
@@ -194,13 +212,18 @@ for t in $targets; do
     mkdir -p "$OUT/$t"
     echo "==== $t: $IMAGE with $PKGS$extra"
     start=$(date +%s)
-    timeout -k 10 900 docker run --rm -v "$SRC":/src:ro -v "$OUT/$t":/out -v "$OUT/inner.sh":/inner.sh:ro \
+    timeout -k 10 900 docker run --rm --name "kmod-$t" -v "$SRC":/src:ro -v "$OUT/$t":/out -v "$OUT/inner.sh":/inner.sh:ro \
         "$IMAGE" sh /inner.sh "$KIND" $PKGS $extra > "$OUT/$t/run.log" 2>&1
     rc=$?
     echo "exit code $rc after $(( $(date +%s) - start )) seconds"
+    # The time limit ends the client of docker, not what runs in the container.
+    docker rm -f "kmod-$t" > /dev/null 2>&1
     grep -E '^(KERNEL|FACT|RESULT|WHY|INSTALL-FAILED|NO-KERNEL)' "$OUT/$t/run.log" | short
     if grep -q '^RESULT ' "$OUT/$t/run.log"; then
         awk -v t="$t" '/^RESULT / { print t, $2, $3, $4 }' "$OUT/$t/run.log" >> "$OUT/summary.txt"
+        # What ran in the container did not come to its end: the lines above
+        # are not all there is.
+        [ "$rc" = 0 ] || echo "$t - - NOT-TRIED" >> "$OUT/summary.txt"
     else
         echo "$t - - NOT-TRIED" >> "$OUT/summary.txt"
         tail -n 20 "$OUT/$t/run.log" | short
