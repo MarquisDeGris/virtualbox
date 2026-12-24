@@ -4974,12 +4974,12 @@ nvram_file()
     echo "$f"
 }
 
-# The NVRAM file as a short checksum and the number of lines the listing of
-# its variables has; "none" without a file.  Only for a VM which is off.
+# The NVRAM file as a short checksum and its size in bytes; "none" without a
+# file.  Only for a VM which is off.
 nvram_sum() # <file>
 {
     if [ -e "$1" ]; then
-        echo "$(sha256sum "$1" | awk '{ print substr($1, 1, 16) }')/$(vbm modifynvram "$VM" listvars 2> /dev/null | grep -c .)"
+        echo "$(sha256sum "$1" | awk '{ print substr($1, 1, 16) }')/$(stat -c %s "$1" 2> /dev/null)"
     else
         echo none
     fi
