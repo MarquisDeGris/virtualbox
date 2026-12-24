@@ -335,7 +335,15 @@ int vboxfb_create(struct drm_fb_helper *helper,
 		return ret;
 	}
 
-#if RTLNX_VER_MIN(6,19,0) || RTLNX_VER_RANGE(6,12,103, 6,13,0) || RTLNX_RHEL_RANGE(9,9, 9,99)
+	/*
+	 * Since 6.19 the helper has allocated the fb_info before it calls us
+	 * and drm_fb_helper_alloc_info() is gone.  The stable series took that
+	 * change: 6.18 with .44, 6.12 with .103, 6.6 with .151, and Ubuntu's
+	 * 6.8 kernel with -148 (kernels of Ubuntu with a number of their own,
+	 * 1000 and above, are not told apart here).
+	 */
+#if RTLNX_VER_MIN(6,18,44) || RTLNX_VER_RANGE(6,12,103, 6,13,0) || RTLNX_VER_RANGE(6,6,151, 6,7,0) \
+ || RTLNX_UBUNTU_ABI_RANGE(6,8,12, 148,1000) || RTLNX_RHEL_RANGE(9,9, 9,99)
 	info = helper->info;
 #elif RTLNX_VER_MIN(6,2,0) || RTLNX_RHEL_RANGE(8,9, 8,99) || RTLNX_RHEL_RANGE(9,3, 9,99)
 	info = drm_fb_helper_alloc_info(helper);
