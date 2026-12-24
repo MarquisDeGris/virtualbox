@@ -29,13 +29,17 @@ on:
         description: "Packages to install in addition, as target=package[,package] with blanks: for a kernel which is not the newest of its distribution (optional)"
         required: false
         default: ""
+      arch:
+        description: "x86_64 (default) or arm64: the machine of the runner, and with it of the containers and the kernels"
+        required: false
+        default: "x86_64"
 
 permissions:
   contents: read
 
 jobs:
   kmod:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - name: Check out source

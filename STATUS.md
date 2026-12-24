@@ -6404,6 +6404,26 @@ leaves without undoing all it had set up.
   Nothing on report 1043, which has the cause and the range in its
   comments; report 1071 names it.
 
+**An ARM64 host with kernel 6.15 or later** (read on 2026-12-24, not
+shown by a build yet). Of the two things the reader of the fourth
+commit saw beside it, the first holds by the source: in
+`VBoxDrvLinuxUnload()` the line which clears the pointer to
+`switch_fpu_return` is compiled for every kernel from 6.15 on
+(`# if RTLNX_VER_MIN(6,15,0)`, line 649 of `SUPDrv-linux.c` in `main`),
+while the pointer is declared for x86 alone (line 248), and every other
+use of it is in a part for x86 alone. So on an ARM64 host with such a
+kernel the driver should not compile ("undeclared"). The line is the
+same in `VBox-7.2` and `VBox-7.1`; the makefiles of the modules know
+ARM64 as a machine; no report of upstream has it (searched). The
+workflow `ga-kmod` can ask for a runner with ARM64 since that evening
+(input `arch`; the containers and the kernels of the distributions are
+those of the runner's machine), and the plan is one run of upstream's
+`main` with the modules of a host there (Debian 13 and Ubuntu 24.04
+with kernels before 6.15, which tell whether the driver builds on ARM64
+at all, and Fedora with 7.3), then the change of that one line on a
+branch and a run of it, then the merge request and, if the run of
+`main` showed it, a report to upstream.
+
 **What the tracker had and this part did not know until that evening.**
 The search by the names of the two functions, done before the comments,
 found five more entries: report 812 (6.18.44, the `fb_info` change)
@@ -6420,9 +6440,10 @@ it takes, and one difference to 955: that one tests
 well, kernels whose function has one parameter by the lookup of
 2026-12-22; the commit here has the range up to 6.13. Reasoned from the
 macro, not built. Next: a `ga-kmod` run of the branch with the releases
-just below each number (6.6.150, 6.12.102 and .111, 6.18.43 and .54,
-and one of 6.17), which shows the ranges from below; then a note on
-pull request 955 about the range. The search should have been done on
+just below and at each number (6.6.150 and .151, 6.12.102, .103, .111
+and .112, 6.18.43, .44, .54 and .55, and 6.17.13, the last of a series
+between them; all are at kernel.org), which shows the ranges from both
+sides; then a note on pull request 955 about the range. The search should have been done on
 the 22nd, before the causes were looked up a second time.
 
 **Report 1066** (`fix/linux-uninstall-mime-umask` @ `e8afe6bb`, two

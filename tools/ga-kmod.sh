@@ -31,11 +31,16 @@
 
 DEFAULT="debian13 ubuntu2404 ubuntu2204hwe centos10 fedora"
 
+# The containers have the machine of the runner (the workflow can ask for a
+# runner with ARM64).  Debian names the machine in its package of headers.
+MACHINE=$(uname -m)
+case "$MACHINE" in aarch64|arm64) DEBARCH=arm64 ;; *) DEBARCH=amd64 ;; esac
+
 target_def()
 {
     case "$1" in
-        debian13)      IMAGE=debian:trixie;   KIND=apt; PKGS="linux-headers-amd64" ;;
-        debian12)      IMAGE=debian:bookworm; KIND=apt; PKGS="linux-headers-amd64" ;;
+        debian13)      IMAGE=debian:trixie;   KIND=apt; PKGS="linux-headers-$DEBARCH" ;;
+        debian12)      IMAGE=debian:bookworm; KIND=apt; PKGS="linux-headers-$DEBARCH" ;;
         ubuntu2404)    IMAGE=ubuntu:24.04;    KIND=apt; PKGS="linux-headers-generic" ;;
         ubuntu2404hwe) IMAGE=ubuntu:24.04;    KIND=apt; PKGS="linux-headers-generic-hwe-24.04" ;;
         ubuntu2204)    IMAGE=ubuntu:22.04;    KIND=apt; PKGS="linux-headers-generic" ;;
@@ -65,6 +70,7 @@ targets="$*"
 [ -n "$targets" ] || targets=$DEFAULT
 mkdir -p "$OUT"
 : > "$OUT/summary.txt"
+echo "==== machine: $MACHINE"
 
 # What runs in each container.  /src has the sources (read only), /out takes
 # the logs.  Arguments: the kind of the package manager, then the packages.
