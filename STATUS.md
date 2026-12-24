@@ -6071,8 +6071,8 @@ and not counted. To run on 2026-12-23 with the run which fetches the
 build. The report gets a comment with the cause after that run, not
 before: what a comment says in public should have been seen once.
 
-**Reports 974, 1000 and 1043** (branch `scratch/kmod-v2` @ `229a206d`,
-three commits on `main` @ `ef93649c`, pushed, built for the kernels of
+**Reports 974, 1000 and 1043** (branch `scratch/kmod-v2` @ `7337d38a`,
+four commits on `main` @ `ef93649c`, pushed, built for the kernels of
 eight distributions on 2026-12-24, see the runs at the end of this
 part; `fix/ga-kmod-distro-kernels` is to carry the same chain for the
 merge request and has an older one until then).
@@ -6195,9 +6195,18 @@ symbols, and modpost takes every symbol of the kernel for missing; and
 `defconfig` has no fbdev emulation, so the lines in question were not
 compiled the way a distribution compiles them. Both are repaired in the
 script (a tree without that list is built with
-`KBUILD_MODPOST_WARN=1`, and the fbdev emulation is switched on); the
-ranges for 6.6 from .151 and 6.18 from .44 and .55 are therefore not
-shown by a build yet. That is the next run.
+`KBUILD_MODPOST_WARN=1`, and the fbdev emulation is switched on).
+
+*Run 3 of `ga-kmod`* (the same commits, 2026-12-24, the repaired
+script): for kernel.org's 6.6.166, 6.12.123 and 6.18.70 all three
+modules build, with the fbdev emulation on (the headers say what the
+ranges of the commits say: 6.6.166 has no `drm_fb_helper_alloc_info`
+and one parameter, the other two have the second parameter). Modpost
+checks no symbols there. For the two RHEL 10 kernels the run prints the
+lines of `Module.symvers`: 6.12.0-264.29.1.el10_3 of AlmaLinux (RHEL
+10.3) has `__flush_tlb_all`, `cr4_update_irqsoff` and `cr4_read_shadow`
+without a namespace, 6.12.0-295.el10 of CentOS Stream (RHEL 10.4) has
+all three for `module:kvm,kvm-amd,kvm-intel`.
 
 A reader who had written none of it read the three commits against the
 kernel sources (CentOS Stream's at its build numbers, kernel.org's
@@ -6207,8 +6216,8 @@ from 265 (that 10.3 begins with build 212 is the reader's); `__flush_tlb_all` is
 254 in that source; `RHEL_DRM_VERSION` is 7 from build 264. The reader
 proposed to begin the range for the pointer at 10.3 for that; not
 taken, because the released 10.3 kernel of AlmaLinux (264.29.1) builds
-with the direct call in run 2. The next run prints the lines of
-`Module.symvers` for both kernels, which settles it. The reader's other
+with the direct call in run 2, and run 3 shows why: its list of exports
+has the function without a namespace. The reader's other
 findings are in the kernel's and upstream's code and not in the
 commits; they are not checked by me and listed for later: on kernels
 from 6.12 on `vbox_driver_lastclose` is never called; the stub of
@@ -6222,18 +6231,49 @@ functions for CR4 (`cr4_update_irqsoff`, `cr4_read_shadow`) are
 exported for KVM alone from build 254 of the CentOS Stream 10 kernel as
 well (checked in the fetched `common.c` of builds 253 and 254), while
 `SUPDrv-linux.c` takes them by a looked-up pointer for 6.19 and later
-only. If that holds, `vboxdrv` does not build on a host with a RHEL
-10.4 kernel, in the way report 1043 shows it for the guest. No report
-of upstream says so (searched on 2026-12-24), and it is not shown by a
-build. The workflow builds the modules of a host as well from now on
-(input `modules` = `host`: `vboxdrv`, `vboxnetflt`, `vboxnetadp`); a
-run of it comes after the next one of the guest modules, and what it
-shows decides whether a commit for the host driver follows.
+only. No report of upstream says so (searched on 2026-12-24). The
+workflow builds the modules of a host as well since that day (input
+`modules` = `host`: `vboxdrv`, `vboxnetflt`, `vboxnetadp`), and it
+shows it:
 
-What follows: the run with the kernels of kernel.org, the host run,
-then the final chain on `fix/ga-kmod-distro-kernels`, a merge request
-in the fork, and a short comment on each of the three reports with
-what the runs showed.
+*Run 4 of `ga-kmod`* (`main` @ `ef93649c`, upstream's code, the modules
+of a host, 4 minutes): they build for AlmaLinux 10 (RHEL 10.3), Debian
+13, Ubuntu 24.04 and Fedora (kernel 7.3.10); for CentOS Stream 10 (RHEL
+10.4) modpost refuses `vboxdrv` for three symbols, "module vboxdrv uses
+symbol cr4_update_irqsoff from namespace module:kvm,kvm-amd,kvm-intel,
+but does not import it", the same for `cr4_read_shadow` and for
+`__flush_tlb_all`, and the two network modules cannot be built without
+it. So a host with a RHEL 10.4 kernel cannot build the host driver of
+upstream as it is.
+
+A fourth commit on the branch (`7337d38a`, `SUPDrv-linux.c`) sets the
+define by which the driver takes the two CR4 functions by pointers for
+RHEL 10.4 and later too. The function which looks a symbol up, and the
+place which calls it when the module is loaded, were compiled for 6.15
+and later only; they are compiled when that define is set as well, and
+the two lookups which belong to 6.15 (`switch_fpu_return`, the entry
+for FRED) stay under the condition they had. `__flush_tlb_all` is the
+third commit, whose files the host modules share.
+
+*Run 5 of `ga-kmod`* (`scratch/kmod-v2` @ `7337d38a`, the modules of a
+host, 4 minutes): all three modules build for all five targets, the
+RHEL 10.4 kernel among them, with no warning which the build of
+upstream's code does not have. Nothing is loaded in these runs: whether
+the lookups find their functions on a RHEL 10.4 kernel when the module
+is loaded is not shown (they are the same lookups the driver does on
+6.19, and where one fails the driver goes on with the register itself,
+as upstream wrote it for 6.19).
+
+Seen while reading and not looked into: on a kernel before 6.15 with
+FRED active the lookup of the FRED entry is not compiled and the check
+after it refuses to load the driver; that is upstream's code for every
+such kernel and not changed here.
+
+What follows: the reading of the fourth commit by a second reader, the
+chain on `fix/ga-kmod-distro-kernels`, a merge request in the fork, a
+short comment on each of the three reports with what the runs showed,
+and a report to upstream about the host driver on RHEL 10.4, which is
+reproduced by run 4.
 
 **Report 1066** (`fix/linux-uninstall-mime-umask` @ `e8afe6bb`, two
 commits on `main` @ `9bdaee97`, merge request #17; not run). A report
@@ -8192,6 +8232,9 @@ a virtual machine.
 | 497 | `pci-passthrough-hotplug-v1` @ `67b9f7f8` | sim with the parts simhost and errhost, not strict | passed (1 check of the simulation fails) | 86 minutes, AMD EPYC 7763. The development line with the device check: 240 stages pass, 1 fails, 2 are left out as before (the two about the time of a guest, for the KVM backend of upstream). The first run of the phase `legacy`, and its 13 stages pass: a VM which cannot open the node of iommufd has the container and the group of the legacy interface open (`/dev/vfio/vfio` and `/dev/vfio/5`, not `/dev/iommu`; the kernel of the simulated host has `CONFIG_VFIO_CONTAINER=y`), the guest reads from the drive, `unplugpci` and `plugpci` go through and the group stays with the VM while the slot is empty, and with `allow_unsafe_interrupts` of `vfio_iommu_type1` on the VM does not start and names the file. The stage for the refusal at `plugpci` with the parameter of iommufd passes on this line as well. What fails: in the phase `intxslot` the guest which uses no MSI did not come up within 600 seconds with the device in the hot-plug capable slot, for the first time in the 23 runs with the phase whose logs are at hand. It told nothing after its list of PCI devices, with the NVMe driver bound, and the VM process used a whole processor until it was powered off. Not understood, see "What is left" |
 | `ga-kmod` 1 | `main` @ `ef93649c` (upstream's code) | the modules of the Guest Additions for the kernels of Debian 13, Ubuntu 24.04, Ubuntu 22.04 HWE, CentOS Stream 10 and Fedora, not strict | passed (the builds which fail are the result) | 4 minutes, 2026-12-24. The first run of this workflow; its runs have numbers of their own. `vboxvideo` does not build for Debian's 6.12.122 (report 1000 of upstream) and Ubuntu's 6.8.0-163 (report 974), `vboxguest` does not pass modpost for 6.12.0-295.el10 (report 1043). See "Reports 974, 1000 and 1043" |
 | `ga-kmod` 2 | `scratch/kmod-v2` @ `229a206d` | the same and CentOS Stream 9, AlmaLinux 9 and 10, kernel.org 6.6.166 and 6.18.70, not strict | passed (the two of kernel.org fail for a reason of the script) | 8 minutes, 2026-12-24. With the three commits all modules build for the kernels of the three reports and for RHEL 9.9, 9.10 and 10.3 (the video module is left out where the kernel has the DRM code of kernel 7, as upstream's installer does). The two targets of kernel.org need a repaired script |
+| `ga-kmod` 3 | `scratch/kmod-v2` @ `229a206d` | the modules of the Guest Additions for kernel.org 6.6.166, 6.12.123 and 6.18.70, AlmaLinux 10 and CentOS Stream 10, not strict | passed | 3 minutes, 2026-12-24. With the repaired script all modules build for the three releases of kernel.org (compiling alone, no symbol check). The exports of the two RHEL 10 kernels: 10.3 without a namespace, 10.4 for KVM alone |
+| `ga-kmod` 4 | `main` @ `ef93649c` (upstream's code) | the modules of a Linux host for CentOS Stream 10, AlmaLinux 10, Debian 13, Ubuntu 24.04 and Fedora, not strict | passed (the build which fails is the result) | 4 minutes, 2026-12-24. The first run of the host modules. `vboxdrv` does not pass modpost for 6.12.0-295.el10 (RHEL 10.4): three symbols which that kernel exports to KVM alone. The other four build |
+| `ga-kmod` 5 | `scratch/kmod-v2` @ `7337d38a` | the same | passed | 4 minutes, 2026-12-24. With the fourth commit the three host modules build for all five |
 
 
 Since 2026-12-12 GitHub refuses to start a run of the workflow, with
