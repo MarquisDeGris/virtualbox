@@ -193,6 +193,9 @@ ga_trial() # <kernel version> <build|leave-out>
     gavideo=no; ga_has "$1" vboxvideo && gavideo=yes
     if grep -q 'Building the graphics driver module' "/out/$1-vboxadd.log"; then gatried=build; else gatried=leave-out; fi
     echo "FACT $1 vboxadd.sh quicksetup with kernel $(uname -r) running: exit code $garc; installed: vboxguest $gamain, vboxsf $gasf, vboxvideo $gavideo; the video module: $gatried"
+    # The file for depmod is one for all kernels; the script writes it anew
+    # at each build.
+    echo "FACT $1 vboxadd.sh quicksetup left /etc/depmod.d/vboxvideo-upstream.conf as: $(tr '\n' ';' < /etc/depmod.d/vboxvideo-upstream.conf 2> /dev/null)"
     if [ "$gasf" != yes ]; then
         # The script ends before the video module when one of the first two
         # does not build.
