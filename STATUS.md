@@ -5134,9 +5134,13 @@ a part which VirtualBox has replaced by code of its own (`#ifndef VBOX
 three places which name it. One function of OpenSSL is new to the
 library (`CRYPTO_memcmp`), and the list of what the runtime exports on
 a Windows host has it now, as upstream did for 0.10.3; that part
-cannot be built here. Next: a build and a simulation run with the phase
-`tpm`, then `pci-passthrough-hotplug-7.1` is moved and merged into its
-KVM line.
+cannot be built here. For the run there is `scratch/tpm098-71kvm`
+(`9be05bc2`, pushed): that commit merged into the 7.1 line with the KVM
+backend as it waits to be moved (`scratch/up7224p-71kvm`), without a
+conflict and with the same difference as the commit. Next: a
+simulation run of it with the phase `tpm`, which is the run that line
+has been waiting for as well; then `pci-passthrough-hotplug-7.1` and
+its KVM line are moved.
 
 ### The host going to sleep with a device in a VM (2026-12-11)
 
@@ -5584,7 +5588,7 @@ is for VMs without a card of their own.
 | 1066 and 522 (bug reports of other reporters) | after `VirtualBox-*.run uninstall` the MIME database of the host is for root alone to read and a desktop finds the type of no file | the cause in report 1066 was read against the tree and the released file on 2026-12-22 and is as told; the change the reporter proposes, and one more line of the same script, as merge request [#17](https://github.com/MarquisDeGris/virtualbox/pull/17); a comment on each report (the two are the same, which neither said); not run, see "Report 1066" below |
 | 1064, 1065 (bug reports of another reporter) | the installer for Windows sets file associations where it was told not to, and takes `.vhd` away from Windows for good | looked at on 2026-12-22, not taken up: the installer for Windows is not built here, so a change to it could not even be built, let alone tried |
 | 1067 (a bug report of another reporter) | in a boot menu the Enter key of the numeric keypad ends the countdown and starts nothing | the cause was read from the BIOS on 2026-12-22, see "Report 1067" below; the simulation has a phase which sends the key to GRUB (`kpenter`, asked for by name), and run 498 of 2026-12-24 shows the report with it on a tree with upstream's BIOS; the change is the branch `fix/bios-keypad-enter` (the C source only, local, not built), whose listings take a run with the 16-bit compiler, which the workflow can fetch since 2026-12-22 (no such run yet); a comment on the report after that run |
-| 974, 1000, 1043 (bug reports of other reporters) | the kernel modules of the Guest Additions do not build any more after a kernel update of the guest: Ubuntu 22.04 (HWE) and 24.04 with 6.8.0-149, Debian 13 with 6.12.117, CentOS Stream 10 with 6.12.0-284 | merge request #18 (`fix/ga-kmod-distro-kernels` @ `81c3e204`, four commits, read by two readers). The causes are changes of kernel 6.19 in older kernels, see "Reports 974, 1000 and 1043" below. A workflow builds the modules for the kernels of distributions and of kernel.org (`ga-kmod`); its five runs of 2026-12-24: upstream's code fails as the three reports say, with the commits all modules build for Debian 13, Ubuntu 24.04 and 22.04 HWE, CentOS Stream 9 and 10, AlmaLinux 9 and 10, Fedora and kernel.org's 6.6.166, 6.12.123 and 6.18.70. Found with it: the host driver of upstream does not build for the RHEL 10.4 kernel either, which is the fourth commit and report 1071 to upstream. Comments on 974 and 1000 are out. Upstream has pull requests of others for parts of it (886, 955). Nothing was loaded on any kernel. Open: a run with the releases just below each version number, then a note on pull request 955 |
+| 974, 1000, 1043 (bug reports of other reporters) | the kernel modules of the Guest Additions do not build any more after a kernel update of the guest: Ubuntu 22.04 (HWE) and 24.04 with 6.8.0-149, Debian 13 with 6.12.117, CentOS Stream 10 with 6.12.0-284 | merge request #18 (`fix/ga-kmod-distro-kernels` @ `81c3e204`, four commits, read by two readers). The causes are changes of kernel 6.19 in older kernels, see "Reports 974, 1000 and 1043" below. A workflow builds the modules for the kernels of distributions and of kernel.org (`ga-kmod`); its five runs of 2026-12-24: upstream's code fails as the three reports say, with the commits all modules build for Debian 13, Ubuntu 24.04 and 22.04 HWE, CentOS Stream 9 and 10, AlmaLinux 9 and 10, Fedora and kernel.org's 6.6.166, 6.12.123 and 6.18.70. Found with it: the host driver of upstream does not build for the RHEL 10.4 kernel either, which is the fourth commit and report 1071 to upstream. Comments on 974 and 1000 are out. Upstream has pull requests of others for parts of it (886, 955). A note on pull request 955 says that its test would break 6.13 up to 6.18.54. Nothing was loaded on any kernel. Open: a run with the releases just below and at each version number |
 | 1034 (a bug report of another reporter) | on a Linux host a desktop shows VDI, VMDK and VHD images with the icon of any hard disk although the packages install pictures for them | branch `fix/linux-icons-shared-mime-names` @ `38ee7a9f` (one commit on `main`, pushed on 2026-12-22, not built): the makefile of the Linux installer installs the same pictures also under the names a desktop asks for. Read on that day from the data file of shared-mime-info at its releases: since 2.2 it has types of its own for these formats (`application/x-vdi-disk`, `x-vmdk-disk`, `x-vhd-disk`, and `application/ovf` for an OVA archive) with the types of `virtualbox.xml` as aliases, so a file has the type of the database and its icon is asked for by that name; 2.1 does not have them. The three installers (`install.sh`, the rules for Debian, the spec for RPM) take whatever the icon directories of the build have, so the list in the makefile is the one place; kBuild makes one rule for each target name, so one picture under two names is two entries. The OVA picture goes in under `application-ovf` by the same reading, which the report does not name. Debian unstable has files of these names in one icon theme of its own directory only, none in `hicolor` (its search of package contents, same day). A merge request follows a build which shows the files in the output |
 | 1015 (a bug report of another reporter) | after a snapshot of a running VM was cancelled in the Manager, the Manager ends, and at the next snapshot the VM process ends | branch `fix/save-cancelled-usb-and-gui` @ `1811025c` (two commits on `main` @ `ef93649c`, pushed on 2026-12-24, read by two readers, not built). See "Report 1015" below. The VM process: for a saving the USB root hub takes the devices which have no saved state away from the guest and gives them back only when the VM is resumed after a state was saved; Main resumes a VM whose saving failed or was cancelled for another reason, and a VM the user had paused is resumed by the user, so the devices stay away and the next saving detaches devices which are not attached. Run 498 of 2026-12-24 shows it on a tree with upstream's root hub, without the Manager: a snapshot which fails for want of space, the guest without its tablet, the VM process gone at the next snapshot (phase `savefail`, asked for by name). The Manager: closing the notification of a progress cancels it, the cancelling waits in an event loop of its own, and what is handled in there can delete the notification under its caller; read, not run. Open: a simulation run of the branch, the merge request, a comment on the report |
 | 772, 606, 675 | JSON from the commands which have `--machinereadable`; more settings for the unattended installation of Debian; LZ4 for saved states | read on 2026-12-21, not taken up. The first is the output of `VBoxManage showvminfo` and its like made a second time, in several hundred places, to be of use (lists of adapters and folders, not the flat names of today). The second is asked of the wizard of the graphical user interface. The third changes the format of saved states, which every VM with a state depends on, for a gain nobody measured |
@@ -6459,13 +6463,20 @@ plus what they do not have: 6.6 from .151, Ubuntu's 6.8 with the macros
 it takes, and one difference to 955: that one tests
 `RTLNX_VER_MIN(6,12,112)`, which is true for 6.13 up to 6.18.54 as
 well, kernels whose function has one parameter by the lookup of
-2026-12-22; the commit here has the range up to 6.13. Reasoned from the
-macro, not built. Next: a `ga-kmod` run of the branch with the releases
-just below and at each number (6.6.150 and .151, 6.12.102, .103, .111
-and .112, 6.18.43, .44, .54 and .55, and 6.17.13, the last of a series
-between them; all are at kernel.org), which shows the ranges from both
-sides; then a note on pull request 955 about the range. The search should have been done on
-the 22nd, before the causes were looked up a second time.
+2026-12-22; the commit here has the range up to 6.13. Looked up the
+same evening in `drm_fb_helper.h` of the last release of each series at
+kernel.org: 6.13.12, 6.14.11, 6.15.11, 6.16.12 and 6.17.13 have the
+function with one parameter (and still have
+`drm_fb_helper_alloc_info()`), 6.18.54 and 6.12.111 have one, 6.18.55
+and 6.12.112 two. So that pull request as it is would break the video
+module for 6.13 up to 6.18.54, and a note on it says so, with the table
+and the range (posted on 2026-12-24; not built for such a kernel yet,
+and the note says that too). Next: a `ga-kmod` run of the branch with
+the releases just below and at each number (6.6.150 and .151, 6.12.102,
+.103, .111 and .112, 6.18.43, .44, .54 and .55, and 6.17.13; all are at
+kernel.org), which shows the ranges from both sides by builds. The
+search of the tracker should have been done on the 22nd, before the
+causes were looked up a second time.
 
 **Report 1066** (`fix/linux-uninstall-mime-umask` @ `e8afe6bb`, two
 commits on `main` @ `9bdaee97`, merge request #17; not run). A report
