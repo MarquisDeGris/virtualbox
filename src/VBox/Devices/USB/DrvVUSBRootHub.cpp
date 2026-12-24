@@ -360,6 +360,13 @@ static int vusbHubAttach(PVUSBROOTHUB pThis, PVUSBDEV pDev)
      * Assign a port.
      */
     int iPort = ASMBitFirstSet(&pThis->Bitmap, sizeof(pThis->Bitmap) * 8);
+    /*
+     * A port which is free can have a device in the table all the same: one
+     * which vusbR3RhSavePrep has detached and keeps there until the VM is
+     * resumed.  A device which is plugged in before that takes another port.
+     */
+    while (iPort >= 0 && pThis->apDevByPort[iPort] != NULL)
+        iPort = ASMBitNextSet(&pThis->Bitmap, sizeof(pThis->Bitmap) * 8, iPort);
     if (iPort < 0)
     {
         LogRel(("VUSB: No ports available!\n"));
@@ -422,9 +429,15 @@ static int vusbHubDetach(PVUSBROOTHUB pThis, PVUSBDEV pDev)
      * It is possible to race the re-attach timer callback in some extreme cases,
      * typically involving custom VBox builds that does very little guest code
      * execution before terminating the VM again (e.g. IEM debugging).
+     *
+     * A device without a port has nothing to detach, and going on would take
+     * the -1 for the number of a port.  The callers which can have such a
+     * device look before they call (vusbR3RhSavePrep and vusbR3RhLoadPrep for
+     * a device which an earlier saving has detached and kept, and
+     * vusbPDMHubDetachDevice); this is what is left when one does not.
      */
-    Assert(pDev->i16Port != -1 || pThis->pLoad);
-    if (pDev->i16Port == -1 && pThis->pLoad)
+    Assert(pDev->i16Port != -1 || pThis->pLoad || ASMAtomicReadBool(&pThis->fSavingState));
+    if (pDev->i16Port == -1)
         return VINF_SUCCESS;
 
     /*
@@ -516,6 +529,18 @@ static DECLCALLBACK(int) vusbPDMHubDetachDevice(PPDMDRVINS pDrvIns, PPDMUSBINS p
      */
     if (vusbDevGetState(pDev) != VUSB_DEVICE_STATE_DETACHED)
         vusbHubDetach(pThis, pDev);
+    else
+    {
+        /*
+         * Such a device is still in the table of ports, for attaching it
+         * again when the VM is resumed.  It goes for good now.
+         */
+        RTCritSectEnter(&pThis->CritSectDevices);
+        for (unsigned i = 0; i < RT_ELEMENTS(pThis->apDevByPort); i++)
+            if (pThis->apDevByPort[i] == pDev)
+                pThis->apDevByPort[i] = NULL;
+        RTCritSectLeave(&pThis->CritSectDevices);
+    }
     vusbDevRelease(pDev, "vusbPDMHubDetachDevice");
     return VINF_SUCCESS;
 }
@@ -1389,19 +1414,28 @@ static DECLCALLBACK(int) vusbR3RhSavePrep(PPDMDRVINS pDrvIns, PSSMHANDLE pSSM)
         {
             if (!VUSBIDevIsSavedStateSupported(&pDev->IDevice))
             {
-                int rc = vusbHubDetach(pThis, pDev);
-                AssertRC(rc);
-
                 /*
-                 * Save the device pointers here so we can reattach them afterwards.
-                 * Note that the actual reattaching happens in the Resume handler, not
-                 * in the Done handler, because memory writes are still disallowed when
-                 * the Done handler is called.
+                 * A device without a port is one which an earlier call has
+                 * detached and kept here, when that saving did not come to
+                 * its end and the VM was not resumed since.  It stays as it is.
                  */
-                Assert(!pThis->apDevByPort[i]);
-                pThis->apDevByPort[i] = pDev;
-                vusbDevRelease(pDev, "SavePrep");
+                if (pDev->i16Port != -1)
+                {
+                    int rc = vusbHubDetach(pThis, pDev);
+                    AssertRC(rc);
+
+                    /*
+                     * Save the device pointers here so we can reattach them afterwards.
+                     * Note that the actual reattaching happens in the Resume handler, not
+                     * in the Done handler, because memory writes are still disallowed when
+                     * the Done handler is called.
+                     */
+                    Assert(!pThis->apDevByPort[i]);
+                    pThis->apDevByPort[i] = pDev;
+                }
             }
+            /* The reference of the lookup above, whatever kind of device it is. */
+            vusbDevRelease(pDev, "SavePrep");
         }
     }
 
@@ -1441,7 +1475,11 @@ static DECLCALLBACK(int) vusbR3RhLoadPrep(PPDMDRVINS pDrvIns, PSSMHANDLE pSSM)
             if (pDev && !VUSBIDevIsSavedStateSupported(&pDev->IDevice))
             {
                 Load.apDevs[Load.cDevs++] = pDev;
-                vusbHubDetach(pThis, pDev);
+                /* A device which vusbR3RhSavePrep keeps here is detached already. */
+                if (pDev->i16Port != -1)
+                    vusbHubDetach(pThis, pDev);
+                else
+                    pThis->apDevByPort[i] = NULL;
                 Assert(!pThis->apDevByPort[i]);
             }
         }
@@ -1551,12 +1589,24 @@ static DECLCALLBACK(void *) vusbRhQueryInterface(PPDMIBASE pInterface, const cha
  */
 static DECLCALLBACK(void) vusbRhResume(PPDMDRVINS pDrvIns)
 {
+    PVUSBROOTHUB   pThis     = PDMINS_2_DATA(pDrvIns, PVUSBROOTHUB);
     VMRESUMEREASON enmReason = PDMDrvHlpVMGetResumeReason(pDrvIns);
 
     LogFlowFunc(("enmReason=%u\n", enmReason));
-    if (enmReason == VMRESUMEREASON_STATE_SAVED)
+    /*
+     * The devices which vusbR3RhSavePrep has detached come back here, and the
+     * hub processes frames again where it does that for its controller.
+     * After the state of a running VM was saved for a snapshot the reason
+     * says so.  Other resumes follow a saving as well: the one of the user
+     * when the VM was paused before its state was saved, and the one of Main
+     * with VMRESUMEREASON_STATE_RESTORED when the saving failed or was
+     * cancelled; there the flag of vusbR3RhSavePrep is what tells.  Left as
+     * it is, the devices stayed away from the guest and the next saving
+     * found devices which were not attached.
+     */
+    if (   enmReason == VMRESUMEREASON_STATE_SAVED
+        || ASMAtomicReadBool(&pThis->fSavingState))
     {
-        PVUSBROOTHUB pThis = PDMINS_2_DATA(pDrvIns, PVUSBROOTHUB);
         PVUSBDEV     aPortsOld[VUSB_DEVICES_MAX];
         unsigned     i;
         /* Save the current data. */
@@ -1568,7 +1618,9 @@ static DECLCALLBACK(void) vusbRhResume(PPDMDRVINS pDrvIns)
         * NULL the dev pointers.
         */
         for (i = 0; i < RT_ELEMENTS(pThis->apDevByPort); i++)
-            if (pThis->apDevByPort[i] && !VUSBIDevIsSavedStateSupported(&pThis->apDevByPort[i]->IDevice))
+            if (   pThis->apDevByPort[i]
+                && pThis->apDevByPort[i]->i16Port == -1
+                && !VUSBIDevIsSavedStateSupported(&pThis->apDevByPort[i]->IDevice))
                 pThis->apDevByPort[i] = NULL;
 
         /*
@@ -1577,7 +1629,9 @@ static DECLCALLBACK(void) vusbRhResume(PPDMDRVINS pDrvIns)
         for (i = 0; i < RT_ELEMENTS(pThis->apDevByPort); i++)
         {
             PVUSBDEV pDev = aPortsOld[i];
-            if (pDev && !VUSBIDevIsSavedStateSupported(&pDev->IDevice))
+            if (   pDev
+                && pDev->i16Port == -1
+                && !VUSBIDevIsSavedStateSupported(&pDev->IDevice))
                 vusbHubAttach(pThis, pDev);
         }
         ASMAtomicXchgBool(&pThis->fSavingState, false);
