@@ -2351,7 +2351,9 @@ static VBOXSTRICTRC hdaRegWriteBase(PPDMDEVINS pDevIns, PHDASTATE pThis, uint32_
             pThis->u64RIRBBase |= (uint64_t)pThis->au32Regs[iRegMem] << 32;
             break;
         case HDA_REG_DPLBASE:
-            pThis->u64DPBase = pThis->au32Regs[iRegMem] & DPBASE_ADDR_MASK;
+            /* The upper half stays what DPUBASE has: a guest writes this register again to
+               switch the position buffer on, without writing the other one again. */
+            pThis->u64DPBase = RT_MAKE_U64(pThis->au32Regs[iRegMem] & DPBASE_ADDR_MASK, HDA_REG(pThis, DPUBASE));
             Assert(pThis->u64DPBase % 128 == 0); /* Must be 128-byte aligned. */
 
             /* Also make sure to handle the DMA position enable bit. */
