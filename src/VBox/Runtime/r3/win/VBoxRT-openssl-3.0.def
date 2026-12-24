@@ -245,6 +245,7 @@
     BN_mask_bits
     BN_rshift
     BN_mod_inverse
+    CRYPTO_memcmp
     RSA_size
     RSA_set0_key
     RSA_get0_factors
