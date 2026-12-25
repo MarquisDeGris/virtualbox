@@ -143,6 +143,12 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Storage: Fixed a discard request of the guest which never
+          completed, with a VM which could then no longer be reset or powered
+          off, for dynamic VDI images used without the host I/O cache</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
