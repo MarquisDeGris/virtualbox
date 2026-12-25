@@ -5243,21 +5243,76 @@ phase_nvsnap()
 }
 
 
-# The NVRAM file of a VM with EFI and going back to a snapshot (report 981 of
-# upstream says that going back to the newest of several snapshots left the
-# VM with the NVRAM file of an older one).  Taking a snapshot copies the NVRAM
+# The NVRAM file of a VM with EFI and what the API server does to it when a
+# snapshot is taken and when the VM goes back to one.  Two reports of
+# upstream: after a snapshot the boot entries which the guest had written
+# were gone (832), and going back to the newest of several snapshots left the
+# VM with the NVRAM of an older one (981).  Taking a snapshot copies the NVRAM
 # file of the VM next to the snapshot, and going back to a snapshot copies
-# that copy back.  Here the VM, which is off all the time but for one run of
-# the guest, gets three snapshots with a different NVRAM file at each: a
-# variable store with nothing in it, the store after the firmware and the
-# guest have run with it, and that with the signature databases of Microsoft
-# added (no platform key: the firmware stays in its setup mode and goes on
-# booting the guest of the simulation).  Then it goes back to each of them,
-# the newest first, and the file of the VM is compared with what it was when
-# that snapshot was taken.  Nothing of upstream's code is changed for this:
-# a file which is not the one of the snapshot is told and not counted.
-# Asked for by name (SIM_PARTS has "nvrestore").
-nvrestore_back() # <snapshot> <checksum of the file when it was taken> <the other checksums, with their names>
+# that copy back.  Read in the source of upstream: the API server keeps what
+# it once read of the file, for the state of Secure Boot which "showvminfo"
+# and the details of the Manager show, and puts that over the file when it
+# saves the settings of the machine at the end of these operations.  So here
+# a new API server is started and kept running by a client which asks it
+# something every other second, it is asked for the VM once, and then the
+# file is changed twice, by a command and by a run of the guest, with a
+# snapshot after each.  Then the VM goes back to each snapshot.  A file which
+# is not as it has to be is told and not counted on a tree with the Main of
+# upstream; a tree with the change for it is told by its source
+# (SIM_NVRAM_COPY_FIXED) and fails then.  Asked for by name (SIM_PARTS has
+# "nvrestore").
+NVRAM_COPY_FIXED=${SIM_NVRAM_COPY_FIXED:-no}
+SVC_KEEP_PID=
+
+# A client which asks the API server something every other second, so that
+# the server does not end between two commands (it ends some seconds after
+# its last client has gone).
+svc_keep_on()
+{
+    : > "$SIM_WORK/svc-keep"
+    (
+        while [ -e "$SIM_WORK/svc-keep" ]; do
+            vbm list vms > /dev/null 2>&1
+            sleep 2
+        done
+    ) &
+    SVC_KEEP_PID=$!
+}
+
+svc_keep_off()
+{
+    rm -f "$SIM_WORK/svc-keep"
+    [ -n "$SVC_KEEP_PID" ] && wait "$SVC_KEEP_PID" 2> /dev/null
+    SVC_KEEP_PID=
+}
+
+# Tells a file of the VM which is not as it has to be: counted on a tree with
+# the change, told on one with the Main of upstream.
+nvrestore_judge() # <what> <the file now> <as it has to be> <the report> <note>
+{
+    if [ "$2" = "$3" ]; then
+        stage "$1" ok "$2"
+    elif [ "$NVRAM_COPY_FIXED" = yes ]; then
+        stage "$1" FAILED "$5"
+    else
+        stage "$1" skipped "a tree with the Main of upstream, as report $4 there says: $5"
+    fi
+}
+
+nvrestore_take() # <snapshot> <how the file was changed before>
+{
+    local before now what="taking a snapshot leaves the NVRAM file of the VM as it was ($2)"
+    before=$(nvram_sum "$NVR_FILE")
+    if ! VBM_TIMEOUT=300 run snapshot "$VM" take "$1"; then
+        stage "$what" FAILED "there is no snapshot"
+        return 1
+    fi
+    now=$(nvram_sum "$NVR_FILE")
+    nvrestore_judge "$what" "$now" "$before" 832 "the file was $before before the snapshot and is $now after it (what the API server had read: $NVR_READ)"
+    return 0
+}
+
+nvrestore_back() # <snapshot> <checksum of the file when it was taken>
 {
     local now what="going back to snapshot $1 gives the VM the NVRAM file of that snapshot"
     if ! VBM_TIMEOUT=300 run snapshot "$VM" restore "$1"; then
@@ -5265,77 +5320,84 @@ nvrestore_back() # <snapshot> <checksum of the file when it was taken> <the othe
         return 1
     fi
     settle
-    now=$(nvram_sum "$(nvram_file)")
-    if [ "$now" = "$2" ]; then
-        stage "$what" ok "$now"
-    else
-        stage "$what" skipped "upstream's code, as report 981 there says: the file is $now, the one of the snapshot was $2 ($3)"
-    fi
+    now=$(nvram_sum "$NVR_FILE")
+    nvrestore_judge "$what" "$now" "$2" 981 "the file is $now, the one of the snapshot was $2 (what the API server had read: $NVR_READ)"
 }
 
 phase_nvrestore()
 {
-    local f keep sa sb sc all s
+    local keep sa sb sc pre s svc0 svc1 asked
     PHASE=nvrestore
     reset_vm
-    f=$(nvram_file)
+    NVR_FILE=$(nvram_file)
+    NVR_READ=none
     keep=$SIM_WORK/nvrestore-before.nvram
     rm -f "$keep"
-    [ -e "$f" ] && cp "$f" "$keep"
-    echo "    the NVRAM file of the VM is ${f##*/}, at the start: $(nvram_sum "$f")"
+    [ -e "$NVR_FILE" ] && cp "$NVR_FILE" "$keep"
+    echo "    the NVRAM file of the VM is ${NVR_FILE##*/}, at the start: $(nvram_sum "$NVR_FILE")"
 
-    rm -f "$f"
+    # A new API server, which has read nothing yet, and it stays.
+    svc_end
+    svc_keep_on
+    rm -f "$NVR_FILE"
     run modifynvram "$VM" inituefivarstore
-    sa=$(nvram_sum "$f")
-    if [ "$sa" = none ] || ! VBM_TIMEOUT=300 run snapshot "$VM" take nvr-a; then
-        stage "three snapshots of the VM with a different NVRAM file at each" FAILED "no first snapshot (the file: $sa)"
-        end_phase
-        return
-    fi
-    if boot "a VM with an empty variable store and a snapshot boots the guest"; then
-        power_off
-        settle
-    fi
-    sb=$(nvram_sum "$f")
-    VBM_TIMEOUT=300 run snapshot "$VM" take nvr-b
-    run modifynvram "$VM" enrollmssignatures
-    sc=$(nvram_sum "$f")
-    VBM_TIMEOUT=300 run snapshot "$VM" take nvr-c
-    all="nvr-a $sa, nvr-b $sb, nvr-c $sc"
-    echo "    the file when each snapshot was taken: $all"
-    echo "    the copies next to the snapshots:"
-    for s in "$VMDIR"/Snapshots/*.nvram; do
-        [ -e "$s" ] && echo "    | ${s##*/} $(nvram_sum "$s")"
-    done
-    if [ "$sa" = "$sb" ] || [ "$sb" = "$sc" ] || [ "$sa" = "$sc" ] || [ "$sb" = none ] || [ "$sc" = none ]; then
-        stage "three snapshots of the VM with a different NVRAM file at each" skipped "the files are not three different ones: $all"
-    else
-        stage "three snapshots of the VM with a different NVRAM file at each" ok "$all"
-        # The state the VM is left in is another one than that of any of them.
-        rm -f "$f"
-        run modifynvram "$VM" inituefivarstore
+    sa=$(nvram_sum "$NVR_FILE")
+    # What the details of the Manager ask for as well: the state of Secure
+    # Boot, for which the API server reads the file.
+    asked=$(vbm showvminfo "$VM" --machinereadable 2> /dev/null | grep -a -m 1 '^SecureBoot=')
+    NVR_READ=$sa
+    svc0=$(pgrep -x VBoxSVC | head -n 1)
+    echo "    the API server (process ${svc0:-not found}) was asked for the VM while the file was $sa; it tells ${asked:-nothing about Secure Boot}"
+
+    if [ "$sa" != none ] && nvrestore_take nvr-a "nothing had changed it since the API server read it"; then
         run modifynvram "$VM" enrollmssignatures
-        echo "    the file before going back: $(nvram_sum "$f")"
-        nvrestore_back nvr-c "$sc" "$all"
-        nvrestore_back nvr-a "$sa" "$all"
-        nvrestore_back nvr-b "$sb" "$all"
-        nvrestore_back nvr-c "$sc" "$all"
+        sb=$(nvram_sum "$NVR_FILE")
+        nvrestore_take nvr-b "a command had changed it since the API server read it"
+        pre=$(nvram_sum "$NVR_FILE")
+        if boot "the VM boots the guest between the snapshots"; then
+            power_off
+            settle
+        fi
+        sc=$(nvram_sum "$NVR_FILE")
+        [ "$sc" = "$pre" ] && echo "    the run of the VM has left the file as it was: $sc"
+        nvrestore_take nvr-c "a run of the VM had changed it since the API server read it"
+        echo "    the file when each snapshot was taken: nvr-a $sa, nvr-b $sb, nvr-c $sc; now: $(nvram_sum "$NVR_FILE")"
+        echo "    the copies next to the snapshots:"
+        for s in "$VMDIR"/Snapshots/*.nvram; do
+            [ -e "$s" ] && echo "    | ${s##*/} $(nvram_sum "$s")"
+        done
+        nvrestore_back nvr-c "$sc"
+        nvrestore_back nvr-a "$sa"
+        nvrestore_back nvr-b "$sb"
+        nvrestore_back nvr-c "$sc"
         echo "    the copies next to the snapshots at the end:"
         for s in "$VMDIR"/Snapshots/*.nvram; do
             [ -e "$s" ] && echo "    | ${s##*/} $(nvram_sum "$s")"
         done
+        # Without the same server all through, nothing above tells anything
+        # about a copy which a server kept.
+        svc1=$(pgrep -x VBoxSVC | head -n 1)
+        if [ -n "$svc0" ] && [ "$svc0" = "$svc1" ]; then
+            stage "the API server was the same process from before the first snapshot to the end" ok "process $svc0"
+        else
+            stage "the API server was the same process from before the first snapshot to the end" FAILED "it was ${svc0:-not found} then and is ${svc1:-not found} now: the stages before tell nothing"
+        fi
+    else
+        stage "the VM gets a variable store and a first snapshot" FAILED "the file: $sa"
     fi
     keep_logs -nvrestore
     end_phase
     # The VM as it was: without the snapshots, the newest first, and with the
-    # NVRAM file it had.
+    # NVRAM file it had.  The server goes as well, with what it has read.
+    svc_keep_off
     reset_vm
     VBM_TIMEOUT=300 run snapshot "$VM" delete nvr-c
     VBM_TIMEOUT=300 run snapshot "$VM" delete nvr-b
     VBM_TIMEOUT=300 run snapshot "$VM" delete nvr-a
-    rm -f "$f"
-    [ -e "$keep" ] && cp "$keep" "$f"
-    echo "    the file at the end: $(nvram_sum "$f")"
+    svc_end
+    rm -f "$NVR_FILE"
+    [ -e "$keep" ] && cp "$keep" "$NVR_FILE"
+    echo "    the file at the end: $(nvram_sum "$NVR_FILE")"
 }
 
 
