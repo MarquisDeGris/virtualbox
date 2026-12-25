@@ -118,6 +118,11 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>PCI: Fixed interrupts of a device behind two or more PCI-to-PCI
+          bridges never arriving in the guest</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
