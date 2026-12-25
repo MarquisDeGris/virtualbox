@@ -145,12 +145,13 @@ ga_try()
     fi
     # The module once more, loaded by a process which goes on running.
     if rmmod vboxsf && rmmod vboxguest; then
-        gak=$(dmesg | wc -l)
         gaout=$(/ga/ga-helper load /ga/vboxguest.ko 4 2>&1 | head -n 1)
         if [ "$gaout" = loaded ]; then
-            gaw=$(dmesg | awk -v a="$gak" 'NR > a' | grep -c -E 'WARNING: .*(rcu_|tree_plugin|tree_exp)')
-            say "GA RCU loaded, warnings of the kernel about RCU since: $gaw"
-            dmesg | awk -v a="$gak" 'NR > a' | grep -E 'WARNING: |rcu: ' | head -n 4 \
+            # The kernel warns once: the warning may have come with the first
+            # loading above already, so all of its messages are looked at.
+            gaw=$(dmesg | grep -c -E 'WARNING: .*(rcu_|tree_plugin|tree_exp)')
+            say "GA RCU loaded, warnings of the kernel about RCU: $gaw"
+            dmesg | grep -E 'WARNING: |rcu: ' | head -n 4 \
                 | awk '{ print substr($0, 1, 200) }' | while read -r l; do say "k: $l"; done
         else
             say "GA RCU not tried: $gaout"
