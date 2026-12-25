@@ -94,6 +94,74 @@ gfx_try()
 }
 gfx_try
 
+# The kernel modules of the Guest Additions of the tree, where the kernel was
+# told to try them ("simga=1", the phase "ga" of the simulation): /ga has
+# vboxguest.ko and vboxsf.ko, built for this kernel, and a helper (see
+# ga-helper.c).  Two things are looked at.
+#
+# The owner of what is in a shared folder.  The driver made the owner of an
+# inode from the uid option of the mount in the user namespace of the process
+# which was the first to look the inode up (report 895 of upstream): a
+# directory first looked at from a namespace without a mapping for that id
+# got the id for "no such user", for everybody.  Here one directory is looked
+# at from outside first and one from inside such a namespace first.
+#
+# And what loading vboxguest leaves behind in the process which loads it
+# (report 940 of upstream): one unlock too many of the RCU read lock.  The
+# timer interrupt of the kernel warns of that when it meets such a process
+# running, so the helper loads the module and keeps running for a while.
+ga_ids() # <path>: owner and group of it, as numbers
+{
+    ls -ldn "$1" 2> /dev/null | awk '{ print $3 ":" $4 }'
+}
+ga_try()
+{
+    grep -q -w 'simga=1' /proc/cmdline || return 0
+    if ! insmod /ga/vboxguest.ko; then
+        say "GA LOAD vboxguest failed"
+        say "GA DONE"
+        return 0
+    fi
+    if ! insmod /ga/vboxsf.ko; then
+        say "GA LOAD vboxsf failed"
+        say "GA DONE"
+        return 0
+    fi
+    say "GA LOAD ok"
+    mkdir -p /gasf
+    if mount -t vboxsf simga /gasf 2> /tmp/ga-mount.err; then
+        say "GA MOUNT ok, its root is owned by $(ga_ids /gasf)"
+        ls /gasf/second > /dev/null 2>&1
+        say "GA IDS-OUT second $(ga_ids /gasf/second)"
+        gans=$(/ga/ga-helper ns /gasf/first 2>&1 | head -n 1)
+        say "GA NS first: $gans"
+        say "GA IDS-NS first $(ga_ids /gasf/first)"
+        gans=$(/ga/ga-helper ns /gasf/second 2>&1 | head -n 1)
+        say "GA NS second: $gans"
+        say "GA IDS-AFTER second $(ga_ids /gasf/second)"
+        umount /gasf || say "GA UMOUNT failed"
+    else
+        say "GA MOUNT failed: $(head -n 1 /tmp/ga-mount.err)"
+    fi
+    # The module once more, loaded by a process which goes on running.
+    if rmmod vboxsf && rmmod vboxguest; then
+        gak=$(dmesg | wc -l)
+        gaout=$(/ga/ga-helper load /ga/vboxguest.ko 4 2>&1 | head -n 1)
+        if [ "$gaout" = loaded ]; then
+            gaw=$(dmesg | awk -v a="$gak" 'NR > a' | grep -c -E 'WARNING: .*(rcu_|tree_plugin|tree_exp)')
+            say "GA RCU loaded, warnings of the kernel about RCU since: $gaw"
+            dmesg | awk -v a="$gak" 'NR > a' | grep -E 'WARNING: |rcu: ' | head -n 4 \
+                | awk '{ print substr($0, 1, 200) }' | while read -r l; do say "k: $l"; done
+        else
+            say "GA RCU not tried: $gaout"
+        fi
+    else
+        say "GA RCU not tried: the modules cannot be unloaded"
+    fi
+    say "GA DONE"
+}
+ga_try
+
 # A network adapter, where the VM has one (the phase "nat" of the simulation):
 # an address from the DHCP server on the other side, a ping to the gateway it
 # names, and a file fetched from there, whose checksum is told.  With NAT of

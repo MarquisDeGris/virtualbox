@@ -5024,6 +5024,123 @@ phase_nvme2()
 }
 
 
+# The kernel modules of the Guest Additions in the guest: vboxguest and vboxsf
+# of the tree, which run.sh has built for the kernel of the guest (ga_guest
+# there), are loaded by the guest, which mounts a shared folder of the VM with
+# them (ga_try in guest-init).  Nothing of the passthrough work is in this; it
+# is here because these modules were only ever built, never loaded.  Two
+# things are looked at beyond the modules working at all:
+#
+# The owner of a directory in the shared folder which was first looked at from
+# inside a user namespace (report 895 of upstream).  With the driver as
+# upstream has it that directory belongs to "no such user" (65534) for
+# everybody from then on; the mount is one of root (0).
+#
+# And whether the kernel warns about RCU after vboxguest was loaded by a
+# process which keeps running (report 940 of upstream: loading the module
+# left one unlock too many of the RCU read lock in that process).
+#
+# A tree with the driver or the runtime as upstream has them has the result
+# told and not counted; a tree with a change is told by its source
+# (SIM_GA_SFIDS_FIXED, SIM_GA_RCU_FIXED).  Asked for by name (SIM_PARTS has
+# "ga").
+GA_RCU_FIXED=${SIM_GA_RCU_FIXED:-no}
+GA_SFIDS_FIXED=${SIM_GA_SFIDS_FIXED:-no}
+phase_ga()
+{
+    local what line ids n disk="--storagectl sata --port 0 --device 0 --type hdd --medium"
+    PHASE=ga
+    reset_vm
+    what="the guest with the kernel modules of the Guest Additions boots"
+    if [ ! -s "${GUEST_RAW_GA:-}" ]; then
+        stage "$what" skipped "there is no disk for such a guest"
+        end_phase
+        return 0
+    fi
+    mkdir -p "$SIM_WORK/gashare/first" "$SIM_WORK/gashare/second"
+    echo "simulation" > "$SIM_WORK/gashare/first/file.txt"
+    echo "simulation" > "$SIM_WORK/gashare/second/file.txt"
+    chmod 755 "$SIM_WORK/gashare" "$SIM_WORK/gashare/first" "$SIM_WORK/gashare/second"
+    [ -s "$SIM_WORK/guest-ga.vdi" ] || run convertfromraw "$GUEST_RAW_GA" "$SIM_WORK/guest-ga.vdi" --format VDI
+    if    ! run storageattach "$VM" $disk "$SIM_WORK/guest-ga.vdi" \
+       || ! run sharedfolder add "$VM" --name simga --hostpath "$SIM_WORK/gashare"; then
+        stage "$what" FAILED "no disk or no shared folder"
+    elif boot "$what"; then
+        wait_serial 'GUEST: GA DONE' 120
+        serial_show 'GUEST: (GA |k: .*(WARNING|rcu))' 30
+        if serial_has 'GUEST: GA LOAD ok'; then
+            stage "guest: vboxguest and vboxsf of the tree load" ok
+        else
+            stage "guest: vboxguest and vboxsf of the tree load" FAILED \
+                  "$(serial_new | grep -a -E 'GUEST: GA LOAD' | tail -n 1 | awk '{ print substr($0, 1, 100) }')"
+            diag
+        fi
+        if serial_has 'GUEST: GA MOUNT ok'; then
+            stage "guest: mounts the shared folder" ok
+            # The directory which was looked at from outside first is the
+            # check on the check: it has the owner of the mount.
+            ids=$(serial_new | grep -a -E 'GUEST: GA IDS-OUT second ' | awk 'NR == 1 { print $NF }' | tr -d '\r')
+            if [ "$ids" = "0:0" ]; then
+                stage "guest: a directory of the folder belongs to the owner of the mount" ok
+            else
+                stage "guest: a directory of the folder belongs to the owner of the mount" FAILED "it tells ${ids:-nothing}"
+            fi
+            what="guest: a directory first looked at from inside a user namespace belongs to the owner of the mount"
+            line=$(serial_new | grep -a -E 'GUEST: GA NS first: ' | awk 'NR == 1 { print substr($0, 1, 100) }' | tr -d '\r')
+            ids=$(serial_new | grep -a -E 'GUEST: GA IDS-NS first ' | awk 'NR == 1 { print $NF }' | tr -d '\r')
+            # An owner other than the one of the mount is the finding,
+            # whatever the look from inside came to.  The owner of the mount
+            # says something only when that look went through.
+            if [ -n "$ids" ] && [ "$ids" != "0:0" ]; then
+                if [ "$GA_SFIDS_FIXED" = yes ]; then
+                    stage "$what" FAILED "it tells $ids; ${line:-no line of the look from inside}"
+                else
+                    stage "$what" skipped "a tree with the driver as upstream has it: it tells $ids"
+                fi
+            else
+                case "$line" in
+                    *" entries")
+                        if [ "$ids" = "0:0" ]; then
+                            stage "$what" ok
+                        else
+                            stage "$what" FAILED "the guest does not tell the owner"
+                        fi
+                        ;;
+                    *)
+                        stage "$what" skipped "the look from inside a user namespace did not work: ${line:-no line of it}"
+                        ;;
+                esac
+            fi
+        elif serial_has 'GUEST: GA LOAD ok'; then
+            stage "guest: mounts the shared folder" FAILED \
+                  "$(serial_new | grep -a -E 'GUEST: GA MOUNT' | tail -n 1 | awk '{ print substr($0, 1, 120) }')"
+        fi
+        what="guest: the kernel does not warn about RCU after vboxguest was loaded by a process which keeps running"
+        line=$(serial_new | grep -a -E 'GUEST: GA RCU ' | awk 'NR == 1 { print substr($0, 1, 120) }' | tr -d '\r')
+        case "$line" in
+            *"GA RCU loaded, "*)
+                n=${line##*: }
+                if [ "$n" = 0 ]; then
+                    stage "$what" ok
+                elif [ "$GA_RCU_FIXED" = yes ]; then
+                    stage "$what" FAILED "warnings: $n"
+                else
+                    stage "$what" skipped "a tree with the runtime as upstream has it: warnings: $n"
+                fi
+                ;;
+            *)
+                stage "$what" skipped "not tried: ${line:-no line of it}"
+                ;;
+        esac
+    fi
+    keep_logs -ga
+    reset_vm
+    run storageattach "$VM" $disk "$SIM_WORK/guest.vdi"
+    vbm sharedfolder remove "$VM" --name simga > /dev/null 2>&1
+    end_phase
+}
+
+
 # The NVRAM of a VM with EFI and a snapshot of the running VM (report 832 of
 # upstream is about boot entries which are gone after a snapshot).  What the
 # firmware and the guest write to the NVRAM while the VM runs is in the memory
@@ -5170,6 +5287,7 @@ if setup; then
             x2apic)      phase_x2apic ;;
             nvsnap)      phase_nvsnap ;;
             nvme2)       phase_nvme2 ;;
+            ga)          phase_ga ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;

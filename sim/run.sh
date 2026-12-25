@@ -212,6 +212,12 @@
 #      vbox-phases.sh.  It is about the interrupts of a device behind two PCI
 #      bridges, which is where Main puts the second controller.
 #
+#   1k. The kernel modules of the Guest Additions in the guest (SIM_PARTS has
+#      "ga", asked for by name): vboxguest and vboxsf of the tree are built
+#      here for the kernel of the guest, and one phase more on the runner
+#      loads them in the guest and looks at a shared folder, see phase_ga in
+#      vbox-phases.sh.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -350,6 +356,9 @@ finish()
         missing=1
     fi
     if has_part nvme2 && ! grep -q '^runner/nvme2: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part ga && ! grep -q '^runner/ga: ' "$STAGES"; then
         missing=1
     fi
     if has_part tpm && ! grep -q '^runner/tpm: ' "$STAGES"; then
@@ -674,6 +683,49 @@ if [ "${SIM_3D:-no}" = yes ]; then
     vulkaninfo --summary 2> /dev/null | grep -E 'deviceName|deviceType|driverName|apiVersion' | sed 's/^/    /' | head -n 12
 fi
 
+# A guest with the kernel modules of the Guest Additions of the tree
+# (vboxguest and vboxsf), built here for the kernel of the guest, and with a
+# word on its command line which has the script of the guest load them and
+# look at a shared folder (the phase "ga", which is asked for by name:
+# SIM_PARTS has "ga").  The headers of the kernel come from the distribution.
+GUEST_RAW_GA=
+ga_guest()
+{
+    local src=$WORK/ga-src hdr=/usr/src/linux-headers-$KVER root=$WORK/guestga-root m log extra=
+    sudo apt-get install -y -q --no-install-recommends "linux-headers-$KVER" > "$WORK/apt-ga-headers.log" 2>&1 \
+        || { echo "not installed: linux-headers-$KVER"; tail -n 3 "$WORK/apt-ga-headers.log"; return 1; }
+    [ -d "$hdr" ] || { echo "the headers are not at $hdr"; return 1; }
+    ( cd "$WS" && sh src/VBox/Additions/linux/export_modules.sh --folder "$src" ) > "$WORK/ga-export.log" 2>&1 \
+        || { echo "the sources of the modules cannot be exported"; tail -n 5 "$WORK/ga-export.log"; return 1; }
+    for m in vboxguest vboxsf; do
+        log=$WORK/ga-build-$m.log
+        if ! make -C "$src/$m" -j"$(nproc)" KERN_VER="$KVER" KERN_DIR="$hdr" $extra > "$log" 2>&1 || [ ! -f "$src/$m/$m.ko" ]; then
+            echo "$m of the tree does not build for $KVER:"
+            grep -E 'error:|ERROR:|\*\*\*' "$log" | head -n 8
+            return 1
+        fi
+        # vboxsf uses what vboxguest exports.
+        extra="KBUILD_EXTRA_SYMBOLS=$src/vboxguest/Module.symvers"
+        echo "$m.ko for $KVER: $(stat -c %s "$src/$m/$m.ko") bytes; of the RCU read lock it asks the kernel for: $(nm -u "$src/$m/$m.ko" 2> /dev/null | awk '$2 ~ /^__rcu_read_(un)?lock$/ { printf "%s ", $2 }')"
+    done
+    gcc -static -O1 -Wall -o "$WORK/ga-helper" "$SIM/ga-helper.c" > "$WORK/ga-helper.log" 2>&1 \
+        || { echo "the helper does not build"; tail -n 5 "$WORK/ga-helper.log"; return 1; }
+    make_initrd guestga "$SIM/guest-init" nvme virtio_net
+    mkdir -p "$root/ga" || return 1
+    cp "$src/vboxguest/vboxguest.ko" "$src/vboxsf/vboxsf.ko" "$WORK/ga-helper" "$root/ga/" || return 1
+    chmod 755 "$root/ga/ga-helper"
+    ( cd "$root" && find . | cpio -o -H newc -R 0:0 --quiet | gzip -1 ) > "$WORK/guestga.cpio.gz" || return 1
+    make_guest_disk guest-ga "console=ttyS0,115200 quiet loglevel=3 mitigations=off rdinit=/init panic=30 sysrq_always_enabled simga=1" guestga
+    [ -s "$WORK/guest-ga.raw" ]
+}
+if has_part ga; then
+    if ga_guest; then
+        GUEST_RAW_GA=$WORK/guest-ga.raw
+    else
+        echo "no guest with the modules of the Guest Additions"
+    fi
+fi
+
 # The drive: random data, so that the guest can only tell the checksum of
 # what it has read from it.
 head -c 16M /dev/urandom > "$WORK/nvme.img"
@@ -754,6 +806,16 @@ echo "the VM process of the tree writes its NVRAM file at power off after a snap
 bridge_walk_fixed=no
 grep -q -s '!ASMBitTestAndSet(bmSeen' "$WS/src/VBox/Devices/Bus/DevPciIch9.cpp" && bridge_walk_fixed=yes
 echo "an interrupt of a device behind two PCI bridges gets to the host bus on this tree: $bridge_walk_fixed"
+# A tree whose kernel modules for Linux read a page table entry of the kernel
+# without the unmap which unlocks RCU, and one whose shared folder driver
+# makes the ids of a mount once, when it is mounted: both told by the source,
+# see phase_ga.
+ga_rcu_fixed=no
+grep -q -s 'pEntry = pte_offset_kernel(&u.Middle, ulAddr);' "$WS/src/VBox/Runtime/r0drv/linux/memobj-r0drv-linux.c" && ga_rcu_fixed=yes
+echo "the kernel modules of the tree leave the RCU read lock in balance: $ga_rcu_fixed"
+ga_sfids_fixed=no
+grep -q -s 'kuid_t KUid;' "$WS/src/VBox/Additions/linux/sharedfolders/vfsmod.h" && ga_sfids_fixed=yes
+echo "the shared folder driver of the tree makes the ids of a mount when it is mounted: $ga_sfids_fixed"
 # Which TPM library the build has.  The configure of a maintenance branch
 # takes the one of the distribution when it finds one and writes a line for
 # it; the one of the tree is built into a library of its own.
@@ -795,6 +857,9 @@ has_part x2apic && runner_phases="$runner_phases x2apic"
 has_part nvsnap && runner_phases="$runner_phases nvsnap"
 # A VM with two NVMe controllers, asked for by name, see phase_nvme2.
 has_part nvme2 && runner_phases="$runner_phases nvme2"
+# The kernel modules of the Guest Additions in the guest, asked for by name,
+# see phase_ga.
+has_part ga && runner_phases="$runner_phases ga"
 # The HDA sound device and the address of its position buffer, see
 # phase_hdapos: on a tree which has the change for it, told by its source, and
 # where it is asked for by name, which shows what a tree without it does.
@@ -850,7 +915,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed SIM_SAVE_FAIL_FIXED=$save_fail_fixed SIM_X2APIC_OFF_FIXED=$x2apic_off_fixed SIM_NVRAM_SNAP_FIXED=$nvram_snap_fixed SIM_BRIDGE_WALK_FIXED=$bridge_walk_fixed \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed SIM_SAVE_FAIL_FIXED=$save_fail_fixed SIM_X2APIC_OFF_FIXED=$x2apic_off_fixed SIM_NVRAM_SNAP_FIXED=$nvram_snap_fixed SIM_BRIDGE_WALK_FIXED=$bridge_walk_fixed GUEST_RAW_GA="$GUEST_RAW_GA" SIM_GA_RCU_FIXED=$ga_rcu_fixed SIM_GA_SFIDS_FIXED=$ga_sfids_fixed \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases
