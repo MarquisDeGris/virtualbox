@@ -367,6 +367,38 @@ nodrive_diag()
     kseen=$(dmesg | wc -l)
 }
 
+# The further NVMe controllers of the VM itself (vendor 80ee), each by lines
+# of its own: its address, its drive with the first 8 MiB of that, and how
+# many interrupts its driver has counted (the phase "nvme2").  A VM with the
+# ICH9 chipset gets its second controller on a bus behind two bridges.  A
+# controller whose interrupts do not arrive shows by its drive not coming:
+# every command to it waits a minute before the kernel looks for the answer
+# itself.
+emu_others() # <PCI device in sysfs, the first controller>
+{
+    for oc in /sys/bus/pci/devices/*; do
+        [ "$(cat "$oc/class" 2> /dev/null)" = 0x010802 ] || continue
+        [ "$(cat "$oc/vendor" 2> /dev/null)" = 0x80ee ] || continue
+        [ "$oc" = "$1" ] && continue
+        oi=0
+        while [ "$oi" -lt 75 ] && ! ob=$(blk "$oc"); do
+            sleep 1
+            oi=$((oi + 1))
+        done
+        if ob=$(blk "$oc"); then
+            say "OTHER $n ${oc##*/} drive=$ob md5=$(readsum "$ob") after $oi s"
+        else
+            say "OTHER $n ${oc##*/} NODRIVE after $oi s"
+        fi
+        onm=none
+        for ox in "$oc"/nvme/nvme*; do
+            [ -d "$ox" ] && onm=${ox##*/}
+        done
+        say "OTHERIRQ $n ${oc##*/} $onm count=$(awk -v q="${onm}q" 'index($NF, q) == 1 { for (i = 2; i < NF; i++) if ($i ~ /^[0-9]+$/) s += $i } END { print s + 0 }' /proc/interrupts)"
+        kmsg
+    done
+}
+
 n=0
 rr=0
 tick=0
@@ -393,6 +425,7 @@ while :; do
                     use_second "$d2"
                     kmsg
                 fi
+                emu_others "$d"
             else
                 # Not giving up: where every exit from this guest is slow the
                 # drive has taken longer than this to show (run 231), and the

@@ -207,6 +207,11 @@
 #      runner, see phase_nvsnap in vbox-phases.sh.  It is about the VM
 #      process writing that file at power off.
 #
+#   1j. A VM with two NVMe controllers (SIM_PARTS has "nvme2", asked for by
+#      name): one phase more on the runner, see phase_nvme2 in
+#      vbox-phases.sh.  It is about the interrupts of a device behind two PCI
+#      bridges, which is where Main puts the second controller.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -342,6 +347,9 @@ finish()
         missing=1
     fi
     if has_part nvsnap && ! grep -q '^runner/nvsnap: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part nvme2 && ! grep -q '^runner/nvme2: ' "$STAGES"; then
         missing=1
     fi
     if has_part tpm && ! grep -q '^runner/tpm: ' "$STAGES"; then
@@ -741,6 +749,11 @@ echo "Main of the tree leaves the APIC of a VM on when its x2APIC is switched of
 nvram_snap_fixed=no
 grep -q -s 'is not the end of the VM' "$WS/src/VBox/Main/src-all/NvramStoreImpl.cpp" && nvram_snap_fixed=yes
 echo "the VM process of the tree writes its NVRAM file at power off after a snapshot of the running VM: $nvram_snap_fixed"
+# The walk from a PCI bridge up to the host bus which an interrupt takes: see
+# phase_nvme2.
+bridge_walk_fixed=no
+grep -q -s '!ASMBitTestAndSet(bmSeen' "$WS/src/VBox/Devices/Bus/DevPciIch9.cpp" && bridge_walk_fixed=yes
+echo "an interrupt of a device behind two PCI bridges gets to the host bus on this tree: $bridge_walk_fixed"
 # Which TPM library the build has.  The configure of a maintenance branch
 # takes the one of the distribution when it finds one and writes a line for
 # it; the one of the tree is built into a library of its own.
@@ -780,6 +793,8 @@ has_part x2apic && runner_phases="$runner_phases x2apic"
 # The NVRAM file after a snapshot of the running VM, asked for by name, see
 # phase_nvsnap.
 has_part nvsnap && runner_phases="$runner_phases nvsnap"
+# A VM with two NVMe controllers, asked for by name, see phase_nvme2.
+has_part nvme2 && runner_phases="$runner_phases nvme2"
 # The HDA sound device and the address of its position buffer, see
 # phase_hdapos: on a tree which has the change for it, told by its source, and
 # where it is asked for by name, which shows what a tree without it does.
@@ -835,7 +850,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed SIM_SAVE_FAIL_FIXED=$save_fail_fixed SIM_X2APIC_OFF_FIXED=$x2apic_off_fixed SIM_NVRAM_SNAP_FIXED=$nvram_snap_fixed \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed SIM_SAVE_FAIL_FIXED=$save_fail_fixed SIM_X2APIC_OFF_FIXED=$x2apic_off_fixed SIM_NVRAM_SNAP_FIXED=$nvram_snap_fixed SIM_BRIDGE_WALK_FIXED=$bridge_walk_fixed \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases

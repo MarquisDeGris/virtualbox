@@ -4953,6 +4953,77 @@ phase_x2apic()
 }
 
 
+# A second NVMe controller.  Main puts the first one of a VM on bus 0 and,
+# with the ICH9 chipset, the ones after it on bus 3 (BusAssignmentManager.cpp),
+# and the bridge to bus 3 sits on bus 2: a device there is behind two bridges.
+# Every interrupt of a device behind a bridge is walked up to the host bus
+# (devpcibridgeCommonSetIrqRootWalk in DevPciIch9.cpp), and that walk gave up
+# at the second bridge, so the driver of the guest never saw an interrupt of
+# such a controller.  The phase gives the VM two controllers with a drive
+# each.  The guest tells of the first one as of the drive it always reads,
+# and of every further controller of the VM by lines of its own (emu_others
+# in guest-init).  A tree with the walk as upstream has it has this told and
+# not counted; a tree with the change for it is told by its source
+# (SIM_BRIDGE_WALK_FIXED).  Asked for by name (SIM_PARTS has "nvme2").
+BRIDGE_WALK_FIXED=${SIM_BRIDGE_WALK_FIXED:-no}
+phase_nvme2()
+{
+    local zero line cnt what upstream="a tree with the walk to the host bus as upstream has it"
+    PHASE=nvme2
+    reset_vm
+    # What the first 8 MiB of a new drive are: zero bytes.
+    zero=$(head -c 8388608 /dev/zero | md5sum | awk '{ print $1 }')
+    what="a VM with two NVMe controllers boots the guest"
+    if    ! run createmedium disk --filename "$SIM_WORK/nvme2-a.vdi" --size 64 --format VDI \
+       || ! run createmedium disk --filename "$SIM_WORK/nvme2-b.vdi" --size 64 --format VDI \
+       || ! run storagectl "$VM" --name nvmea --add pcie --controller NVMe --portcount 1 \
+       || ! run storagectl "$VM" --name nvmeb --add pcie --controller NVMe --portcount 1 \
+       || ! run storageattach "$VM" --storagectl nvmea --port 0 --device 0 --type hdd --medium "$SIM_WORK/nvme2-a.vdi" \
+       || ! run storageattach "$VM" --storagectl nvmeb --port 0 --device 0 --type hdd --medium "$SIM_WORK/nvme2-b.vdi"; then
+        stage "$what" FAILED "the controllers and their drives cannot be set up"
+    elif boot "$what"; then
+        # The guest reads from the first controller and writes to it, and
+        # tells of the further ones after that.  It waits up to 75 seconds for
+        # the drive of each.
+        wait_serial 'GUEST: (IRQ|NODRIVE) 1' 120
+        wait_serial 'GUEST: OTHERIRQ 1 ' 150
+        serial_show 'GUEST: (pci: [0-9a-f:.]+ 0x80ee:0x4e56|PRESENT|READ|WROTE|WRITE-FAILED|IRQ|NODRIVE|OTHER|k: .*nvme)' 30
+        if serial_has "GUEST: READ 1 md5=$zero"; then
+            stage "guest: reads from the drive of the first controller" ok
+        else
+            stage "guest: reads from the drive of the first controller" FAILED \
+                  "$(serial_new | grep -a -E 'GUEST: (READ|NODRIVE) 1' | tail -n 1 | awk '{ print substr($0, 1, 80) }')"
+        fi
+        line=$(serial_new | grep -a -E 'GUEST: OTHER 1 ' | awk 'NR == 1 { print substr($0, 1, 120) }')
+        case "$line" in
+            *"OTHER 1 0000:03:00.0 "*)
+                stage "guest: the second controller is on bus 3, which is behind two bridges" ok
+                ;;
+            *)
+                stage "guest: the second controller is on bus 3, which is behind two bridges" FAILED "${line:-no line of it}"
+                ;;
+        esac
+        what="guest: reads from the drive of the second controller"
+        cnt=$(serial_new | grep -a -E 'GUEST: OTHERIRQ 1 ' | awk 'NR == 1 { sub(/.*count=/, ""); print $1 + 0 }')
+        if serial_has "GUEST: OTHER 1 [^ ]+ drive=[^ ]+ md5=$zero"; then
+            stage "$what" ok "its driver has counted ${cnt:-no} interrupts"
+        elif [ "$BRIDGE_WALK_FIXED" = yes ]; then
+            stage "$what" FAILED "${line:-no line of it}; interrupts its driver has counted: ${cnt:-not told}"
+            diag
+        else
+            stage "$what" skipped "$upstream: ${line:-no line of it}; interrupts its driver has counted: ${cnt:-not told}"
+        fi
+    fi
+    keep_logs -nvme2
+    reset_vm
+    vbm storagectl "$VM" --name nvmea --remove > /dev/null 2>&1
+    vbm storagectl "$VM" --name nvmeb --remove > /dev/null 2>&1
+    vbm closemedium disk "$SIM_WORK/nvme2-a.vdi" --delete > /dev/null 2>&1
+    vbm closemedium disk "$SIM_WORK/nvme2-b.vdi" --delete > /dev/null 2>&1
+    end_phase
+}
+
+
 # The NVRAM of a VM with EFI and a snapshot of the running VM (report 832 of
 # upstream is about boot entries which are gone after a snapshot).  What the
 # firmware and the guest write to the NVRAM while the VM runs is in the memory
@@ -5098,6 +5169,7 @@ if setup; then
             tpm)         phase_tpm ;;
             x2apic)      phase_x2apic ;;
             nvsnap)      phase_nvsnap ;;
+            nvme2)       phase_nvme2 ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;
