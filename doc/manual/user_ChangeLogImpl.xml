@@ -118,6 +118,13 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Linux host and guest: Fixed the kernel modules leaving the RCU
+          read lock of the kernel out of balance on kernels from 6.5 on, which
+          could stall a guest at boot when the Guest Additions module is loaded
+          (github:gh-940)</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
