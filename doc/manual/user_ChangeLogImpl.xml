@@ -125,6 +125,13 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Linux Guest Additions: Fixed the kernel modules leaving the RCU
+          read lock of the kernel out of balance on kernels from 6.6 on and on
+          the newer kernels of RHEL 9, which could stall a guest at boot
+          (github:gh-940)</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
