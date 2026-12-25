@@ -645,6 +645,54 @@ jobs:
           run_tc counts tstVD-2   $st/tstVD-2.cpp "$work"
           run_tc counts tstVDIo   $st/tstVDIo.cpp "$work"
           run_tc counts tstVDSnap $st/tstVDSnap.cpp "$work"
+          # Report 897 of upstream: one discard request with a range in a block
+          # which the discard state has just dropped.  A tree without the change
+          # for it does not come back from that request; what such a tree does
+          # is told and does not count.
+          if [ -e $st/tstVDIo.cpp ] && [ -x "$bin/tstVDIo" ]; then
+            printf '%s\n' \
+              'void main()' \
+              '{' \
+              '    iorngcreate(10M, "manual", 1234567890);' \
+              '' \
+              '    print("Discard in a block which the discard state has just dropped");' \
+              '    createdisk("disk", true /* fVerify */);' \
+              '    create("disk", "base", "tstDiscardDrop.vdi", "dynamic", "VDI", 2G, false /* fIgnoreFlush */, false);' \
+              '    io("disk", false, 1, "seq", 64K, 0, 16M, 16M, 100, "none");' \
+              '    io("disk", false, 1, "seq", 64K, 0, 16M, 16M,   0, "none");' \
+              '    close("disk", "single", false);' \
+              '' \
+              '    open("disk", "tstDiscardDrop.vdi", "VDI", true, false, false, true, false, false);' \
+              '    discard("disk", true, "10,256K,256K,1280K,256K,2304K,256K,3328K,256K,4352K,256K,5376K,256K,6400K,256K,7424K,256K,8448K,256K,9472K,256K");' \
+              '    print("Ten blocks with a discarded part");' \
+              '    discard("disk", true, "2,10496K,256K,768K,128K");' \
+              '    printfilesize("disk", 0);' \
+              '    print("Discard in a dropped block done");' \
+              '' \
+              '    close("disk", "single", true);' \
+              '    destroydisk("disk");' \
+              '    iorngdestroy();' \
+              '}' > "$work/discard-drop.vd"
+            log="$GITHUB_WORKSPACE/test-tc-vd-discard-drop.log"
+            rc=0
+            ( cd "$work" && timeout -k 5 90 "$bin/tstVDIo" --script "$work/discard-drop.vd" ) > "$log" 2>&1 || rc=$?
+            good=no
+            if [ "$rc" = 0 ] && grep -q "Discard in a dropped block done" "$log" && ! grep -q "failed rc=" "$log"; then good=yes; fi
+            if grep -q vdMetaXferRemoveFromTree src/VBox/Storage/VD.cpp; then
+              if [ "$good" = yes ]; then
+                echo "TESTCASE vd-discard-drop: passed (counts)"
+              else
+                echo "TESTCASE vd-discard-drop: FAILED with exit code $rc"
+                tail -n 30 "$log"
+                echo "vd-discard-drop (exit code $rc)" >> testcases-failed
+              fi
+            elif [ "$good" = yes ]; then
+              echo "TESTCASE vd-discard-drop: the request came back on a tree without the change (told, does not count)"
+            else
+              echo "TESTCASE vd-discard-drop: exit code $rc on a tree without the change; 124 is: the request did not come back within 90 seconds (told, does not count)"
+              tail -n 12 "$log"
+            fi
+          fi
           # Devices; the step before this one built them.  The test driver of
           # the tree leaves the one of the internal network out, which measures
           # a throughput for a minute: it stays one which is tried.
