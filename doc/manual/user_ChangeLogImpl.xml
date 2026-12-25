@@ -149,6 +149,12 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Linux host: The battery of a device connected to the host (a
+          game controller, a mouse, a headset) is no longer shown to the guest
+          as the battery of the machine (github:gh-919)</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 

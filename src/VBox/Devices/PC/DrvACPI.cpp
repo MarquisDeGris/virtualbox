@@ -520,6 +520,32 @@ static DECLCALLBACK(int) drvACPIQueryBatteryStatus(PPDMIACPICONNECTOR pInterface
 
 #ifdef RT_OS_LINUX
 /**
+ * Checks whether a power supply of the host is the battery of a device (a
+ * mouse, a keyboard, a game controller, a headset) and not one of the machine.
+ *
+ * The kernel tells by the attribute "scope" of the supply.  A supply without
+ * that attribute, with one which cannot be read, or with "System" or "Unknown"
+ * in it, is taken for one of the machine, as all supplies were before.
+ *
+ * @returns true if the supply powers a device only.
+ * @param   pszName     Name of the supply, an entry of /sys/class/power_supply.
+ */
+static bool drvACPIIsDeviceSupply(const char *pszName)
+{
+    bool      fDevice = false;
+    PRTSTREAM pStrm;
+    int       rc = RTStrmOpenF("r", &pStrm, "/sys/class/power_supply/%s/scope", pszName);
+    if (RT_SUCCESS(rc))
+    {
+        char szLine[64];
+        rc = RTStrmGetLine(pStrm, szLine, sizeof(szLine));
+        fDevice = RT_SUCCESS(rc) && strcmp(szLine, "Device") == 0;
+        RTStrmClose(pStrm);
+    }
+    return fDevice;
+}
+
+/**
  * Poller thread for /proc/acpi status files.
  *
  * Reading these files takes ages (several seconds) on some hosts, therefore
@@ -593,7 +619,8 @@ static DECLCALLBACK(int) drvACPIPoller(PPDMDRVINS pDrvIns, PPDMTHREAD pThread)
                             RTStrmClose(pStrmStatus);
                         }
                     }
-                    else if (strcmp(szLine, "Battery") == 0)
+                    else if (   strcmp(szLine, "Battery") == 0
+                             && !drvACPIIsDeviceSupply(DirEntry.szName))
                     {
                         /* Battery */
                         rc = POWER_OPEN(&pStrmStatus, "present");
