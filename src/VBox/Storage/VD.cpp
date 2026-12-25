@@ -1221,6 +1221,29 @@ DECLINLINE(PVDMETAXFER) vdMetaXferAlloc(PVDIOSTORAGE pIoStorage, uint64_t uOffse
     return pMetaXfer;
 }
 
+/**
+ * Takes a metadata transfer out of the tree of its storage, if it is in there.
+ *
+ * Two kinds of transfers are not in the tree: one whose range touched the one
+ * of another transfer when it was started, and a write which was taken out
+ * when it was done (see vdMetaXferCompleted).  The node which is found by the
+ * key is then, if there is one, a later transfer which has to stay.
+ *
+ * @returns Flag whether the transfer was in the tree.
+ * @param   pIoStorage    The I/O storage the transfer belongs to.
+ * @param   pMetaXfer     The metadata transfer.
+ */
+DECLINLINE(bool) vdMetaXferRemoveFromTree(PVDIOSTORAGE pIoStorage, PVDMETAXFER pMetaXfer)
+{
+    if (RTAvlrFileOffsetGet(pIoStorage->pTreeMetaXfers, pMetaXfer->Core.Key) != &pMetaXfer->Core)
+        return false;
+
+    LogFlow(("Removing meta xfer=%#p\n", pMetaXfer));
+    bool fRemoved = RTAvlrFileOffsetRemove(pIoStorage->pTreeMetaXfers, pMetaXfer->Core.Key) != NULL;
+    Assert(fRemoved);
+    return fRemoved;
+}
+
 DECLINLINE(void) vdIoCtxAddToWaitingList(volatile PVDIOCTX *ppList, PVDIOCTX pIoCtx)
 {
     /* Put it on the waiting list. */
@@ -3508,9 +3531,7 @@ static int vdMetaXferCompleted(PVDIOSTORAGE pIoStorage, PFNVDXFERCOMPLETED pfnCo
         if (RT_FAILURE(rcReq))
         {
             /* Remove from the AVL tree. */
-            LogFlow(("Removing meta xfer=%#p\n", pMetaXfer));
-            bool fRemoved = RTAvlrFileOffsetRemove(pIoStorage->pTreeMetaXfers, pMetaXfer->Core.Key) != NULL;
-            Assert(fRemoved); NOREF(fRemoved);
+            vdMetaXferRemoveFromTree(pIoStorage, pMetaXfer);
             /* If this was a write check if there is a shadow buffer with updated data. */
             if (pMetaXfer->pbDataShw)
             {
@@ -3524,6 +3545,19 @@ static int vdMetaXferCompleted(PVDIOSTORAGE pIoStorage, PFNVDXFERCOMPLETED pfnCo
         }
         else
         {
+            /*
+             * A write which is done, which nobody holds and which was not
+             * written to again leaves the tree before the waiting contexts go
+             * on.  What they do next can be a transfer whose range touches
+             * this one (a discard which reads the block of which a part was
+             * just zeroed), and that one could not be entered into the tree
+             * as long as this one is in it.
+             */
+            if (   VDMETAXFER_TXDIR_GET(pMetaXfer->fFlags) == VDMETAXFER_TXDIR_WRITE
+                && !pMetaXfer->cRefs
+                && !pMetaXfer->pbDataShw)
+                vdMetaXferRemoveFromTree(pIoStorage, pMetaXfer);
+
             /* Increase the reference counter to make sure it doesn't go away before the last context is processed. */
             pMetaXfer->cRefs++;
         }
@@ -3587,10 +3621,8 @@ static int vdMetaXferCompleted(PVDIOSTORAGE pIoStorage, PFNVDXFERCOMPLETED pfnCo
         pMetaXfer->cRefs--;
         if (!pMetaXfer->cRefs && RTListIsEmpty(&pMetaXfer->ListIoCtxWaiting))
         {
-            /* Remove from the AVL tree. */
-            LogFlow(("Removing meta xfer=%#p\n", pMetaXfer));
-            bool fRemoved = RTAvlrFileOffsetRemove(pIoStorage->pTreeMetaXfers, pMetaXfer->Core.Key) != NULL;
-            Assert(fRemoved); NOREF(fRemoved);
+            /* Remove from the AVL tree, if it is still in there. */
+            vdMetaXferRemoveFromTree(pIoStorage, pMetaXfer);
             RTMemFree(pMetaXfer);
         }
     }
@@ -4445,10 +4477,8 @@ static DECLCALLBACK(void) vdIOIntMetaXferRelease(void *pvUser, PVDMETAXFER pMeta
         && RTListIsEmpty(&pMetaXfer->ListIoCtxWaiting)
         && VDMETAXFER_TXDIR_GET(pMetaXfer->fFlags) == VDMETAXFER_TXDIR_NONE)
     {
-        /* Free the meta data entry. */
-        LogFlow(("Removing meta xfer=%#p\n", pMetaXfer));
-        bool fRemoved = RTAvlrFileOffsetRemove(pIoStorage->pTreeMetaXfers, pMetaXfer->Core.Key) != NULL;
-        AssertMsg(fRemoved, ("Metadata transfer wasn't removed\n")); NOREF(fRemoved);
+        /* Free the meta data entry, which is in the tree unless it could not be entered. */
+        vdMetaXferRemoveFromTree(pIoStorage, pMetaXfer);
 
         RTMemFree(pMetaXfer);
     }
