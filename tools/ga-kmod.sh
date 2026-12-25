@@ -290,6 +290,12 @@ for kdir in /lib/modules/*/build /usr/src/kernels/* /usr/src/vanilla/*; do
         log="/out/$kver-$m.log"
         if make -C "$work/$m" -j"$(nproc)" CC="$cc" KERN_VER="$kver" KERN_DIR="$kdir" $extra $mpw > "$log" 2>&1 && [ -f "$work/$m/$m.ko" ]; then
             echo "RESULT $kver $m ok"
+            # What the module asks the kernel for of the RCU read lock, where
+            # the kernel has that as functions.  A module which unlocks and
+            # never locks is out of balance (report 940 of upstream: the pair
+            # of __pte_map() and pte_unmap() in rtR0MemObjLinuxVirtToPage).
+            rcu=$(nm -u "$work/$m/$m.ko" 2> /dev/null | awk '$2 ~ /^__rcu_read_(un)?lock$/ { printf "%s ", $2 }')
+            [ -z "$rcu" ] || echo "FACT $kver $m.ko asks the kernel for: $rcu"
         else
             echo "RESULT $kver $m FAILED"
             grep -E 'error:|ERROR:|\*\*\*' "$log" | head -n 8 | while read -r line; do echo "WHY $kver $m: $line"; done
