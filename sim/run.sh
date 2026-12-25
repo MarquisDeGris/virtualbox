@@ -218,6 +218,10 @@
 #      loads them in the guest and looks at a shared folder, see phase_ga in
 #      vbox-phases.sh.
 #
+#   1l. The NVRAM file of the VM and going back to a snapshot (SIM_PARTS has
+#      "nvrestore", asked for by name): one phase more on the runner, see
+#      phase_nvrestore in vbox-phases.sh.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -359,6 +363,9 @@ finish()
         missing=1
     fi
     if has_part ga && ! grep -q '^runner/ga: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part nvrestore && ! grep -q '^runner/nvrestore: ' "$STAGES"; then
         missing=1
     fi
     if has_part tpm && ! grep -q '^runner/tpm: ' "$STAGES"; then
@@ -860,6 +867,9 @@ has_part nvme2 && runner_phases="$runner_phases nvme2"
 # The kernel modules of the Guest Additions in the guest, asked for by name,
 # see phase_ga.
 has_part ga && runner_phases="$runner_phases ga"
+# The NVRAM file and going back to a snapshot, asked for by name, see
+# phase_nvrestore.
+has_part nvrestore && runner_phases="$runner_phases nvrestore"
 # The HDA sound device and the address of its position buffer, see
 # phase_hdapos: on a tree which has the change for it, told by its source, and
 # where it is asked for by name, which shows what a tree without it does.

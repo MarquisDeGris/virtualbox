@@ -5243,6 +5243,102 @@ phase_nvsnap()
 }
 
 
+# The NVRAM file of a VM with EFI and going back to a snapshot (report 981 of
+# upstream says that going back to the newest of several snapshots left the
+# VM with the NVRAM file of an older one).  Taking a snapshot copies the NVRAM
+# file of the VM next to the snapshot, and going back to a snapshot copies
+# that copy back.  Here the VM, which is off all the time but for one run of
+# the guest, gets three snapshots with a different NVRAM file at each: a
+# variable store with nothing in it, the store after the firmware and the
+# guest have run with it, and that with the signature databases of Microsoft
+# added (no platform key: the firmware stays in its setup mode and goes on
+# booting the guest of the simulation).  Then it goes back to each of them,
+# the newest first, and the file of the VM is compared with what it was when
+# that snapshot was taken.  Nothing of upstream's code is changed for this:
+# a file which is not the one of the snapshot is told and not counted.
+# Asked for by name (SIM_PARTS has "nvrestore").
+nvrestore_back() # <snapshot> <checksum of the file when it was taken> <the other checksums, with their names>
+{
+    local now what="going back to snapshot $1 gives the VM the NVRAM file of that snapshot"
+    if ! VBM_TIMEOUT=300 run snapshot "$VM" restore "$1"; then
+        stage "$what" FAILED "the VM does not go back to the snapshot"
+        return 1
+    fi
+    settle
+    now=$(nvram_sum "$(nvram_file)")
+    if [ "$now" = "$2" ]; then
+        stage "$what" ok "$now"
+    else
+        stage "$what" skipped "upstream's code, as report 981 there says: the file is $now, the one of the snapshot was $2 ($3)"
+    fi
+}
+
+phase_nvrestore()
+{
+    local f keep sa sb sc all s
+    PHASE=nvrestore
+    reset_vm
+    f=$(nvram_file)
+    keep=$SIM_WORK/nvrestore-before.nvram
+    rm -f "$keep"
+    [ -e "$f" ] && cp "$f" "$keep"
+    echo "    the NVRAM file of the VM is ${f##*/}, at the start: $(nvram_sum "$f")"
+
+    rm -f "$f"
+    run modifynvram "$VM" inituefivarstore
+    sa=$(nvram_sum "$f")
+    if [ "$sa" = none ] || ! VBM_TIMEOUT=300 run snapshot "$VM" take nvr-a; then
+        stage "three snapshots of the VM with a different NVRAM file at each" FAILED "no first snapshot (the file: $sa)"
+        end_phase
+        return
+    fi
+    if boot "a VM with an empty variable store and a snapshot boots the guest"; then
+        power_off
+        settle
+    fi
+    sb=$(nvram_sum "$f")
+    VBM_TIMEOUT=300 run snapshot "$VM" take nvr-b
+    run modifynvram "$VM" enrollmssignatures
+    sc=$(nvram_sum "$f")
+    VBM_TIMEOUT=300 run snapshot "$VM" take nvr-c
+    all="nvr-a $sa, nvr-b $sb, nvr-c $sc"
+    echo "    the file when each snapshot was taken: $all"
+    echo "    the copies next to the snapshots:"
+    for s in "$VMDIR"/Snapshots/*.nvram; do
+        [ -e "$s" ] && echo "    | ${s##*/} $(nvram_sum "$s")"
+    done
+    if [ "$sa" = "$sb" ] || [ "$sb" = "$sc" ] || [ "$sa" = "$sc" ] || [ "$sb" = none ] || [ "$sc" = none ]; then
+        stage "three snapshots of the VM with a different NVRAM file at each" skipped "the files are not three different ones: $all"
+    else
+        stage "three snapshots of the VM with a different NVRAM file at each" ok "$all"
+        # The state the VM is left in is another one than that of any of them.
+        rm -f "$f"
+        run modifynvram "$VM" inituefivarstore
+        run modifynvram "$VM" enrollmssignatures
+        echo "    the file before going back: $(nvram_sum "$f")"
+        nvrestore_back nvr-c "$sc" "$all"
+        nvrestore_back nvr-a "$sa" "$all"
+        nvrestore_back nvr-b "$sb" "$all"
+        nvrestore_back nvr-c "$sc" "$all"
+        echo "    the copies next to the snapshots at the end:"
+        for s in "$VMDIR"/Snapshots/*.nvram; do
+            [ -e "$s" ] && echo "    | ${s##*/} $(nvram_sum "$s")"
+        done
+    fi
+    keep_logs -nvrestore
+    end_phase
+    # The VM as it was: without the snapshots, the newest first, and with the
+    # NVRAM file it had.
+    reset_vm
+    VBM_TIMEOUT=300 run snapshot "$VM" delete nvr-c
+    VBM_TIMEOUT=300 run snapshot "$VM" delete nvr-b
+    VBM_TIMEOUT=300 run snapshot "$VM" delete nvr-a
+    rm -f "$f"
+    [ -e "$keep" ] && cp "$keep" "$f"
+    echo "    the file at the end: $(nvram_sum "$f")"
+}
+
+
 # win-phases.sh takes the functions above and has phases of its own.
 [ -n "${SIM_LIB_ONLY:-}" ] && return 0
 
@@ -5288,6 +5384,7 @@ if setup; then
             nvsnap)      phase_nvsnap ;;
             nvme2)       phase_nvme2 ;;
             ga)          phase_ga ;;
+            nvrestore)   phase_nvrestore ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;

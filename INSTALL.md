@@ -56,9 +56,14 @@ does. They are built like this, with the packages of part 2:
     export VBOX_SVN_REV=...                     # as in part 2
     export KBUILD_PATH="$PWD/kBuild/kBuild"
     # 7.1 does not know --disable-dxvk: leave it out there.
+    # --build-libtpms is for the TPM library of the tree: without it the
+    # configure of these branches takes the one of the distribution when it
+    # finds one (libtpms-dev of part 2; 0.9.3 on Ubuntu 24.04), and the
+    # newer one of the tree is not compiled.
     ./configure --ose --build-headless --disable-docs --disable-python \
         --disable-hardening --disable-extpack --disable-sdl --disable-java \
-        --disable-kmods --disable-dxvk --with-kvm --with-kbuild="$KBUILD_PATH"
+        --disable-kmods --disable-dxvk --with-kvm --build-libtpms \
+        --with-kbuild="$KBUILD_PATH"
     # What this build leaves out; the translations need tools of Qt.
     printf '%s :=\n' VBOX_WITH_DOCS VBOX_WITH_ADDITIONS VBOX_WITH_VALIDATIONKIT \
         VBOX_WITH_WEBSERVICES VBOX_WITH_UPDATE_AGENT VBOX_WITH_TESTCASES \
