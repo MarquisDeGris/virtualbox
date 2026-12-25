@@ -1310,10 +1310,11 @@ RTDECL(struct page *) rtR0MemObjLinuxVirtToPage(void *pv)
 # endif
 
 # if RTLNX_VER_MIN(6,5,0) || RTLNX_RHEL_RANGE(9,4, 9,99)
-    /* The address is one of the kernel, and the page tables of the kernel are
-       never in high memory: nothing has to be mapped here and nothing unmapped
-       below, as in vmalloc_to_page() of these kernels.  __pte_map() must not
-       be paired with pte_unmap(): pte_unmap() ends the RCU read-side critical
+    /* What comes here is memory of vmalloc or of a module, and the page tables
+       which map that are never in high memory: nothing has to be mapped here
+       and nothing unmapped below, as in vmalloc_to_page() of these kernels.
+       __pte_map() must not be paired with pte_unmap(): since 6.6 (and in the
+       newer kernels of RHEL 9) pte_unmap() ends the RCU read-side critical
        section which pte_offset_map() begins, and __pte_map() begins none, so
        the caller was left with one rcu_read_unlock() too many. */
     pEntry = pte_offset_kernel(&u.Middle, ulAddr);
