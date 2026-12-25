@@ -5249,12 +5249,15 @@ phase_nvsnap()
 # were gone (832), and going back to the newest of several snapshots left the
 # VM with the NVRAM of an older one (981).  Taking a snapshot copies the NVRAM
 # file of the VM next to the snapshot, and going back to a snapshot copies
-# that copy back.  Read in the source of upstream: the API server keeps what
-# it once read of the file, for the state of Secure Boot which "showvminfo"
-# and the details of the Manager show, and puts that over the file when it
-# saves the settings of the machine at the end of these operations.  So here
+# that copy back.  Read in the source of upstream: the object which the API
+# server has for the registered machine keeps what it once read of the file,
+# for the state of Secure Boot which the long listing of the VMs and the
+# details of the Manager show, and puts that over the file when the server
+# saves the settings of the machine at the end of these operations.
+# ("showvminfo" does not ask that object: it asks the machine of a session of
+# its own, which is gone when the command ends.)  So here
 # a new API server is started and kept running by a client which asks it
-# something every other second, it is asked for the VM once, and then the
+# something every other second, it is asked for the VMs once, and then the
 # file is changed twice, by a command and by a run of the guest, with a
 # snapshot after each.  Then the VM goes back to each snapshot.  A file which
 # is not as it has to be is told and not counted on a tree with the Main of
@@ -5343,11 +5346,12 @@ phase_nvrestore()
     run modifynvram "$VM" inituefivarstore
     sa=$(nvram_sum "$NVR_FILE")
     # What the details of the Manager ask for as well: the state of Secure
-    # Boot, for which the API server reads the file.
-    asked=$(vbm showvminfo "$VM" --machinereadable 2> /dev/null | grep -a -m 1 '^SecureBoot=')
+    # Boot of the registered machine, for which the API server reads the file
+    # and keeps it.
+    asked=$(vbm list vms --long 2> /dev/null | grep -a -m 1 'Secure Boot:')
     NVR_READ=$sa
     svc0=$(pgrep -x VBoxSVC | head -n 1)
-    echo "    the API server (process ${svc0:-not found}) was asked for the VM while the file was $sa; it tells ${asked:-nothing about Secure Boot}"
+    echo "    the API server (process ${svc0:-not found}) was asked for its VMs (list vms --long) while the file was $sa; it tells ${asked:-nothing about Secure Boot}"
 
     if [ "$sa" != none ] && nvrestore_take nvr-a "nothing had changed it since the API server read it"; then
         run modifynvram "$VM" enrollmssignatures
