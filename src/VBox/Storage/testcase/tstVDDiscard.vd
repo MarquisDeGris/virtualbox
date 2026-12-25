@@ -64,6 +64,28 @@ void main()
     close("disk", "single", true);
     destroydisk("disk");
 
+    print("Discard in a block which the discard state has just dropped");
+    createdisk("disk", true /* fVerify */);
+    create("disk", "base", "tstDiscardDrop.vdi", "dynamic", "VDI", 2G, false /* fIgnoreFlush */, false);
+    io("disk", false, 1, "seq", 64K, 0, 16M, 16M, 100, "none");
+    io("disk", false, 1, "seq", 64K, 0, 16M, 16M,   0, "none");
+    close("disk", "single", false);
+
+    open("disk", "tstDiscardDrop.vdi", "VDI", true, false, false, true, false, false);
+    /* A part of ten blocks, which is what the discard state keeps. */
+    discard("disk", true, "10,256K,256K,1280K,256K,2304K,256K,3328K,256K,4352K,256K,5376K,256K,6400K,256K,7424K,256K,8448K,256K,9472K,256K");
+    /*
+     * The part of an eleventh block drops the first block from the state, which
+     * zeroes what was discarded of it, and the next range lies in that block.
+     */
+    discard("disk", true, "2,10496K,256K,768K,128K");
+    printfilesize("disk", 0);
+    print("Discard in a dropped block done");
+
+    /* Cleanup */
+    close("disk", "single", true);
+    destroydisk("disk");
+
     /* Destroy RNG and pattern */
     iorngdestroy();
 }
