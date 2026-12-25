@@ -701,7 +701,7 @@ static struct dentry *vbsf_inode_lookup(struct inode *parent, struct dentry *den
                      * the existence of all parent dentries, we increase their TTL.
                      */
                     pInode = vbsf_create_inode(parent, dentry, path, &pReq->CreateParms.Info, pSuperInfo, false /*fInstantiate*/);
-                    if (rc == 0) {
+                    if (pInode) {
                         path = NULL; /* given to the inode */
                         dret = dentry;
                     } else
