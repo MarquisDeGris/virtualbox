@@ -173,6 +173,9 @@ ga_try
 # 1075 of upstream): /ga has the helper, which sends them through the SCSI
 # layer of the kernel and tells what the drive answered.  The kernel's own
 # words about a command which failed and about a reset of the link follow.
+# It says nothing of a failed command which a program sent this way, and
+# nothing of the reset it does after one, so a reset is counted by the line
+# about the link which is up after it.
 ata_try()
 {
     grep -q -w 'simata=1' /proc/cmdline || return 0
@@ -189,10 +192,10 @@ ata_try()
         return 0
     fi
     # What the kernel has told of before the commands does not count.
-    atar=$(dmesg | grep -c -E 'ata[0-9]+: (hard|soft) resetting link')
+    atar=$(dmesg | grep -c -E 'ata[0-9]+: SATA link up')
     ataf=$(dmesg | grep -c -E 'ata[0-9.]+: failed command: ')
     /ga/ga-helper ata /dev/sda 2>&1 | awk '{ print substr($0, 1, 300) }' | while read -r l; do say "$l"; done
-    atar=$(( $(dmesg | grep -c -E 'ata[0-9]+: (hard|soft) resetting link') - atar ))
+    atar=$(( $(dmesg | grep -c -E 'ata[0-9]+: SATA link up') - atar ))
     ataf=$(( $(dmesg | grep -c -E 'ata[0-9.]+: failed command: ') - ataf ))
     say "ATA KERNEL resets=$atar failed=$ataf"
     dmesg | grep -E 'ata[0-9.]+: (exception|failed command|cmd |res |status: |error: |hard resetting|soft resetting|SATA link|configured for|limiting|disable)' \

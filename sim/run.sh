@@ -876,6 +876,9 @@ echo "the runtime of the tree copies a part of a file between the offsets asked 
 ahci_status_fixed=no
 grep -q -s 'case ATA_STANDBY_IMMEDIATE: /\* Nothing to do, but the guest needs a status' "$WS/src/VBox/Devices/Storage/DevAHCI.cpp" && ahci_status_fixed=yes
 echo "the SATA controller of the tree gives a status to the commands which need no I/O: $ahci_status_fixed"
+tpm_type_change_fixed=no
+grep -q -s 'DRVTPMEMU_PERM_STATE_ASIDE_1_2' "$WS/src/VBox/Devices/Security/DrvTpmEmuTpms.cpp" && tpm_type_change_fixed=yes
+echo "the TPM driver of the tree puts the state of the other TPM version aside: $tpm_type_change_fixed"
 # A tree whose API server writes the NVRAM file of a VM only when the content
 # was changed by way of it: told by the source, see phase_nvrestore.
 nvram_copy_fixed=no
@@ -989,7 +992,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed SIM_SAVE_FAIL_FIXED=$save_fail_fixed SIM_X2APIC_OFF_FIXED=$x2apic_off_fixed SIM_NVRAM_SNAP_FIXED=$nvram_snap_fixed SIM_NVRAM_COPY_FIXED=$nvram_copy_fixed SIM_BRIDGE_WALK_FIXED=$bridge_walk_fixed GUEST_RAW_GA="$GUEST_RAW_GA" SIM_GA_RCU_FIXED=$ga_rcu_fixed SIM_GA_SFIDS_FIXED=$ga_sfids_fixed SIM_GA_COPYPART_FIXED=$ga_copypart_fixed GUEST_RAW_ATA="$GUEST_RAW_ATA" SIM_AHCI_STATUS_FIXED=$ahci_status_fixed \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed SIM_SAVE_FAIL_FIXED=$save_fail_fixed SIM_X2APIC_OFF_FIXED=$x2apic_off_fixed SIM_NVRAM_SNAP_FIXED=$nvram_snap_fixed SIM_NVRAM_COPY_FIXED=$nvram_copy_fixed SIM_BRIDGE_WALK_FIXED=$bridge_walk_fixed GUEST_RAW_GA="$GUEST_RAW_GA" SIM_GA_RCU_FIXED=$ga_rcu_fixed SIM_GA_SFIDS_FIXED=$ga_sfids_fixed SIM_GA_COPYPART_FIXED=$ga_copypart_fixed GUEST_RAW_ATA="$GUEST_RAW_ATA" SIM_AHCI_STATUS_FIXED=$ahci_status_fixed SIM_TPM_TYPE_CHANGE_FIXED=$tpm_type_change_fixed \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases

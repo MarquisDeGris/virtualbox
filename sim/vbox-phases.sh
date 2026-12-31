@@ -4790,11 +4790,25 @@ tpm_rounds() # <2.0|1.2, as VBoxManage takes it> <2|1, as the guest tells it>
     serial_show 'GUEST: (k: .*(tpm|TPM|TCPA)|TPM )' 8
     l=$(tpm_line boot)
     if [ "$(tpm_field "$l" version)" != "$major" ]; then
-        stage "the guest finds the TPM $type of the VM" FAILED "${l:-the guest tells of no TPM}"
+        if    [ "$TPM_HAD_OTHER" = yes ] && [ "$TPM_TYPE_CHANGE_FIXED" != yes ] \
+           && grep -a -q 'Failed to initialize TPM emulation' "$VMDIR/Logs/VBox.log" 2> /dev/null; then
+            stage "the guest finds the TPM $type of the VM" skipped "a tree with the TPM driver of upstream: the state of the TPM which the VM had before is still there, and the library does not start with it"
+        else
+            stage "the guest finds the TPM $type of the VM" FAILED "${l:-the guest tells of no TPM}"
+        fi
         tpm_log
         return 1
     fi
     stage "the guest finds the TPM $type of the VM" ok
+    if [ "$TPM_HAD_OTHER" = yes ] && [ "$TPM_TYPE_CHANGE_FIXED" = yes ]; then
+        what="the state of the TPM which the VM had before is put aside at the start"
+        if grep -a -q 'DrvTpmEmuTpms#0: The permanent state found is the one of a TPM .*, put aside as' "$VMDIR/Logs/VBox.log" 2> /dev/null; then
+            stage "$what" ok
+        else
+            stage "$what" FAILED "the log of the VM has no line of it"
+            tpm_log
+        fi
+    fi
     pcr0=$(tpm_field "$l" pcr0)
     pcr16=$(tpm_field "$l" pcr16)
     want=$(tpm_field "$l" want16)
@@ -4872,19 +4886,64 @@ tpm_rounds() # <2.0|1.2, as VBoxManage takes it> <2|1, as the guest tells it>
     keep_logs "-$major"
 }
 
+# Back to the TPM which the VM had first.  Its state was put aside when the VM
+# was started with the other one, and is taken back at this start.
+tpm_back()
+{
+    local l what="the VM gets back the TPM 1.2 which it had before the TPM 2.0"
+    if [ "$TPM_TYPE_CHANGE_FIXED" != yes ]; then
+        stage "$what" skipped "a tree with the TPM driver of upstream"
+        return 0
+    fi
+    if ! run modifyvm "$VM" --tpm-type 1.2; then
+        stage "$what" FAILED "VBoxManage refuses it"
+        return 1
+    fi
+    if ! boot "a VM with a TPM 1.2 again boots the guest"; then
+        tpm_log
+        return 1
+    fi
+    wait_serial "$ALIVE_RE" 60
+    serial_show 'GUEST: (k: .*(tpm|TPM|TCPA)|TPM )' 8
+    l=$(tpm_line boot)
+    if [ "$(tpm_field "$l" version)" != 1 ]; then
+        stage "$what" FAILED "${l:-the guest tells of no TPM}"
+        tpm_log
+    elif grep -a -q 'DrvTpmEmuTpms#0: Took back the permanent state which was put aside as' "$VMDIR/Logs/VBox.log" 2> /dev/null; then
+        stage "$what" ok
+    else
+        stage "$what" FAILED "the guest finds a TPM 1.2, and the log of the VM has no line of a state taken back"
+        tpm_log
+    fi
+    keep_logs "-1-back"
+}
+
 # TPM 1.2 first, in a VM which never had a TPM (report 1070 of upstream is a
 # VM process which ends at such a start, on a Windows host), then 2.0 in the
-# VM which had the other one before.
+# VM which had the other one before, then 1.2 again.  The library keeps what a
+# TPM 1.2 and what a TPM 2.0 has for good under one name, and it does not
+# start with the state of the other one: with the TPM driver of upstream the
+# VM has a TPM which answers nothing but errors after its type was changed.
+# A tree with the change for it is told by its source
+# (SIM_TPM_TYPE_CHANGE_FIXED); a tree without it has this told and not counted.
+TPM_TYPE_CHANGE_FIXED=${SIM_TPM_TYPE_CHANGE_FIXED:-no}
+TPM_HAD_OTHER=no
 phase_tpm()
 {
     PHASE=tpm
     reset_vm
+    TPM_HAD_OTHER=no
     tpm_rounds 1.2 1
     end_phase
     reset_vm
+    TPM_HAD_OTHER=yes
     tpm_rounds 2.0 2
     end_phase
     reset_vm
+    tpm_back
+    end_phase
+    reset_vm
+    TPM_HAD_OTHER=no
     run modifyvm "$VM" --tpm-type none
 }
 
@@ -5199,10 +5258,16 @@ phase_ga()
 # MAX ADDRESS (EXT) and STANDBY IMMEDIATE.  A guest sends the three through
 # the SCSI layer of its kernel (see ata_try in guest-init and ga-helper.c) and
 # tells what the drive answered; an IDENTIFY DEVICE before and after them is
-# the check on the check.  A tree with the change for it is told by its
-# source (SIM_AHCI_STATUS_FIXED); a tree without it shows what the report
-# says, which is told and not counted.  Asked for by name (SIM_PARTS has
-# "ahci").
+# the check on the check.  For a command which gives data to the guest and
+# does not fail, the driver of the guest takes the status from the PIO setup
+# FIS (the status at the end of the transfer), which the controller of
+# upstream leaves at zero: IDENTIFY DEVICE comes back with the status 0x00
+# there, which is told as well.  A tree with the change for both is told by
+# its source (SIM_AHCI_STATUS_FIXED); a tree without it shows what the report
+# says, which is told and not counted.  The kernel of the guest says nothing
+# of a failed command which a program sent this way, so the resets of the
+# link are counted by its lines about a link which is up.  Asked for by name
+# (SIM_PARTS has "ahci").
 AHCI_STATUS_FIXED=${SIM_AHCI_STATUS_FIXED:-no}
 
 ahci_field() # <line> <name>
@@ -5239,7 +5304,7 @@ ahci_cmd() # <name of the command> <what> [<data>] [<address>]
     if [ "$AHCI_STATUS_FIXED" = yes ]; then
         stage "$2" FAILED "$told"
     else
-        stage "$2" skipped "a tree with the controller as upstream has it, as report 1075 there says: $told"
+        stage "$2" skipped "a tree with the controller as upstream has it: $told"
     fi
     return 1
 }
@@ -5262,13 +5327,19 @@ phase_ahci()
         wait_serial 'GUEST: ATA DONE' 240
         serial_show 'GUEST: ATA ' 60
         l=$(ahci_line identify)
-        what="guest: IDENTIFY DEVICE sent through the SCSI layer of the kernel comes back with status and data"
-        if [ "$(ahci_field "$l" status)" != 0x50 ] || [ "$(ahci_field "$l" data)" != nonzero ]; then
-            # The check on the check: without it the lines below tell nothing.
+        what="guest: IDENTIFY DEVICE sent through the SCSI layer of the kernel comes back with the registers and the data"
+        # The check on the check: without it the lines below tell nothing.
+        # The status is 0x50, or 0x00 where the PIO setup FIS names none.
+        case "$(ahci_field "$l" registers)/$(ahci_field "$l" status)/$(ahci_field "$l" data)" in
+            full/0x50/nonzero|full/0x00/nonzero) n=ok ;;
+            *) n=no ;;
+        esac
+        if [ "$n" != ok ]; then
             stage "$what" FAILED "${l:-no line of it}"
             diag
         else
             stage "$what" ok
+            ahci_cmd identify "guest: IDENTIFY DEVICE ends with the status of a drive which is ready" nonzero
             ahci_cmd standby-immediate "guest: STANDBY IMMEDIATE completes with the status of a drive which is ready"
             n=$(serial_new | grep -a -E 'GUEST: ATA size: sectors=' | awk 'NR == 1 { print $NF }' | tr -d '\r')
             n=${n#sectors=}
@@ -5279,7 +5350,12 @@ phase_ahci()
             esac
             ahci_cmd read-native-max-ext "guest: READ NATIVE MAX ADDRESS EXT answers with the address of the last sector of the drive" "" "$last"
             ahci_cmd read-log-ext "guest: READ LOG EXT completes with the status of a drive which is ready and with a sector of data" zero
-            ahci_cmd identify-after "guest: the drive answers IDENTIFY DEVICE after the three commands" nonzero
+            l=$(ahci_line identify-after)
+            what="guest: the drive answers IDENTIFY DEVICE after the three commands"
+            case "$(ahci_field "$l" registers)/$(ahci_field "$l" status)/$(ahci_field "$l" data)" in
+                full/0x50/nonzero|full/0x00/nonzero) stage "$what" ok ;;
+                *) stage "$what" FAILED "${l:-no line of it}" ;;
+            esac
             what="guest: its kernel has no command to tell of as failed and resets the link of the drive for none"
             l=$(serial_new | grep -a -E 'GUEST: ATA KERNEL ' | awk 'NR == 1 { print substr($0, 1, 120) }' | tr -d '\r')
             if [ "$(ahci_field "$l" resets)" = 0 ] && [ "$(ahci_field "$l" failed)" = 0 ]; then
