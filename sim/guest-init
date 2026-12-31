@@ -139,6 +139,11 @@ ga_try()
         gans=$(/ga/ga-helper ns /gasf/second 2>&1 | head -n 1)
         say "GA NS second: $gans"
         say "GA IDS-AFTER second $(ga_ids /gasf/second)"
+        # A part of one file of the folder copied to another one, from one
+        # offset to a different one; the phase looks at the target from outside.
+        if [ -e /gasf/copy-src ] && [ -e /gasf/copy-dst ]; then
+            say "GA COPY $(/ga/ga-helper copy /gasf/copy-src /gasf/copy-dst 4096 0 4096 2>&1 | head -n 1)"
+        fi
         umount /gasf || say "GA UMOUNT failed"
     else
         say "GA MOUNT failed: $(head -n 1 /tmp/ga-mount.err)"

@@ -14,6 +14,12 @@
  *       upstream's tracker: the RCU read lock nesting) is there for the timer
  *       interrupt of the kernel to find while it runs.
  *
+ *   ga-helper copy <source> <target> <offset in source> <offset in target> <bytes>
+ *       Copies a part of one file to another with copy_file_range(), which a
+ *       shared folder hands to the host as one request (SHFL_FN_COPY_FILE_PART).
+ *       The two files exist already.  Tells how many bytes the kernel says it
+ *       has copied.
+ *
  * Built statically on the runner, nothing of VirtualBox is in it.
  */
 #define _GNU_SOURCE
@@ -94,6 +100,43 @@ int main(int argc, char **argv)
         printf("loaded\n");
         return 0;
     }
-    printf("usage: ga-helper ns <directory> | load <module file> <seconds>\n");
+    if (argc == 7 && !strcmp(argv[1], "copy"))
+    {
+        int fdSrc = open(argv[2], O_RDONLY | O_CLOEXEC);
+        if (fdSrc < 0)
+        {
+            printf("open %s: %s\n", argv[2], strerror(errno));
+            return 2;
+        }
+        int fdDst = open(argv[3], O_WRONLY | O_CLOEXEC);
+        if (fdDst < 0)
+        {
+            printf("open %s: %s\n", argv[3], strerror(errno));
+            return 2;
+        }
+        long long offSrc = atoll(argv[4]);
+        long long offDst = atoll(argv[5]);
+        long long cbLeft = atoll(argv[6]);
+        long long cbDone = 0;
+        while (cbLeft > 0)
+        {
+            long cb = syscall(SYS_copy_file_range, fdSrc, &offSrc, fdDst, &offDst, (size_t)cbLeft, 0);
+            if (cb < 0)
+            {
+                printf("copy_file_range: %s (after %lld bytes)\n", strerror(errno), cbDone);
+                return 3;
+            }
+            if (cb == 0)
+                break;
+            cbLeft -= cb;
+            cbDone += cb;
+        }
+        close(fdDst);
+        close(fdSrc);
+        printf("copied %lld bytes\n", cbDone);
+        return 0;
+    }
+    printf("usage: ga-helper ns <directory> | load <module file> <seconds>\n"
+           "       | copy <source> <target> <offset in source> <offset in target> <bytes>\n");
     return 1;
 }

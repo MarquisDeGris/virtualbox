@@ -5040,15 +5040,41 @@ phase_nvme2()
 # process which keeps running (report 940 of upstream: loading the module
 # left one unlock too many of the RCU read lock in that process).
 #
+# And a part of a file copied to another file of the folder, between two
+# different offsets (copy_file_range() in the guest, which the driver hands to
+# the host as one request).  Read in the runtime of upstream for Linux hosts:
+# the two offsets are exchanged on the way to the system call, so the host
+# reads at the offset of the target and writes at the offset of the source.
+# The phase looks at the target file from outside the VM.
+#
 # A tree with the driver or the runtime as upstream has them has the result
 # told and not counted; a tree with a change is told by its source
-# (SIM_GA_SFIDS_FIXED, SIM_GA_RCU_FIXED).  Asked for by name (SIM_PARTS has
-# "ga").
+# (SIM_GA_SFIDS_FIXED, SIM_GA_RCU_FIXED, SIM_GA_COPYPART_FIXED).  Asked for by
+# name (SIM_PARTS has "ga").
 GA_RCU_FIXED=${SIM_GA_RCU_FIXED:-no}
 GA_SFIDS_FIXED=${SIM_GA_SFIDS_FIXED:-no}
+GA_COPYPART_FIXED=${SIM_GA_COPYPART_FIXED:-no}
+
+# What each of the first three blocks of 4096 bytes of a file is made of: the
+# letter when all of its bytes are that letter, "?" when not, "-" when the file
+# ends before the block.
+ga_copy_blocks() # <file>
+{
+    local b c out=
+    for b in 0 1 2; do
+        c=$(dd if="$1" bs=4096 skip=$b count=1 2> /dev/null | tr -c 'A-Za-z' '?' | fold -w 1 | sort -u | tr -d '\n')
+        case ${#c} in
+            0) out="$out-" ;;
+            1) out="$out$c" ;;
+            *) out="$out?" ;;
+        esac
+    done
+    echo "$out"
+}
+
 phase_ga()
 {
-    local what line ids n disk="--storagectl sata --port 0 --device 0 --type hdd --medium"
+    local what line ids n got disk="--storagectl sata --port 0 --device 0 --type hdd --medium"
     PHASE=ga
     reset_vm
     what="the guest with the kernel modules of the Guest Additions boots"
@@ -5061,6 +5087,14 @@ phase_ga()
     echo "simulation" > "$SIM_WORK/gashare/first/file.txt"
     echo "simulation" > "$SIM_WORK/gashare/second/file.txt"
     chmod 755 "$SIM_WORK/gashare" "$SIM_WORK/gashare/first" "$SIM_WORK/gashare/second"
+    # Three blocks of 4096 bytes each: A, B and C in the source, x in the target.
+    {
+        head -c 4096 /dev/zero | tr '\0' A
+        head -c 4096 /dev/zero | tr '\0' B
+        head -c 4096 /dev/zero | tr '\0' C
+    } > "$SIM_WORK/gashare/copy-src"
+    head -c 12288 /dev/zero | tr '\0' x > "$SIM_WORK/gashare/copy-dst"
+    chmod 666 "$SIM_WORK/gashare/copy-src" "$SIM_WORK/gashare/copy-dst"
     [ -s "$SIM_WORK/guest-ga.vdi" ] || run convertfromraw "$GUEST_RAW_GA" "$SIM_WORK/guest-ga.vdi" --format VDI
     if    ! run storageattach "$VM" $disk "$SIM_WORK/guest-ga.vdi" \
        || ! run sharedfolder add "$VM" --name simga --hostpath "$SIM_WORK/gashare"; then
@@ -5111,6 +5145,24 @@ phase_ga()
                         ;;
                 esac
             fi
+            # The second block of the source to the first block of the target.
+            what="guest: a part of a file copied inside the shared folder is read and written at the offsets asked for"
+            line=$(serial_new | grep -a -E 'GUEST: GA COPY ' | awk 'NR == 1 { sub(/.*GA COPY /, ""); print substr($0, 1, 80) }' | tr -d '\r')
+            got=$(ga_copy_blocks "$SIM_WORK/gashare/copy-dst")
+            case "$line" in
+                "copied 4096 bytes")
+                    if [ "$got" = "Bxx" ]; then
+                        stage "$what" ok "the three blocks of the target: $got"
+                    elif [ "$GA_COPYPART_FIXED" = yes ]; then
+                        stage "$what" FAILED "the three blocks of the target are $got and not Bxx"
+                    else
+                        stage "$what" skipped "a tree with the runtime as upstream has it: the three blocks of the target are $got and not Bxx (xAx is: read at the offset of the target, written at the offset of the source)"
+                    fi
+                    ;;
+                *)
+                    stage "$what" skipped "the guest did not copy: ${line:-no line of it}; the target: $got"
+                    ;;
+            esac
         elif serial_has 'GUEST: GA LOAD ok'; then
             stage "guest: mounts the shared folder" FAILED \
                   "$(serial_new | grep -a -E 'GUEST: GA MOUNT' | tail -n 1 | awk '{ print substr($0, 1, 120) }')"
