@@ -1955,10 +1955,43 @@ static int vboxNetFltLinuxAttachToInterface(PVBOXNETFLTINS pThis, struct net_dev
 }
 
 
+/**
+ * Asks the host interface for all multicast frames, or gives that up again.
+ *
+ * This is what an instance does which is not to set promiscuous mode
+ * (fDisablePromiscuous: the guests share the MAC address of a wireless
+ * interface).  The receive filter of the interface has the multicast groups of
+ * the host in it and no others, so a frame for a group which only a guest has
+ * joined can be dropped by the interface before it gets here.  A neighbour
+ * solicitation for an IPv6 address of a guest is such a frame: it goes to a
+ * group made from that address.
+ *
+ * @param   pThis       The instance.
+ * @param   pDev        The host interface.
+ * @param   fEnable     Whether to ask for the frames or to give them up.
+ *
+ * @note    The caller owns the RTNL lock.
+ */
+static void vboxNetFltLinuxSetAllMulti(PVBOXNETFLTINS pThis, struct net_device *pDev, bool fEnable)
+{
+    if (ASMAtomicUoReadBool(&pThis->u.s.fAllMultiSet) != fEnable)
+    {
+        dev_set_allmulti(pDev, fEnable ? 1 : -1);
+        ASMAtomicWriteBool(&pThis->u.s.fAllMultiSet, fEnable);
+        Log(("vboxNetFltLinuxSetAllMulti: %s all multicast frames on %s\n",
+             fEnable ? "asked for" : "gave up", pThis->szName));
+    }
+}
+
 static int vboxNetFltLinuxUnregisterDevice(PVBOXNETFLTINS pThis, struct net_device *pDev)
 {
     bool fRegistered;
     Assert(!pThis->fDisconnectedFromHost);
+
+    /* What was asked of this interface is given back before it goes (an
+       interface which is down can go without the event for that); the next
+       one is asked anew.  The kernel has got hold of the lock already. */
+    vboxNetFltLinuxSetAllMulti(pThis, pDev, false);
 
 #ifdef VBOXNETFLT_WITH_HOST2WIRE_FILTER
     vboxNetFltLinuxUnhookDev(pThis, pDev);
@@ -1976,8 +2009,6 @@ static int vboxNetFltLinuxUnregisterDevice(PVBOXNETFLTINS pThis, struct net_devi
     {
         ASMAtomicWriteBool(&pThis->fDisconnectedFromHost, true);
         ASMAtomicUoWriteNullPtr(&pThis->u.s.pDev);
-        /* What was asked of this interface goes with it, the next one is asked anew. */
-        ASMAtomicWriteBool(&pThis->u.s.fAllMultiSet, false);
     }
     RTSpinlockRelease(pThis->hSpinlock);
 
@@ -1999,33 +2030,6 @@ static int vboxNetFltLinuxUnregisterDevice(PVBOXNETFLTINS pThis, struct net_devi
     }
 
     return NOTIFY_OK;
-}
-
-/**
- * Asks the host interface for all multicast frames, or gives that up again.
- *
- * This is what an instance does which is not to set promiscuous mode
- * (fDisablePromiscuous: the guests share the MAC address of a wireless
- * interface).  The receive filter of the interface has the multicast groups of
- * the host in it and no others, so frames for a group which only a guest has
- * joined did not get here at all.  A neighbour solicitation for an IPv6 address
- * of a guest is such a frame: it goes to a group made from that address.
- *
- * @param   pThis       The instance.
- * @param   pDev        The host interface.
- * @param   fEnable     Whether to ask for the frames or to give them up.
- *
- * @note    The caller owns the RTNL lock.
- */
-static void vboxNetFltLinuxSetAllMulti(PVBOXNETFLTINS pThis, struct net_device *pDev, bool fEnable)
-{
-    if (ASMAtomicUoReadBool(&pThis->u.s.fAllMultiSet) != fEnable)
-    {
-        dev_set_allmulti(pDev, fEnable ? 1 : -1);
-        ASMAtomicWriteBool(&pThis->u.s.fAllMultiSet, fEnable);
-        Log(("vboxNetFltLinuxSetAllMulti: %s all multicast frames on %s\n",
-             fEnable ? "asked for" : "gave up", pThis->szName));
-    }
 }
 
 static int vboxNetFltLinuxDeviceIsUp(PVBOXNETFLTINS pThis, struct net_device *pDev)
@@ -2463,15 +2467,14 @@ void vboxNetFltPortOsSetActive(PVBOXNETFLTINS pThis, bool fActive)
     if (pThis->fDisablePromiscuous)
     {
         /* No promiscuous mode for this instance, but it needs the multicast
-           frames for its guests, see vboxNetFltLinuxSetAllMulti. */
+           frames for its guests, see vboxNetFltLinuxSetAllMulti.  The
+           interface of the instance and the mark change under this lock. */
+        rtnl_lock();
         pDev = vboxNetFltLinuxRetainNetDev(pThis);
         if (pDev)
-        {
-            rtnl_lock();
             vboxNetFltLinuxSetAllMulti(pThis, pDev, fActive);
-            rtnl_unlock();
-            vboxNetFltLinuxReleaseNetDev(pThis, pDev);
-        }
+        vboxNetFltLinuxReleaseNetDev(pThis, pDev);
+        rtnl_unlock();
         IPRT_LINUX_RESTORE_EFL_AC();
         return;
     }
