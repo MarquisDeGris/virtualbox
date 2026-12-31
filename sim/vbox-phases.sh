@@ -5456,6 +5456,126 @@ phase_nvrestore()
     echo "    the file at the end: $(nvram_sum "$NVR_FILE")"
 }
 
+# Report 1101 of the tracker of upstream: a VM was renamed, did not start,
+# was given its old name again, and its guest was installed anew.  What is
+# looked at here is the NVRAM file in that: the API server has the content of
+# the file from before a run of the guest (it made the variable store, as it
+# does for a VM made with the defaults of a guest OS type which recommends
+# Secure Boot, and was asked for the state of Secure Boot), the guest changes
+# the file, and then the VM is renamed and renamed back.  With the file as it
+# was before the guest wrote its boot entries, a firmware starts from the
+# first medium it finds.  Before the renaming, two other things done to a VM
+# after an installation: a setting is changed, and a medium is attached and
+# taken off again.  A tree with the Main of upstream is told and not counted,
+# as in phase_nvrestore (SIM_NVRAM_COPY_FIXED).  Asked for by name (SIM_PARTS
+# has "nvrename").
+nvrename_check() # <what> <file> <as the guest left it> <a copy of that>
+{
+    local now
+    now=$(nvram_sum "$2")
+    nvrestore_judge "$1" "$now" "$3" 1101 "the file is $now, the guest had left it as $3 (what the API server had read: $NVR_READ)"
+    # The next check starts from what the guest left.
+    [ "$now" = "$3" ] || cp "$4" "$2"
+}
+
+phase_nvrename()
+{
+    local keep guest sa sg svc0 svc1 asked other otherfile disk what
+    PHASE=nvrename
+    reset_vm
+    NVR_FILE=$(nvram_file)
+    NVR_READ=none
+    keep=$SIM_WORK/nvrename-before.nvram
+    guest=$SIM_WORK/nvrename-guest.nvram
+    disk=$SIM_WORK/nvrename.vdi
+    other=$VM-renamed
+    rm -f "$keep" "$guest"
+    [ -e "$NVR_FILE" ] && cp "$NVR_FILE" "$keep"
+    echo "    the NVRAM file of the VM is ${NVR_FILE##*/}, at the start: $(nvram_sum "$NVR_FILE")"
+
+    # A new API server, which makes the variable store and is asked for the
+    # state of Secure Boot of the registered machine, and it stays.
+    svc_end
+    svc_keep_on
+    rm -f "$NVR_FILE"
+    run modifynvram "$VM" inituefivarstore
+    sa=$(nvram_sum "$NVR_FILE")
+    asked=$(vbm list vms --long 2> /dev/null | grep -a -m 1 'Secure Boot:')
+    NVR_READ=$sa
+    svc0=$(pgrep -x VBoxSVC | head -n 1)
+    echo "    the API server (process ${svc0:-not found}) was asked for its VMs (list vms --long) while the file was $sa; it tells ${asked:-nothing about Secure Boot}"
+
+    what="the run of the guest has changed the NVRAM file"
+    if [ "$sa" = none ]; then
+        stage "the VM gets a variable store" FAILED "there is no file"
+    elif boot "the VM boots the guest, whose firmware writes to the NVRAM"; then
+        power_off
+        settle
+        sg=$(nvram_sum "$NVR_FILE")
+        if [ "$sg" = "$sa" ] || [ "$sg" = none ]; then
+            stage "$what" skipped "it is $sg and was $sa: nothing to tell an old copy by"
+        else
+            cp "$NVR_FILE" "$guest"
+            stage "$what" ok "$sa before, $sg after"
+
+            run modifyvm "$VM" --description "nvrename"
+            nvrename_check "a setting of the VM changed by a command leaves the NVRAM file as the guest left it" "$NVR_FILE" "$sg" "$guest"
+
+            what="a medium attached to the VM leaves the NVRAM file as the guest left it"
+            if    ! run createmedium disk --filename "$disk" --size 16 --format VDI \
+               || ! run storagectl "$VM" --name nvren --add sata --controller IntelAhci --portcount 1 \
+               || ! run storageattach "$VM" --storagectl nvren --port 0 --device 0 --type hdd --medium "$disk"; then
+                stage "$what" FAILED "the medium cannot be attached"
+            else
+                nvrename_check "$what" "$NVR_FILE" "$sg" "$guest"
+                run storageattach "$VM" --storagectl nvren --port 0 --device 0 --type hdd --medium none
+                nvrename_check "a medium taken off the VM leaves the NVRAM file as the guest left it" "$NVR_FILE" "$sg" "$guest"
+            fi
+            vbm storagectl "$VM" --name nvren --remove > /dev/null 2>&1
+            vbm closemedium disk "$disk" --delete > /dev/null 2>&1
+            # What the two commands above did to the file is not looked at.
+            cp "$guest" "$NVR_FILE"
+
+            what="renaming the VM leaves the NVRAM file as the guest left it"
+            if run modifyvm "$VM" --name "$other"; then
+                otherfile=$(vbm showvminfo "$other" --machinereadable 2> /dev/null | awk -F'"' '/^NvramFile=/ { print $2 }')
+                echo "    the VM is $other now, its NVRAM file: ${otherfile:-not told}"
+                if [ -n "$otherfile" ] && [ -e "$otherfile" ]; then
+                    nvrename_check "$what" "$otherfile" "$sg" "$guest"
+                else
+                    stage "$what" FAILED "the VM has no NVRAM file under its new name"
+                fi
+                if run modifyvm "$other" --name "$VM"; then
+                    nvrename_check "renaming the VM back leaves the NVRAM file as the guest left it" "$NVR_FILE" "$sg" "$guest"
+                else
+                    stage "the VM gets its name back" FAILED "it stays $other, and so for what follows"
+                    VM=$other
+                    VMDIR=$(dirname "$otherfile")
+                    NVR_FILE=$otherfile
+                fi
+            else
+                stage "$what" FAILED "the VM is not renamed"
+            fi
+
+            svc1=$(pgrep -x VBoxSVC | head -n 1)
+            if [ -n "$svc0" ] && [ "$svc0" = "$svc1" ]; then
+                stage "the API server was the same process from before the run of the guest to the end" ok "process $svc0"
+            else
+                stage "the API server was the same process from before the run of the guest to the end" FAILED "it was ${svc0:-not found} then and is ${svc1:-not found} now: the stages above tell nothing"
+            fi
+        fi
+    fi
+    keep_logs -nvrename
+    end_phase
+    # The VM as it was, with the NVRAM file it had.  The server goes as well,
+    # with what it has read.
+    svc_keep_off
+    reset_vm
+    svc_end
+    rm -f "$NVR_FILE"
+    [ -e "$keep" ] && cp "$keep" "$NVR_FILE"
+    echo "    the file at the end: $(nvram_sum "$NVR_FILE")"
+}
 
 # win-phases.sh takes the functions above and has phases of its own.
 [ -n "${SIM_LIB_ONLY:-}" ] && return 0
@@ -5503,6 +5623,7 @@ if setup; then
             nvme2)       phase_nvme2 ;;
             ga)          phase_ga ;;
             nvrestore)   phase_nvrestore ;;
+            nvrename)    phase_nvrename ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;
