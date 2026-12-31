@@ -100,6 +100,15 @@
 #if RTLNX_VER_MIN(5,10,0) || defined(DOXYGEN_RUNNING)
 # define IPRT_USE_APPLY_TO_PAGE_RANGE_FOR_EXEC
 #endif
+/** @def IPRT_USE_OWN_PTE_WALK_FOR_EXEC
+ * From 7.5 on apply_to_page_range() is exported to a few named modules of the
+ * kernel only.  The executable memory is still mapped as it is with
+ * IPRT_USE_APPLY_TO_PAGE_RANGE_FOR_EXEC (vmap), and the page table entries of
+ * that mapping are looked up here when the protection is changed.
+ */
+#if RTLNX_VER_MIN(7,5,0) || defined(DOXYGEN_RUNNING)
+# define IPRT_USE_OWN_PTE_WALK_FOR_EXEC
+#endif
 
 /*
  * 2.6.29+ kernels don't work with remap_pfn_range() anymore because
@@ -618,6 +627,66 @@ static int rtR0MemObjLinuxApplyPageRange(pte_t *pPte, unsigned long uAddr, void 
     set_pte(pPte, mk_pte(pMemLnx->apPages[idxPg], pArgs->fPg));
     return 0;
 }
+
+# ifdef IPRT_USE_OWN_PTE_WALK_FOR_EXEC
+/**
+ * Looks up the page table entry of an address inside a mapping which this
+ * code made with vmap().
+ *
+ * Such a mapping has one entry for each of its pages, never a large one, and
+ * its page tables are there for as long as the mapping is.
+ *
+ * @returns Pointer to the entry, NULL if the tables do not lead to one.
+ * @param   pMm                 The address space to look in.
+ * @param   uAddr               The address.
+ */
+static pte_t *rtR0MemObjLinuxVMapAddrToPte(struct mm_struct *pMm, unsigned long uAddr)
+{
+    pgd_t *pGlobal;
+    p4d_t *pFour;
+    pud_t *pUpper;
+    pmd_t *pMiddle;
+
+    pGlobal = pgd_offset(pMm, uAddr);
+    if (pgd_none(*pGlobal))
+        return NULL;
+    pFour = p4d_offset(pGlobal, uAddr);
+    if (p4d_none(*pFour) || p4d_leaf(*pFour))
+        return NULL;
+    pUpper = pud_offset(pFour, uAddr);
+    if (pud_none(*pUpper) || pud_leaf(*pUpper))
+        return NULL;
+    pMiddle = pmd_offset(pUpper, uAddr);
+    if (pmd_none(*pMiddle) || pmd_leaf(*pMiddle))
+        return NULL;
+    return pte_offset_kernel(pMiddle, uAddr);
+}
+
+/**
+ * What apply_to_page_range() with rtR0MemObjLinuxApplyPageRange() does for a
+ * part of such a mapping, without that function.
+ *
+ * All entries are looked up before the first one is changed, so nothing is
+ * done by halves.
+ *
+ * @returns 0 on success, negative Linux status code if an entry is not there.
+ * @param   pMm                 The address space to look in.
+ * @param   uAddr               The first address.
+ * @param   cb                  The size of the part, a multiple of the page size.
+ * @param   pArgs               The memory object and the protection.
+ */
+static int rtR0MemObjLinuxApplyToVMapRange(struct mm_struct *pMm, unsigned long uAddr, size_t cb, PLNXAPPLYPGRANGE pArgs)
+{
+    size_t off;
+
+    for (off = 0; off < cb; off += PAGE_SIZE)
+        if (!rtR0MemObjLinuxVMapAddrToPte(pMm, uAddr + off))
+            return -EINVAL;
+    for (off = 0; off < cb; off += PAGE_SIZE)
+        rtR0MemObjLinuxApplyPageRange(rtR0MemObjLinuxVMapAddrToPte(pMm, uAddr + off), uAddr + off, (void *)pArgs);
+    return 0;
+}
+# endif /* IPRT_USE_OWN_PTE_WALK_FOR_EXEC */
 #endif
 
 
@@ -2384,9 +2453,13 @@ DECLHIDDEN(int) rtR0MemObjNativeProtect(PRTR0MEMOBJINTERNAL pMem, size_t offSub,
 #  endif
         Args.pMemLnx = pMemLnx;
         Args.fPg = rtR0MemObjLinuxConvertProt(fProt, true /*fKernel*/);
+#  ifdef IPRT_USE_OWN_PTE_WALK_FOR_EXEC
+        rcLnx = rtR0MemObjLinuxApplyToVMapRange(pInitMm, (unsigned long)pMemLnx->Core.pv + offSub, cbSub, &Args);
+#  else
         rcLnx = apply_to_page_range(pInitMm,
                                     (unsigned long)pMemLnx->Core.pv + offSub, cbSub,
                                     rtR0MemObjLinuxApplyPageRange, (void *)&Args);
+#  endif
         if (rcLnx)
             return VERR_NOT_SUPPORTED;
 
