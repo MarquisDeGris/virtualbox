@@ -118,6 +118,13 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>AHCI: Fixed the commands READ LOG EXT, READ NATIVE MAX ADDRESS
+          and STANDBY IMMEDIATE completing with the command code as their
+          status, after which a guest could reset the SATA link
+          (github:gh-1075)</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
