@@ -82,6 +82,13 @@ static DECLCALLBACK(int) callComplete(VBOXHGCMCALLHANDLE callHandle, int32_t rc)
     return VINF_SUCCESS;
 }
 
+/** No call of this testcase is one which was restored from a saved state. */
+static DECLCALLBACK(bool) isCallRestored(VBOXHGCMCALLHANDLE callHandle)
+{
+    RT_NOREF(callHandle);
+    return false;
+}
+
 static DECLCALLBACK(int) stamRegisterV(void *pvInstance, void *pvSample, STAMTYPE enmType, STAMVISIBILITY enmVisibility,
                                        STAMUNIT enmUnit, const char *pszDesc, const char *pszName, va_list va)
 {
@@ -118,6 +125,7 @@ static void initTable(VBOXHGCMSVCFNTABLE *pTable, VBOXHGCMSVCHELPERS *pHelpers)
     pTable->cbSize               = sizeof (VBOXHGCMSVCFNTABLE);
     pTable->u32Version           = VBOX_HGCM_SVC_VERSION;
     pHelpers->pfnCallComplete    = callComplete;
+    pHelpers->pfnIsCallRestored  = isCallRestored;
     pHelpers->pfnStamRegisterV   = stamRegisterV;
     pHelpers->pfnStamDeregisterV = stamDeregisterV;
     pHelpers->pfnInfoRegister    = infoRegister;
@@ -1718,6 +1726,130 @@ void testLockFileSimple(RTTEST hTest)
 *   Main code                                                                                                                    *
 *********************************************************************************************************************************/
 
+/** What a call handle of the test below says while its call is pending. */
+#define TST_SHFL_WAIT_PENDING   INT32_C(0x00badbad)
+
+/**
+ * More waits for a change of the mappings, one after the other, than can be
+ * pending at one time (64).  Each is ended before the next one is made, the
+ * first lot by a cancel and the second by a change of the mappings, so the
+ * service has to take every one of them.
+ */
+static void testWaitForMappingsChangesMany(RTTEST hTest)
+{
+    VBOXHGCMSVCFNTABLE          svcTable;
+    VBOXHGCMSVCHELPERS          svcHelpers;
+    VBOXHGCMSVCPARM             aWaitParms[SHFL_CPARMS_WAIT_FOR_MAPPINGS_CHANGES];
+    VBOXHGCMSVCPARM             aParms[RT_MAX(SHFL_CPARMS_ADD_MAPPING, SHFL_CPARMS_REMOVE_MAPPING)];
+    VBOXHGCMCALLHANDLE_TYPEDEF  waitHandle = { VINF_SUCCESS };
+    VBOXHGCMCALLHANDLE_TYPEDEF  callHandle = { VINF_SUCCESS };
+    union TESTSHFLSTRING        FolderName;
+    union TESTSHFLSTRING        Mapping;
+    union TESTSHFLSTRING        AutoMountPoint;
+    SHFLROOT                    Root;
+    uint32_t                    uVersion;
+    unsigned                    i;
+    bool                        fOtherMapped = false;
+    int                         rc;
+
+    RTTestSub(hTest, "Many waits for changes of the mappings in a row");
+    Root = initWithWritableMapping(hTest, &svcTable, &svcHelpers, "/test/mapping", "testname");
+
+    /* A wait with a version which is not the current one comes back at once
+       and tells the current one. */
+    HGCMSvcSetU32(&aWaitParms[0], UINT32_C(0xfeedface));
+    waitHandle.rc = TST_SHFL_WAIT_PENDING;
+    svcTable.pfnCall(svcTable.pvService, &waitHandle, 0, svcTable.pvService, SHFL_FN_WAIT_FOR_MAPPINGS_CHANGES,
+                     SHFL_CPARMS_WAIT_FOR_MAPPINGS_CHANGES, aWaitParms, 0);
+    RTTEST_CHECK_RC(hTest, waitHandle.rc, VINF_SUCCESS);
+    uVersion = aWaitParms[0].u.uint32;
+
+    /* Waits which are ended by a cancel. */
+    for (i = 0; i < 80; i++)
+    {
+        HGCMSvcSetU32(&aWaitParms[0], uVersion);
+        waitHandle.rc = TST_SHFL_WAIT_PENDING;
+        svcTable.pfnCall(svcTable.pvService, &waitHandle, 0, svcTable.pvService, SHFL_FN_WAIT_FOR_MAPPINGS_CHANGES,
+                         SHFL_CPARMS_WAIT_FOR_MAPPINGS_CHANGES, aWaitParms, 0);
+        if (waitHandle.rc != TST_SHFL_WAIT_PENDING)
+        {
+            RTTestFailed(hTest, "wait %u of those ended by a cancel is not pending: %Rrc\n", i, waitHandle.rc);
+            break;
+        }
+
+        callHandle.rc = TST_SHFL_WAIT_PENDING;
+        svcTable.pfnCall(svcTable.pvService, &callHandle, 0, svcTable.pvService, SHFL_FN_CANCEL_MAPPINGS_CHANGES_WAITS,
+                         SHFL_CPARMS_CANCEL_MAPPINGS_CHANGES_WAITS, aParms, 0);
+        RTTEST_CHECK_RC_BREAK(hTest, callHandle.rc, VINF_SUCCESS);
+        RTTEST_CHECK_RC_BREAK(hTest, waitHandle.rc, VERR_CANCELLED);
+
+        /* The cancel makes the next wait of the client come back at once as well. */
+        HGCMSvcSetU32(&aWaitParms[0], uVersion);
+        waitHandle.rc = TST_SHFL_WAIT_PENDING;
+        svcTable.pfnCall(svcTable.pvService, &waitHandle, 0, svcTable.pvService, SHFL_FN_WAIT_FOR_MAPPINGS_CHANGES,
+                         SHFL_CPARMS_WAIT_FOR_MAPPINGS_CHANGES, aWaitParms, 0);
+        RTTEST_CHECK_RC_BREAK(hTest, waitHandle.rc, VERR_CANCELLED);
+    }
+
+    /* Waits which are ended by a change: a second mapping is added and removed in turn. */
+    fillTestShflString(&FolderName, "/test/other");
+    fillTestShflString(&Mapping, "othername");
+    fillTestShflString(&AutoMountPoint, "");
+    for (i = 0; i < 80; i++)
+    {
+        HGCMSvcSetU32(&aWaitParms[0], uVersion);
+        waitHandle.rc = TST_SHFL_WAIT_PENDING;
+        svcTable.pfnCall(svcTable.pvService, &waitHandle, 0, svcTable.pvService, SHFL_FN_WAIT_FOR_MAPPINGS_CHANGES,
+                         SHFL_CPARMS_WAIT_FOR_MAPPINGS_CHANGES, aWaitParms, 0);
+        if (waitHandle.rc != TST_SHFL_WAIT_PENDING)
+        {
+            RTTestFailed(hTest, "wait %u of those ended by a change is not pending: %Rrc\n", i, waitHandle.rc);
+            break;
+        }
+
+        if (!(i & 1))
+        {
+            HGCMSvcSetPv(&aParms[0], &FolderName, RT_UOFFSETOF(SHFLSTRING, String) + FolderName.string.u16Size);
+            HGCMSvcSetPv(&aParms[1], &Mapping, RT_UOFFSETOF(SHFLSTRING, String) + Mapping.string.u16Size);
+            HGCMSvcSetU32(&aParms[2], SHFL_ADD_MAPPING_F_WRITABLE);
+            HGCMSvcSetPv(&aParms[3], &AutoMountPoint, SHFLSTRING_HEADER_SIZE + AutoMountPoint.string.u16Size);
+            HGCMSvcSetU32(&aParms[4], SymlinkPolicy_AllowedToAnyTarget);
+            rc = svcTable.pfnHostCall(svcTable.pvService, SHFL_FN_ADD_MAPPING, SHFL_CPARMS_ADD_MAPPING, aParms);
+        }
+        else
+        {
+            HGCMSvcSetPv(&aParms[0], &Mapping, RT_UOFFSETOF(SHFLSTRING, String) + Mapping.string.u16Size);
+            rc = svcTable.pfnHostCall(svcTable.pvService, SHFL_FN_REMOVE_MAPPING, SHFL_CPARMS_REMOVE_MAPPING, aParms);
+        }
+        RTTEST_CHECK_RC_OK_BREAK(hTest, rc);
+        fOtherMapped = !(i & 1);
+        if (waitHandle.rc == TST_SHFL_WAIT_PENDING)
+        {
+            RTTestFailed(hTest, "wait %u is still pending after a mapping was %s\n", i, !(i & 1) ? "added" : "removed");
+            break;
+        }
+        /* The wait which was woken tells the version the mappings have now. */
+        uVersion = aWaitParms[0].u.uint32;
+    }
+
+    /* Nothing of this function may stay with the service: a wait which a
+       failure above has left pending is ended here. */
+    svcTable.pfnCall(svcTable.pvService, &callHandle, 0, svcTable.pvService, SHFL_FN_CANCEL_MAPPINGS_CHANGES_WAITS,
+                     SHFL_CPARMS_CANCEL_MAPPINGS_CHANGES_WAITS, aParms, 0);
+    if (fOtherMapped)
+    {
+        HGCMSvcSetPv(&aParms[0], &Mapping, RT_UOFFSETOF(SHFLSTRING, String) + Mapping.string.u16Size);
+        svcTable.pfnHostCall(svcTable.pvService, SHFL_FN_REMOVE_MAPPING, SHFL_CPARMS_REMOVE_MAPPING, aParms);
+    }
+
+    unmapAndRemoveMapping(hTest, &svcTable, Root, "testname");
+    rc = svcTable.pfnDisconnect(NULL, 0, svcTable.pvService);
+    AssertReleaseRC(rc);
+    rc = svcTable.pfnUnload(NULL);
+    AssertReleaseRC(rc);
+    RTTestGuardedFree(hTest, svcTable.pvService);
+}
+
 static void testAPI(RTTEST hTest)
 {
     testMappingsQuery(hTest);
@@ -1739,6 +1871,7 @@ static void testAPI(RTTEST hTest)
     testSymlink(hTest);
     testMappingsAdd(hTest);
     testMappingsRemove(hTest);
+    testWaitForMappingsChangesMany(hTest);
     /* testSetStatusLed(hTest); */
 }
 

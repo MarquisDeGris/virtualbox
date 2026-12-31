@@ -1009,6 +1009,7 @@ int vbsfMappingsCancelChangesWaits(PSHFLCLIENTDATA pClient)
         if (pCur->pClient == pClient)
         {
             RTListNodeRemove(&pCur->ListEntry);
+            g_cMappingChangeWaiters -= 1;
             pCur->pParm->u.uint32 = uCurVersion;
             g_pHelpers->pfnCallComplete(pCur->hCall, VERR_CANCELLED);
             RTMemFree(pCur);
@@ -1033,6 +1034,7 @@ static void vbsfMappingsWakeupAllWaiters(void)
     RTListForEachSafe(&g_MappingsChangeWaiters, pCur, pNext, SHFLMAPPINGSWAIT, ListEntry)
     {
         RTListNodeRemove(&pCur->ListEntry);
+        g_cMappingChangeWaiters -= 1;
         pCur->pParm->u.uint32 = uCurVersion;
         g_pHelpers->pfnCallComplete(pCur->hCall, VERR_CANCELLED);
         RTMemFree(pCur);

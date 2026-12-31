@@ -195,6 +195,13 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Shared Folders: Fixed the host refusing the wait of the Guest
+          Additions for shared folder changes after about 64 such changes,
+          guest reboots or restarts of the Guest Additions service of a
+          running VM, which made the guest ask the host once a second</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
