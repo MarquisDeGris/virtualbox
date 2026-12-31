@@ -205,9 +205,14 @@ Rules for adding a changelog entry to make them look more uniform:
       <listitem>
         <para>AHCI: Fixed the commands READ LOG EXT, READ NATIVE MAX ADDRESS
           and STANDBY IMMEDIATE completing with the command code as their
-          status, after which a guest could reset the SATA link, and the
-          status at the end of IDENTIFY DEVICE and READ LOG EXT being zero
-          for the driver of a guest (github:gh-1075)</para>
+          status, after which a guest could reset the SATA link
+          (github:gh-1075)</para>
+      </listitem>
+
+      <listitem>
+        <para>AHCI: Fixed the PIO setup FIS of IDENTIFY DEVICE, IDENTIFY
+          PACKET DEVICE and READ LOG EXT not naming the status at the end
+          of the transfer</para>
       </listitem>
 
       <listitem>

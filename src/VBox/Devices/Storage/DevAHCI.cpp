@@ -4034,7 +4034,8 @@ static PDMMEDIAEXIOREQTYPE ahciProcessCmd(PPDMDEVINS pDevIns, PAHCI pThis, PAHCI
                 }
                 else
                 {
-                    uint32_t const uLbaMax = (uint32_t)RT_MIN(pAhciPort->cTotalSectors, RT_BIT_64(28)) - 1;
+                    /* As many sectors as IDENTIFY DEVICE names in its words 60 and 61. */
+                    uint32_t const uLbaMax = (uint32_t)RT_MIN(pAhciPort->cTotalSectors, RT_BIT_64(28) - 1) - 1;
                     pAhciReq->cmdFis[AHCI_CMDFIS_SECTN]    = (uint8_t)uLbaMax;
                     pAhciReq->cmdFis[AHCI_CMDFIS_CYLL]     = (uint8_t)(uLbaMax >> 8);
                     pAhciReq->cmdFis[AHCI_CMDFIS_CYLH]     = (uint8_t)(uLbaMax >> 16);
@@ -4258,7 +4259,7 @@ static PDMMEDIAEXIOREQTYPE ahciProcessCmd(PPDMDEVINS pDevIns, PAHCI pThis, PAHCI
                    command code as the status (0x2f: error, data request, device fault). */
                 ahciReqSetStatus(pAhciReq, 0, ATA_STAT_READY | ATA_STAT_SEEK);
             }
-            else /* More than the one sector there is of any log (a count of 0 stands for 65536). */
+            else /* No sector at all (a count of 0), or more than the one sector there is of any log. */
                 ahciReqSetStatus(pAhciReq, ABRT_ERR, ATA_STAT_READY | ATA_STAT_ERR);
 
             break;
