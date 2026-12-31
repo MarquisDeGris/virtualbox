@@ -108,6 +108,9 @@ struct NvramStore::Data
 #ifdef VBOX_COM_INPROC
           , cRefs(0)
           , fSsmSaved(false)
+#else
+          , fContentModified(false)
+          , hVfsVarStoreWritable(NIL_RTVFS)
 #endif
 #ifdef VBOX_WITH_FULL_VM_ENCRYPTION
           , mpKeyStore(NULL)
@@ -129,6 +132,18 @@ struct NvramStore::Data
     ComObjPtr<NvramStore>              pPeer;
     /** The UEFI variable store. */
     const ComObjPtr<UefiVariableStore> pUefiVarStore;
+    /** Whether the content was made or taken for writing by way of this
+     * object since it was last written to the file.  Only then does saving
+     * the settings write the file: what this object holds was read once, or
+     * made, and can be older than the file, which the VM process writes and
+     * so does every other object of the same machine (the machine, a session
+     * machine). */
+    bool                               fContentModified;
+    /** The UEFI variable store which is handed out for writing, NIL_RTVFS
+     * when there is none.  What was changed in it gets to the content when
+     * it is given back.  No reference is held for this, the value is only
+     * compared with the one which is given back. */
+    RTVFS                              hVfsVarStoreWritable;
 #endif
 
 #ifdef VBOX_WITH_FULL_VM_ENCRYPTION
@@ -523,6 +538,7 @@ HRESULT NvramStore::initUefiVariableStore(ULONG aSize)
         else
             return setError(E_FAIL, tr("Failed to initialize the UEFI variable store (%Rrc)"), vrc);
 
+        m->fContentModified = true;
         m->pParent->i_setModified(Machine::IsModified_NvramStore);
     }
 
@@ -1290,6 +1306,12 @@ int NvramStore::i_saveStore(void)
                 vrc = i_saveStoreAsTar(strPath.c_str());
         }
         /* else: No NVRAM content to store so we are done here. */
+
+#ifndef VBOX_COM_INPROC
+        /* What was changed by way of this object is in the file now. */
+        if (RT_SUCCESS(vrc))
+            m->fContentModified = false;
+#endif
     }
 
     return vrc;
@@ -1397,7 +1419,11 @@ HRESULT NvramStore::i_retainUefiVarStore(PRTVFS phVfs, bool fReadonly)
         {
             *phVfs = hVfsEfiVarStore;
             if (!fReadonly)
+            {
+                m->fContentModified = true;
+                m->hVfsVarStoreWritable = hVfsEfiVarStore;
                 m->pParent->i_setModified(Machine::IsModified_NvramStore);
+            }
         }
         else
             hrc = setError(E_FAIL, tr("Opening the UEFI variable store failed (%Rrc)"), vrc);
@@ -1411,7 +1437,34 @@ HRESULT NvramStore::i_retainUefiVarStore(PRTVFS phVfs, bool fReadonly)
 
 HRESULT NvramStore::i_releaseUefiVarStore(RTVFS hVfs)
 {
+    /*
+     * The store can be given back after this object was uninitialized (the
+     * session was closed meanwhile): its data is gone then and there is
+     * nothing to mark any more.
+     */
+    AutoCaller autoCaller(this);
+    if (!autoCaller.isOk())
+    {
+        RTVfsRelease(hVfs);
+        return S_OK;
+    }
+
+    AutoWriteLock wlock(this COMMA_LOCKVAL_SRC_POS);
+
     RTVfsRelease(hVfs);
+
+    /*
+     * A variable store which was taken for writing puts what was changed into
+     * the content only now, so the content is marked here once more: if the
+     * settings were saved since the store was taken, that has written the
+     * content of before and has taken the mark back.
+     */
+    if (   hVfs != NIL_RTVFS
+        && hVfs == m->hVfsVarStoreWritable)
+    {
+        m->hVfsVarStoreWritable = NIL_RTVFS;
+        m->fContentModified = true;
+    }
     return S_OK;
 }
 
@@ -1471,9 +1524,19 @@ HRESULT NvramStore::i_saveSettings(settings::NvramSettings &data)
     data.strKeyStore  = m->bd->strKeyStore;
 #endif
 
-    int vrc = i_saveStore();
-    if (RT_FAILURE(vrc))
-        return setError(E_FAIL, tr("Failed to save the NVRAM content to disk (%Rrc)"), vrc);
+    /*
+     * The file is written only when the content was made or taken for writing
+     * by way of this object.  Without that the copy which this object once
+     * read, to tell whether Secure Boot is on for example, went over the file
+     * with every save of the settings, also when the VM process or a session
+     * had written a newer content since.
+     */
+    if (m->fContentModified)
+    {
+        int vrc = i_saveStore();
+        if (RT_FAILURE(vrc))
+            return setError(E_FAIL, tr("Failed to save the NVRAM content to disk (%Rrc)"), vrc);
+    }
 
     return S_OK;
 }
