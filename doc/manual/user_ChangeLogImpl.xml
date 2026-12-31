@@ -183,6 +183,12 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>NVMe: Fixed Linux guests refusing the second and any further
+          NVMe controller of a VM by giving each of them a default serial
+          number of its own (github:gh-828)</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 

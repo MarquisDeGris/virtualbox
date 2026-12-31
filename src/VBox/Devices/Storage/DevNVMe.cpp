@@ -7224,8 +7224,20 @@ static DECLCALLBACK(int) nvmeR3Construct(PPDMDEVINS pDevIns, int iInstance, PCFG
         return PDMDEV_SET_ERROR(pDevIns, rc,
                                 N_("NVMe configuration error: failed to read \"CompletionQueuesWaitersMax\" as integer"));
 
+    /*
+     * A guest tells one controller from another by the serial number: each is
+     * a subsystem of its own for it, and Linux refuses a second controller
+     * with the serial number, the model and the controller ID of the first
+     * ("Duplicate cntlid").  So the default has the instance in it for the
+     * controllers after the first one, which keeps the default it always had.
+     */
+    char szSerialNumberDef[NVME_SERIAL_NUMBER_LENGTH + 1];
+    if (iInstance == 0)
+        RTStrCopy(szSerialNumberDef, sizeof(szSerialNumberDef), NVME_SERIAL_NUMBER_DEF);
+    else
+        RTStrPrintf(szSerialNumberDef, sizeof(szSerialNumberDef), "%s-%u", NVME_SERIAL_NUMBER_DEF, (unsigned)iInstance);
     rc = pHlp->pfnCFGMQueryStringDef(pCfg, "SerialNumber", pThis->szSerialNumber, sizeof(pThis->szSerialNumber),
-                              NVME_SERIAL_NUMBER_DEF);
+                              szSerialNumberDef);
     if (RT_FAILURE(rc))
     {
         if (rc == VERR_CFGM_NOT_ENOUGH_SPACE)
