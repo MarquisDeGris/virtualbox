@@ -162,6 +162,14 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Main: Fixed the NVRAM file of a VM with EFI being overwritten
+          with an older copy which the API server still held, for example
+          when a snapshot was taken, restored or deleted while the VirtualBox
+          Manager was open, which lost the boot entries the guest had written
+          (github:gh-832, github:gh-981)</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
