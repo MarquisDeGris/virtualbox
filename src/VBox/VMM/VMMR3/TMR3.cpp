@@ -465,6 +465,7 @@ VMM_INT_DECL(int) TMR3Init(PVM pVM)
                 || pVM->tm.s.enmTSCMode == TMTSCMODE_VIRT_TSC_EMULATED)
             && pVM->tm.s.cTSCTicksPerSecond >= _4G)
         {
+            uint64_t const cTSCTicksPerSecondWanted = pVM->tm.s.cTSCTicksPerSecond;
             pVM->tm.s.cTSCTicksPerSecond = _4G - 1; /* (A limitation of our math code) */
             pVM->tm.s.enmTSCMode = TMTSCMODE_VIRT_TSC_EMULATED;
             /* The guest is told this frequency, so its TSC must not become the
@@ -474,8 +475,8 @@ VMM_INT_DECL(int) TMR3Init(PVM pVM)
                the ticks of the host with the frequency it was told here. */
             if (pVM->tm.s.fTSCModeSwitchAllowed)
             {
-                LogRel(("TM: The TSC of the host (%'RU64 Hz) is too fast for the guest to be given, no switch of the TSC mode later on.\n",
-                        pVM->tm.s.cTSCTicksPerSecondHost));
+                LogRel(("TM: The TSC frequency for the guest (%'RU64 Hz) was limited to %'RU64 Hz, no switch of the TSC mode later on.\n",
+                        cTSCTicksPerSecondWanted, pVM->tm.s.cTSCTicksPerSecond));
                 pVM->tm.s.fTSCModeSwitchAllowed = false;
             }
         }

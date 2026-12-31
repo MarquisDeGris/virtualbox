@@ -179,7 +179,8 @@ Rules for adding a changelog entry to make them look more uniform:
       <listitem>
         <para>VMM: Fixed the clock of a guest which uses a paravirtualized
           clock (KVM or Hyper-V interface) running too fast on a host whose
-          TSC frequency is 4 GHz or more (github:gh-1074)</para>
+          TSC frequency is 2^32 Hz (about 4.3 GHz) or more
+          (github:gh-1074)</para>
       </listitem>
 
       <listitem>
