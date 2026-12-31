@@ -94,10 +94,14 @@ typedef DRVTPMEMU *PDRVTPMEMU;
 /** The special no current locality selected value. */
 #define TPM_NO_LOCALITY_SELECTED    0xff
 
-/** The name the permanent state of a TPM 1.2 is kept under while the VM has another TPM. */
-#define DRVTPMEMU_PERM_STATE_ASIDE_1_2  TPM_PERMANENT_ALL_NAME "-tpm-1.2"
-/** The name the permanent state of a TPM 2.0 is kept under while the VM has another TPM. */
-#define DRVTPMEMU_PERM_STATE_ASIDE_2_0  TPM_PERMANENT_ALL_NAME "-tpm-2.0"
+/** The name the permanent state of a TPM 1.2 is kept under while the VM has another TPM.
+ * Letters and digits only: the NVRAM store takes no other name when it loads
+ * its file (NvramStore::i_loadStoreFromTar), a VM with such an entry would not
+ * start any more. */
+#define DRVTPMEMU_PERM_STATE_ASIDE_1_2  TPM_PERMANENT_ALL_NAME "tpm12"
+/** The name the permanent state of a TPM 2.0 is kept under while the VM has another TPM.
+ * Letters and digits only, see above. */
+#define DRVTPMEMU_PERM_STATE_ASIDE_2_0  TPM_PERMANENT_ALL_NAME "tpm20"
 
 
 /*********************************************************************************************************************************
@@ -457,6 +461,8 @@ static int drvTpmEmuTpmsStateRead(PDRVTPMEMU pThis, const char *pszName, void **
         *pcbState = (size_t)cbState;
         return VINF_SUCCESS;
     }
+    /* A read which failed half way may have left a part of the state there. */
+    RTMemWipeThoroughly(pvState, (size_t)cbState, 1 /*cMinPasses*/);
     RTMemFree(pvState);
     return rc;
 }
@@ -479,6 +485,9 @@ static void drvTpmEmuTpmsPermStateForThisVersion(PDRVTPMEMU pThis)
     PPDMIVFSCONNECTOR const pDrvVfs      = pThis->pDrvVfs;
     const char * const      pszNamespace = pThis->pDrvIns->pReg->szName;
     uint32_t const          iInstance    = pThis->pDrvIns->iInstance;
+    /* The name a state of the TPM version of this VM is put aside under. */
+    const char * const      pszNameAside = pThis->enmVersion == TPMVERSION_1_2
+                                         ? DRVTPMEMU_PERM_STATE_ASIDE_1_2 : DRVTPMEMU_PERM_STATE_ASIDE_2_0;
     void                   *pvState      = NULL;
     size_t                  cbState      = 0;
 
@@ -492,6 +501,16 @@ static void drvTpmEmuTpmsPermStateForThisVersion(PDRVTPMEMU pThis)
             /* The state to start with, or one which libtpms is to judge. */
             RTMemWipeThoroughly(pvState, cbState, 1 /*cMinPasses*/);
             RTMemFree(pvState);
+
+            /* A state of this version which lies aside next to the one to
+               start with is not taken back: the one under the name of libtpms
+               is the one which was in use last.  The log says so, as nothing
+               else shows that it is there. */
+            uint64_t cbAside = 0;
+            if (   enmVersionState == pThis->enmVersion
+                && RT_SUCCESS(pDrvVfs->pfnQuerySize(pDrvVfs, pszNamespace, pszNameAside, &cbAside)))
+                LogRel(("DrvTpmEmuTpms#%u: A permanent state of this TPM version lies aside as '%s' next to the one in use, it is left there\n",
+                        iInstance, pszNameAside));
             return;
         }
 
@@ -512,28 +531,36 @@ static void drvTpmEmuTpmsPermStateForThisVersion(PDRVTPMEMU pThis)
                 iInstance, enmVersionState == TPMVERSION_1_2 ? "1.2" : "2.0", pszNameAsideOther));
     }
     else if (rc != VERR_NOT_FOUND)
+    {
+        /* libtpms gets what is there and tells what it makes of it. */
+        LogRel(("DrvTpmEmuTpms#%u: Reading the permanent state to tell its TPM version failed with %Rrc\n", iInstance, rc));
         return;
+    }
 
     /*
      * There is no permanent state (any more): take back what was put aside for
      * this version, if anything.
      */
-    const char * const pszNameAside = pThis->enmVersion == TPMVERSION_1_2
-                                    ? DRVTPMEMU_PERM_STATE_ASIDE_1_2 : DRVTPMEMU_PERM_STATE_ASIDE_2_0;
     rc = drvTpmEmuTpmsStateRead(pThis, pszNameAside, &pvState, &cbState);
     if (RT_SUCCESS(rc))
     {
         rc = pDrvVfs->pfnWriteAll(pDrvVfs, pszNamespace, TPM_PERMANENT_ALL_NAME, pvState, cbState);
-        if (RT_SUCCESS(rc))
-            rc = pDrvVfs->pfnDelete(pDrvVfs, pszNamespace, pszNameAside);
         RTMemWipeThoroughly(pvState, cbState, 1 /*cMinPasses*/);
         RTMemFree(pvState);
         if (RT_SUCCESS(rc))
+        {
             LogRel(("DrvTpmEmuTpms#%u: Took back the permanent state which was put aside as '%s'\n", iInstance, pszNameAside));
+            rc = pDrvVfs->pfnDelete(pDrvVfs, pszNamespace, pszNameAside);
+            if (RT_FAILURE(rc))
+                LogRel(("DrvTpmEmuTpms#%u: Removing '%s' after it was taken back failed with %Rrc\n", iInstance, pszNameAside, rc));
+        }
         else
-            LogRel(("DrvTpmEmuTpms#%u: Taking back the permanent state which was put aside as '%s' failed with %Rrc\n",
+            LogRel(("DrvTpmEmuTpms#%u: Taking back the permanent state which was put aside as '%s' failed with %Rrc, the TPM starts as a new one\n",
                     iInstance, pszNameAside, rc));
     }
+    else if (rc != VERR_NOT_FOUND)
+        LogRel(("DrvTpmEmuTpms#%u: Reading the permanent state which was put aside as '%s' failed with %Rrc, the TPM starts as a new one\n",
+                iInstance, pszNameAside, rc));
 }
 
 

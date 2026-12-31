@@ -218,7 +218,8 @@ Rules for adding a changelog entry to make them look more uniform:
       <listitem>
         <para>TPM: Fixed the TPM of a VM not starting after the TPM type of
           the VM was changed between 1.2 and 2.0: the state of the TPM the VM
-          had is put aside and taken back when the VM gets that type again</para>
+          had is put aside and taken back when the VM gets that type again
+          (github:gh-1110)</para>
       </listitem>
 
       <listitem>
