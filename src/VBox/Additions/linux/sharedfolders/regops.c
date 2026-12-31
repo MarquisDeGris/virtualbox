@@ -1770,6 +1770,23 @@ static ssize_t vbsf_reg_read(struct file *file, char /*__user*/ *buf, size_t siz
 
 #endif /* < 5.10.0 */
 
+#if RTLNX_VER_MIN(7,5,0)
+/**
+ * find_lock_page() is gone with 7.5: the folio at the index is looked up and
+ * locked, and its page for the index is what the caller goes on with.  The
+ * lock and the reference are given back by way of that page as before.
+ */
+DECLINLINE(struct page *) vbsf_find_lock_page(struct address_space *mapping, pgoff_t idxPage)
+{
+    struct folio *pFolio = filemap_lock_folio(mapping, idxPage);
+    if (IS_ERR(pFolio))
+        return NULL;
+    return folio_file_page(pFolio, idxPage);
+}
+#else
+# define vbsf_find_lock_page(a_pMapping, a_idxPage) find_lock_page(a_pMapping, a_idxPage)
+#endif
+
 /**
  * Helper the synchronizes the page cache content with something we just wrote
  * to the host.
@@ -1792,7 +1809,7 @@ static void vbsf_reg_write_sync_page_cache(struct address_space *mapping, loff_t
             size_t const  offDstPage = offFile & PAGE_OFFSET_MASK;
             size_t const  cbToCopy   = RT_MIN(PAGE_SIZE - offDstPage, cbRange);
             pgoff_t const idxPage    = offFile >> PAGE_SHIFT;
-            struct page  *pDstPage   = find_lock_page(mapping, idxPage);
+            struct page  *pDstPage   = vbsf_find_lock_page(mapping, idxPage);
             if (pDstPage) {
                 if (   pDstPage->mapping == mapping /* ignore if re-purposed (paranoia) */
                     && VBOX_PAGE_INDEX(pDstPage) == idxPage

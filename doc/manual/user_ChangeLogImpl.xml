@@ -118,6 +118,11 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Linux Host and Guest: Made the kernel modules build with
+          Linux 7.5 as it is at the end of its merge window</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
