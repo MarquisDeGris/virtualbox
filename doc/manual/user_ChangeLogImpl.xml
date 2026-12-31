@@ -118,6 +118,13 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Linux Host: Fixed copying a part of a file between two different
+          offsets reading at the offset of the target and writing at the
+          offset of the source, which a Linux guest got to with
+          copy_file_range() in a shared folder</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
