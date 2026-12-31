@@ -129,7 +129,7 @@ case "$kind" in
         dnf -y -q install make gcc elfutils-libelf-devel "$@" > /out/install.log 2>&1
         ;;
     zypper)
-        zypper -n -q install make gcc libelf-devel "$@" > /out/install.log 2>&1
+        zypper -n -q install make gcc gawk libelf-devel "$@" > /out/install.log 2>&1
         ;;
     *)
         echo "unknown kind $kind" > /out/install.log; false
