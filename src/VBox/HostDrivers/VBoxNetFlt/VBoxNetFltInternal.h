@@ -192,6 +192,10 @@ typedef struct VBOXNETFLTINS
             bool volatile fRegistered;
             /** Whether our packet handler is installed. */
             bool volatile fPacketHandler;
+            /** Whether we've asked the interface for all multicast frames, which
+             * is what an instance does that is not to set promiscuous mode
+             * (fDisablePromiscuous).  Changed with the RTNL lock held only. */
+            bool volatile fAllMultiSet;
             /** The MAC address of the interface. */
             RTMAC MacAddr;
             struct notifier_block Notifier; /* netdevice */

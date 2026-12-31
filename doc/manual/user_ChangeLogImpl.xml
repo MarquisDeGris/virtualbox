@@ -132,6 +132,13 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>Linux Host: Fixed a guest on a bridge to a wireless interface
+          not getting the multicast frames for groups which only the guest
+          had joined, which for example broke IPv6 neighbor discovery for
+          the addresses of the guest (github:gh-966)</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
