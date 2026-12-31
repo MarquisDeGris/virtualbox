@@ -189,6 +189,12 @@ Rules for adding a changelog entry to make them look more uniform:
       </listitem>
 
       <listitem>
+        <para>VMM: Fixed a Guru Meditation (VERR_VMM_RING0_ASSERTION in the
+          shadow page pool) of VMs with much memory on AMD hosts with nested
+          paging and large pages (github:gh-1076)</para>
+      </listitem>
+
+      <listitem>
         <para>placeholder</para>
       </listitem>
 
