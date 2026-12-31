@@ -1955,10 +1955,43 @@ static int vboxNetFltLinuxAttachToInterface(PVBOXNETFLTINS pThis, struct net_dev
 }
 
 
+/**
+ * Asks the host interface for all multicast frames, or gives that up again.
+ *
+ * This is what an instance does which is not to set promiscuous mode
+ * (fDisablePromiscuous: the guests share the MAC address of a wireless
+ * interface).  The receive filter of the interface has the multicast groups of
+ * the host in it and no others, so a frame for a group which only a guest has
+ * joined can be dropped by the interface before it gets here.  A neighbour
+ * solicitation for an IPv6 address of a guest is such a frame: it goes to a
+ * group made from that address.
+ *
+ * @param   pThis       The instance.
+ * @param   pDev        The host interface.
+ * @param   fEnable     Whether to ask for the frames or to give them up.
+ *
+ * @note    The caller owns the RTNL lock.
+ */
+static void vboxNetFltLinuxSetAllMulti(PVBOXNETFLTINS pThis, struct net_device *pDev, bool fEnable)
+{
+    if (ASMAtomicUoReadBool(&pThis->u.s.fAllMultiSet) != fEnable)
+    {
+        dev_set_allmulti(pDev, fEnable ? 1 : -1);
+        ASMAtomicWriteBool(&pThis->u.s.fAllMultiSet, fEnable);
+        Log(("vboxNetFltLinuxSetAllMulti: %s all multicast frames on %s\n",
+             fEnable ? "asked for" : "gave up", pThis->szName));
+    }
+}
+
 static int vboxNetFltLinuxUnregisterDevice(PVBOXNETFLTINS pThis, struct net_device *pDev)
 {
     bool fRegistered;
     Assert(!pThis->fDisconnectedFromHost);
+
+    /* What was asked of this interface is given back before it goes (an
+       interface which is down can go without the event for that); the next
+       one is asked anew.  The kernel has got hold of the lock already. */
+    vboxNetFltLinuxSetAllMulti(pThis, pDev, false);
 
 #ifdef VBOXNETFLT_WITH_HOST2WIRE_FILTER
     vboxNetFltLinuxUnhookDev(pThis, pDev);
@@ -2001,6 +2034,15 @@ static int vboxNetFltLinuxUnregisterDevice(PVBOXNETFLTINS pThis, struct net_devi
 
 static int vboxNetFltLinuxDeviceIsUp(PVBOXNETFLTINS pThis, struct net_device *pDev)
 {
+    /* No promiscuous mode for this instance, all multicast frames instead.
+       The kernel has got hold of the lock already here as well. */
+    if (pThis->fDisablePromiscuous)
+    {
+        if (pThis->enmTrunkState == INTNETTRUNKIFSTATE_ACTIVE)
+            vboxNetFltLinuxSetAllMulti(pThis, pDev, true);
+        return NOTIFY_OK;
+    }
+
     /* Check if we are not suspended and promiscuous mode has not been set. */
     if (   pThis->enmTrunkState == INTNETTRUNKIFSTATE_ACTIVE
         && !ASMAtomicUoReadBool(&pThis->u.s.fPromiscuousSet))
@@ -2017,6 +2059,10 @@ static int vboxNetFltLinuxDeviceIsUp(PVBOXNETFLTINS pThis, struct net_device *pD
 
 static int vboxNetFltLinuxDeviceGoingDown(PVBOXNETFLTINS pThis, struct net_device *pDev)
 {
+    /* Give up all multicast frames if we have asked for them (the kernel has
+       got hold of the lock already). */
+    vboxNetFltLinuxSetAllMulti(pThis, pDev, false);
+
     /* Undo promiscuous mode if we has set it. */
     if (ASMAtomicUoReadBool(&pThis->u.s.fPromiscuousSet))
     {
@@ -2419,7 +2465,19 @@ void vboxNetFltPortOsSetActive(PVBOXNETFLTINS pThis, bool fActive)
              pThis, pThis->szName, fActive, pThis->fDisablePromiscuous));
 
     if (pThis->fDisablePromiscuous)
+    {
+        /* No promiscuous mode for this instance, but it needs the multicast
+           frames for its guests, see vboxNetFltLinuxSetAllMulti.  The
+           interface of the instance and the mark change under this lock. */
+        rtnl_lock();
+        pDev = vboxNetFltLinuxRetainNetDev(pThis);
+        if (pDev)
+            vboxNetFltLinuxSetAllMulti(pThis, pDev, fActive);
+        vboxNetFltLinuxReleaseNetDev(pThis, pDev);
+        rtnl_unlock();
+        IPRT_LINUX_RESTORE_EFL_AC();
         return;
+    }
 
     pDev = vboxNetFltLinuxRetainNetDev(pThis);
     if (pDev)
@@ -2637,6 +2695,7 @@ int  vboxNetFltOsPreInitInstance(PVBOXNETFLTINS pThis)
     ASMAtomicUoWriteNullPtr(&pThis->u.s.pDev);
     pThis->u.s.fRegistered     = false;
     pThis->u.s.fPromiscuousSet = false;
+    pThis->u.s.fAllMultiSet    = false;
     pThis->u.s.fPacketHandler  = false;
     memset(&pThis->u.s.PacketType, 0, sizeof(pThis->u.s.PacketType));
 #ifdef VBOXNETFLT_LINUX_NAMESPACE_SUPPORT
