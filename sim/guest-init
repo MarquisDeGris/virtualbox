@@ -175,7 +175,7 @@ ga_try
 # words about a command which failed and about a reset of the link follow.
 # It says nothing of a failed command which a program sent this way, and
 # nothing of the reset it does after one, so a reset is counted by the line
-# about the link which is up after it.
+# about the link which is up after it, or down.
 ata_try()
 {
     grep -q -w 'simata=1' /proc/cmdline || return 0
@@ -192,10 +192,15 @@ ata_try()
         return 0
     fi
     # What the kernel has told of before the commands does not count.
-    atar=$(dmesg | grep -c -E 'ata[0-9]+: SATA link up')
+    atar=$(dmesg | grep -c -E 'ata[0-9]+: SATA link (up|down)')
     ataf=$(dmesg | grep -c -E 'ata[0-9.]+: failed command: ')
     /ga/ga-helper ata /dev/sda 2>&1 | awk '{ print substr($0, 1, 300) }' | while read -r l; do say "$l"; done
-    atar=$(( $(dmesg | grep -c -E 'ata[0-9]+: SATA link up') - atar ))
+    # A second drive, where the VM has one: a drive of more than 2^28 sectors,
+    # for the addresses which do not fit into 28 bits.
+    if [ -b /dev/sdb ]; then
+        /ga/ga-helper ata /dev/sdb big- 2>&1 | awk '{ print substr($0, 1, 300) }' | while read -r l; do say "$l"; done
+    fi
+    atar=$(( $(dmesg | grep -c -E 'ata[0-9]+: SATA link (up|down)') - atar ))
     ataf=$(( $(dmesg | grep -c -E 'ata[0-9.]+: failed command: ') - ataf ))
     say "ATA KERNEL resets=$atar failed=$ataf"
     dmesg | grep -E 'ata[0-9.]+: (exception|failed command|cmd |res |status: |error: |hard resetting|soft resetting|SATA link|configured for|limiting|disable)' \

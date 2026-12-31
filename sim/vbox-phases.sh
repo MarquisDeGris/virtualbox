@@ -4774,14 +4774,17 @@ tpm_log()
     grep -a -i -E 'tpm' "$VMDIR/Logs/VBox.log" 2> /dev/null | tail -n 12 | awk '{ print "    | " substr($0, 1, 220) }'
 }
 
-tpm_rounds() # <2.0|1.2, as VBoxManage takes it> <2|1, as the guest tells it>
+tpm_rounds() # <2.0|1.2, as VBoxManage takes it> <2|1, as the guest tells it> [<words for the end of the names of the stages> <the same for the names of the logs>]
 {
-    local type=$1 major=$2 l l2 l3 pcr0 pcr16 want ans what
+    local type=$1 major=$2 sfx=${3:-} lsfx=${4:-} l l2 l3 pcr0 pcr16 want ans what
+    TPM_FOUND=no
+    TPM_KNOWN_DEFECT=no
+    TPM_PUT_ASIDE=no
     if ! run modifyvm "$VM" --tpm-type "$type"; then
-        stage "a VM gets a TPM $type" FAILED "VBoxManage refuses it"
+        stage "a VM gets a TPM $type$sfx" FAILED "VBoxManage refuses it"
         return 1
     fi
-    if ! boot "a VM with a TPM $type boots the guest"; then
+    if ! boot "a VM with a TPM $type boots the guest$sfx"; then
         tpm_log
         return 1
     fi
@@ -4790,20 +4793,27 @@ tpm_rounds() # <2.0|1.2, as VBoxManage takes it> <2|1, as the guest tells it>
     serial_show 'GUEST: (k: .*(tpm|TPM|TCPA)|TPM )' 8
     l=$(tpm_line boot)
     if [ "$(tpm_field "$l" version)" != "$major" ]; then
-        if    [ "$TPM_HAD_OTHER" = yes ] && [ "$TPM_TYPE_CHANGE_FIXED" != yes ] \
-           && grep -a -q 'Failed to initialize TPM emulation' "$VMDIR/Logs/VBox.log" 2> /dev/null; then
-            stage "the guest finds the TPM $type of the VM" skipped "a tree with the TPM driver of upstream: the state of the TPM which the VM had before is still there, and the library does not start with it"
+        # The defect which is known: the library was given the state which
+        # the store has under its one name, and could not start with it.
+        if    [ "$TPM_HAD_OTHER" = yes ] && [ "$TPM_TYPE_CHANGE_FIXED" != yes ] && [ "$type" = 2.0 ] \
+           && grep -a -q "NvramStore: Loading 'TpmEmuTpms/permall' from archive" "$VMDIR/Logs/VBox.log" 2> /dev/null \
+           && grep -a -q 'Failed to initialize TPM emulation with 0x101' "$VMDIR/Logs/VBox.log" 2> /dev/null; then
+            TPM_KNOWN_DEFECT=yes
+            stage "the guest finds the TPM $type of the VM$sfx" skipped "a tree with the TPM driver of upstream: the state of the TPM which the VM had before is still there, and the library does not start with it"
         else
-            stage "the guest finds the TPM $type of the VM" FAILED "${l:-the guest tells of no TPM}"
+            stage "the guest finds the TPM $type of the VM$sfx" FAILED "${l:-the guest tells of no TPM}"
         fi
         tpm_log
+        keep_logs "-$major$lsfx-notfound"
         return 1
     fi
-    stage "the guest finds the TPM $type of the VM" ok
+    stage "the guest finds the TPM $type of the VM$sfx" ok
+    TPM_FOUND=yes
     if [ "$TPM_HAD_OTHER" = yes ] && [ "$TPM_TYPE_CHANGE_FIXED" = yes ]; then
-        what="the state of the TPM which the VM had before is put aside at the start"
+        what="the state of the TPM which the VM had before is put aside at the start$sfx"
         if grep -a -q 'DrvTpmEmuTpms#0: The permanent state found is the one of a TPM .*, put aside as' "$VMDIR/Logs/VBox.log" 2> /dev/null; then
             stage "$what" ok
+            TPM_PUT_ASIDE=yes
         else
             stage "$what" FAILED "the log of the VM has no line of it"
             tpm_log
@@ -4813,13 +4823,13 @@ tpm_rounds() # <2.0|1.2, as VBoxManage takes it> <2|1, as the guest tells it>
     pcr16=$(tpm_field "$l" pcr16)
     want=$(tpm_field "$l" want16)
     ans=$(tpm_field "$l" answer)
-    what="the firmware of the VM has measured into the TPM $type"
+    what="the firmware of the VM has measured into the TPM $type$sfx"
     case "$pcr0" in
         ''|none) stage "$what" skipped "the guest cannot read PCR 0" ;;
         *[!0]*)  stage "$what" ok ;;
         *)       stage "$what" skipped "PCR 0 is zero" ;;
     esac
-    what="a PCR of the TPM $type which the guest extends has the value which follows from that"
+    what="a PCR of the TPM $type which the guest extends has the value which follows from that$sfx"
     if [ -n "$want" ] && [ "$want" != none ] && [ "$pcr16" = "$want" ]; then
         stage "$what" ok
     else
@@ -4830,14 +4840,14 @@ tpm_rounds() # <2.0|1.2, as VBoxManage takes it> <2|1, as the guest tells it>
     # packs for that.
     VBM_TIMEOUT=300 run controlvm "$VM" savestate
     if [ $? -ne 0 ] || ! wait_state saved 60; then
-        stage "the state of a VM with a TPM $type is saved" FAILED "the VM is in state '$(vmstate)'"
+        stage "the state of a VM with a TPM $type is saved$sfx" FAILED "the VM is in state '$(vmstate)'"
         diag
         tpm_log
         return 1
     fi
-    stage "the state of a VM with a TPM $type is saved" ok
-    keep_logs "-$major-saved"
-    what="the saved state is loaded and the TPM $type has the PCR values it had"
+    stage "the state of a VM with a TPM $type is saved$sfx" ok
+    keep_logs "-$major$lsfx-saved"
+    what="the saved state is loaded and the TPM $type has the PCR values it had$sfx"
     if ! start_vm; then
         stage "$what" FAILED "the VM does not start"
         diag
@@ -4861,11 +4871,11 @@ tpm_rounds() # <2.0|1.2, as VBoxManage takes it> <2|1, as the guest tells it>
         stage "$what" FAILED "PCR 0 and 16 before: $pcr0 $pcr16, after: $(tpm_field "$l2" pcr0) $(tpm_field "$l2" pcr16)"
         tpm_log
     fi
-    keep_logs "-$major-loaded"
+    keep_logs "-$major$lsfx-loaded"
 
     # A second start: the library unpacks what it has kept for good.
     power_off
-    what="at a second start the guest finds the TPM $type again and extends a PCR as before"
+    what="at a second start the guest finds the TPM $type again and extends a PCR as before$sfx"
     if ! start_vm || ! wait_serial "$ALIVE_RE" "$BOOT_WAIT" 1; then
         stage "$what" FAILED "the VM does not start or the guest does not come up"
         diag
@@ -4883,16 +4893,34 @@ tpm_rounds() # <2.0|1.2, as VBoxManage takes it> <2|1, as the guest tells it>
         stage "$what" FAILED "${l3:-the guest tells of no TPM}"
         tpm_log
     fi
-    keep_logs "-$major"
+    keep_logs "-$major$lsfx"
+}
+
+# A TPM 1.2 by a short checksum of the value which is made when the TPM is
+# made new (tpmProof: 20 bytes behind the two tags its permanent state begins
+# with); "none" when the NVRAM file of the VM has no state of a TPM 1.2 under
+# the name of the library.  Only for a VM which is off.
+tpm12_id()
+{
+    local s
+    s=$(tar -xOf "$(nvram_file)" TpmEmuTpms/permall 2> /dev/null | od -A n -t x1 -N 24 | tr -d ' \n')
+    case "$s" in
+        00010022????????????????????????????????????????) echo "$s" | sha256sum | awk '{ print substr($1, 1, 16) }' ;;
+        *) echo none ;;
+    esac
 }
 
 # Back to the TPM which the VM had first.  Its state was put aside when the VM
 # was started with the other one, and is taken back at this start.
-tpm_back()
+tpm_back() # <what tpm12_id told after the round with the TPM 1.2>
 {
-    local l what="the VM gets back the TPM 1.2 which it had before the TPM 2.0"
+    local l id what="the VM gets back the TPM 1.2 which it had before the TPM 2.0"
     if [ "$TPM_TYPE_CHANGE_FIXED" != yes ]; then
         stage "$what" skipped "a tree with the TPM driver of upstream"
+        return 0
+    fi
+    if [ "$TPM_PUT_ASIDE" != yes ]; then
+        stage "$what" skipped "the state of the TPM 1.2 was not put aside in the round before, so there is none to take back"
         return 0
     fi
     if ! run modifyvm "$VM" --tpm-type 1.2; then
@@ -4909,6 +4937,8 @@ tpm_back()
     if [ "$(tpm_field "$l" version)" != 1 ]; then
         stage "$what" FAILED "${l:-the guest tells of no TPM}"
         tpm_log
+        keep_logs "-1-back"
+        return 1
     elif grep -a -q 'DrvTpmEmuTpms#0: Took back the permanent state which was put aside as' "$VMDIR/Logs/VBox.log" 2> /dev/null; then
         stage "$what" ok
     else
@@ -4916,6 +4946,40 @@ tpm_back()
         tpm_log
     fi
     keep_logs "-1-back"
+
+    # The file which this run leaves has the state of the TPM 2.0 lying
+    # aside.  The VM has to start with it: run 505 had a tree whose names for
+    # such a state the NVRAM store did not load again.
+    power_off
+    what="the VM starts again with the state of the TPM 2.0 lying aside in its NVRAM file"
+    if ! start_vm || ! wait_serial "$ALIVE_RE" "$BOOT_WAIT" 1; then
+        stage "$what" FAILED "the VM does not start or the guest does not come up"
+        diag
+        tpm_log
+        keep_logs "-1-back-again"
+        return 1
+    fi
+    l=$(tpm_line boot)
+    if [ "$(tpm_field "$l" version)" = 1 ]; then
+        stage "$what" ok
+    else
+        stage "$what" FAILED "${l:-the guest tells of no TPM}"
+        tpm_log
+    fi
+    keep_logs "-1-back-again"
+
+    # The same TPM, and not only one which works: by the value which is made
+    # when a TPM 1.2 is made new.
+    power_off
+    id=$(tpm12_id)
+    what="the TPM 1.2 which the VM has again is the one it had before, by the proof value in its state"
+    if [ -z "${1:-}" ] || [ "$1" = none ] || [ "$id" = none ]; then
+        stage "$what" skipped "the NVRAM file of the VM shows no such state: ${1:-none} after the first round, $id now"
+    elif [ "$id" = "$1" ]; then
+        stage "$what" ok
+    else
+        stage "$what" FAILED "another TPM: $1 after the first round, $id now"
+    fi
 }
 
 # TPM 1.2 first, in a VM which never had a TPM (report 1070 of upstream is a
@@ -4925,26 +4989,65 @@ tpm_back()
 # start with the state of the other one: with the TPM driver of upstream the
 # VM has a TPM which answers nothing but errors after its type was changed.
 # A tree with the change for it is told by its source
-# (SIM_TPM_TYPE_CHANGE_FIXED); a tree without it has this told and not counted.
+# (SIM_TPM_TYPE_CHANGE_FIXED); a tree without it has this told and not
+# counted, and gets its round with the TPM 2.0 once more in a VM without the
+# state of the other TPM, so that a TPM 2.0 is looked at there as well.  On a
+# tree with the change the state of the TPM 1.2 is put aside and taken back:
+# the VM has to start again with a state lying aside in its NVRAM file, and
+# the TPM 1.2 it has in the end has to be the one it had, by its bytes.
 TPM_TYPE_CHANGE_FIXED=${SIM_TPM_TYPE_CHANGE_FIXED:-no}
 TPM_HAD_OTHER=no
+# What a round tells the phase: the guest found its TPM; the round ended at
+# the defect which is known; the state of the other TPM was put aside.
+TPM_FOUND=no
+TPM_KNOWN_DEFECT=no
+TPM_PUT_ASIDE=no
 phase_tpm()
 {
+    local f had=no id1 keep=$SIM_WORK/tpm-before.nvram after=$SIM_WORK/tpm-after.nvram
     PHASE=tpm
     reset_vm
+    # The NVRAM file of the VM as it is before the phase, to be put back at
+    # the end: a tree whose TPM code leaves a file which the VM cannot load
+    # (run 505 had one) must not take the phases after this one with it.
+    f=$(nvram_file)
+    [ -e "$f" ] && cp -f "$f" "$keep" && had=yes
     TPM_HAD_OTHER=no
     tpm_rounds 1.2 1
     end_phase
     reset_vm
-    TPM_HAD_OTHER=yes
+    id1=$(tpm12_id)
+    echo "    the TPM 1.2 of the VM, by a checksum of the proof value in its state: $id1"
+    # The VM has the state of a TPM 1.2 only when its guest found one.
+    TPM_HAD_OTHER=$TPM_FOUND
     tpm_rounds 2.0 2
     end_phase
     reset_vm
-    tpm_back
+    if [ "$TPM_KNOWN_DEFECT" = yes ]; then
+        # A tree without the change for the type: the round ended where the
+        # guest found no TPM, and nothing has looked at a TPM 2.0.  Once more
+        # in a VM which has no state of a TPM.
+        svc_end
+        [ -e "$f" ] && mv -f "$f" "$SIM_WORK/tpm-12.nvram"
+        echo "    the NVRAM file of the VM is moved away, for a TPM 2.0 in a VM without the state of a TPM 1.2"
+        TPM_HAD_OTHER=no
+        tpm_rounds 2.0 2 " (once more, in a VM without the state of the TPM 1.2)" -alone
+        end_phase
+        reset_vm
+        TPM_PUT_ASIDE=no
+    fi
+    tpm_back "$id1"
     end_phase
     reset_vm
     TPM_HAD_OTHER=no
     run modifyvm "$VM" --tpm-type none
+    # A new API server for what follows, so that none has a copy of the file
+    # which goes away here.
+    svc_end
+    [ -e "$f" ] && mv -f "$f" "$after"
+    [ "$had" = yes ] && cp -f "$keep" "$f"
+    echo "    the NVRAM file of the VM is as it was before the phase again (had one: $had)"
+    return 0
 }
 
 
@@ -5262,13 +5365,16 @@ phase_ga()
 # does not fail, the driver of the guest takes the status from the PIO setup
 # FIS (the status at the end of the transfer), which the controller of
 # upstream leaves at zero: IDENTIFY DEVICE comes back with the status 0x00
-# there, which is told as well.  A tree with the change for both is told by
-# its source (SIM_AHCI_STATUS_FIXED); a tree without it shows what the report
-# says, which is told and not counted.  The kernel of the guest says nothing
-# of a failed command which a program sent this way, so the resets of the
-# link are counted by its lines about a link which is up.  Asked for by name
-# (SIM_PARTS has "ahci").
+# there, which is told as well.  The two changes are told by the source of
+# the tree, each for itself: the status of the three commands
+# (SIM_AHCI_STATUS_FIXED) and the status in the PIO setup FIS
+# (SIM_AHCI_ESTATUS_FIXED); a tree may have the first without the second.  A
+# tree without them shows what the report says, which is told and not
+# counted.  The kernel of the guest says nothing of a failed command which a
+# program sent this way, so the resets of the link are counted by its lines
+# about a link which is up or down.  Asked for by name (SIM_PARTS has "ahci").
 AHCI_STATUS_FIXED=${SIM_AHCI_STATUS_FIXED:-no}
+AHCI_ESTATUS_FIXED=${SIM_AHCI_ESTATUS_FIXED:-no}
 
 ahci_field() # <line> <name>
 {
@@ -5282,26 +5388,40 @@ ahci_line() # <name of the command>
 
 # A command which has to come back with the status 0x50 (ready, seek
 # complete), and with the data and the address given, where one is given.
-ahci_cmd() # <name of the command> <what> [<data>] [<address>]
+# The registers have to come in the full layout: the kernel of the guest
+# gives the short one only for a request which failed, also when the status
+# it read is 0x50.  "pio" names a command whose data comes with a PIO setup
+# FIS: the driver of the guest takes its status from there, which is zero
+# in a tree without the change for that.
+ahci_cmd() # <name of the command> <what> [<data>] [<address>] [pio]
 {
-    local l st regs data lba wantdata=${3:-} wantlba=${4:-} told
+    local l st regs data lba wantdata=${3:-} wantlba=${4:-} pio=${5:-} told
     l=$(ahci_line "$1")
     st=$(ahci_field "$l" status)
     regs=$(ahci_field "$l" registers)
     data=$(ahci_field "$l" data)
     lba=$(ahci_field "$l" lba)
     if [ -z "$l" ] || [ -z "$regs" ] || [ "$regs" = none ]; then
-        stage "$2" skipped "the guest tells no status of it: ${l:-no line of it}"
+        # Without the change a guest may get nothing it can tell; with it
+        # the command has to come back.
+        if [ "$AHCI_STATUS_FIXED" = yes ]; then
+            stage "$2" FAILED "the guest tells no status of it: ${l:-no line of it}"
+        else
+            stage "$2" skipped "the guest tells no status of it: ${l:-no line of it}"
+        fi
         return 1
     fi
-    told="status $st, error $(ahci_field "$l" error), data $data, address $lba"
-    if    [ "$st" = 0x50 ] \
+    told="registers $regs, status $st, error $(ahci_field "$l" error), data $data, address $lba"
+    if    [ "$st" = 0x50 ] && [ "$regs" = full ] \
        && { [ -z "$wantdata" ] || [ "$data" = "$wantdata" ]; } \
        && { [ -z "$wantlba" ] || [ "$lba" = "$wantlba" ]; }; then
         stage "$2" ok "$told"
         return 0
     fi
-    if [ "$AHCI_STATUS_FIXED" = yes ]; then
+    if    [ "$pio" = pio ] && [ "$AHCI_ESTATUS_FIXED" != yes ] && [ "$st" = 0x00 ] && [ "$regs" = full ] \
+       && { [ -z "$wantdata" ] || [ "$data" = "$wantdata" ]; }; then
+        stage "$2" skipped "a tree whose PIO setup FIS names no status at the end of the transfer: $told"
+    elif [ "$AHCI_STATUS_FIXED" = yes ]; then
         stage "$2" FAILED "$told"
     else
         stage "$2" skipped "a tree with the controller as upstream has it: $told"
@@ -5311,14 +5431,25 @@ ahci_cmd() # <name of the command> <what> [<data>] [<address>]
 
 phase_ahci()
 {
-    local what l n last disk="--storagectl sata --port 0 --device 0 --type hdd --medium"
+    local what l n last big biglast disk="--storagectl sata --port 0 --device 0 --type hdd --medium"
     PHASE=ahci
     reset_vm
+    big=no
     what="the guest for the commands to a SATA drive boots"
     if [ ! -s "${GUEST_RAW_ATA:-}" ]; then
         stage "$what" skipped "there is no disk for such a guest"
         end_phase
         return 0
+    fi
+    # A second drive of 160 GiB, of which next to nothing is on the disk of
+    # the runner: more than 2^28 sectors, so that the last sector has an
+    # address which does not fit into 28 bits.
+    if    run storagectl "$VM" --name sata --portcount 2 \
+       && { [ -s "$SIM_WORK/ata-big.vdi" ] || run createmedium disk --filename "$SIM_WORK/ata-big.vdi" --size 163840 --format VDI; } \
+       && run storageattach "$VM" --storagectl sata --port 1 --device 0 --type hdd --medium "$SIM_WORK/ata-big.vdi"; then
+        big=yes
+    else
+        echo "    no second drive: the stages for a drive of more than 2^28 sectors are left out"
     fi
     [ -s "$SIM_WORK/guest-ata.vdi" ] || run convertfromraw "$GUEST_RAW_ATA" "$SIM_WORK/guest-ata.vdi" --format VDI
     if ! run storageattach "$VM" $disk "$SIM_WORK/guest-ata.vdi"; then
@@ -5339,7 +5470,7 @@ phase_ahci()
             diag
         else
             stage "$what" ok
-            ahci_cmd identify "guest: IDENTIFY DEVICE ends with the status of a drive which is ready" nonzero
+            ahci_cmd identify "guest: IDENTIFY DEVICE ends with the status of a drive which is ready" nonzero "" pio
             ahci_cmd standby-immediate "guest: STANDBY IMMEDIATE completes with the status of a drive which is ready"
             n=$(serial_new | grep -a -E 'GUEST: ATA size: sectors=' | awk 'NR == 1 { print $NF }' | tr -d '\r')
             n=${n#sectors=}
@@ -5348,20 +5479,44 @@ phase_ahci()
                 ''|0|*[!0-9]*) ;;
                 *) last=$((n - 1)) ;;
             esac
-            ahci_cmd read-native-max-ext "guest: READ NATIVE MAX ADDRESS EXT answers with the address of the last sector of the drive" "" "$last"
-            ahci_cmd read-log-ext "guest: READ LOG EXT completes with the status of a drive which is ready and with a sector of data" zero
+            if [ -z "$last" ]; then
+                stage "guest: READ NATIVE MAX ADDRESS EXT answers with the address of the last sector of the drive" skipped "the guest does not tell the size of the drive"
+            else
+                ahci_cmd read-native-max-ext "guest: READ NATIVE MAX ADDRESS EXT answers with the address of the last sector of the drive" "" "$last"
+                ahci_cmd read-native-max "guest: READ NATIVE MAX ADDRESS, the form with 28 bits of address, answers with the address of the last sector of the drive" "" "$last"
+            fi
+            if [ "$big" = yes ]; then
+                n=$(serial_new | grep -a -E 'GUEST: ATA big-size: sectors=' | awk 'NR == 1 { print $NF }' | tr -d '\r')
+                n=${n#sectors=}
+                biglast=
+                case "$n" in
+                    ''|0|*[!0-9]*) ;;
+                    *) biglast=$((n - 1)) ;;
+                esac
+                if [ -z "$biglast" ] || [ "$biglast" -lt 268435456 ]; then
+                    stage "guest: READ NATIVE MAX ADDRESS EXT of a drive of more than 2^28 sectors answers with the address of its last sector" skipped "the guest tells no second drive of that size: ${n:-no line of it}"
+                else
+                    ahci_cmd big-read-native-max-ext "guest: READ NATIVE MAX ADDRESS EXT of a drive of more than 2^28 sectors answers with the address of its last sector" "" "$biglast"
+                    # What IDENTIFY DEVICE names as the size for such a drive
+                    # in its words 60 and 61 is 2^28 - 1 sectors.
+                    ahci_cmd big-read-native-max "guest: READ NATIVE MAX ADDRESS, the form with 28 bits of address, answers with 0x0ffffffe for a drive of more than 2^28 sectors" "" 268435454
+                fi
+            fi
+            ahci_cmd read-log-ext "guest: READ LOG EXT completes with the status of a drive which is ready and with a sector of data" zero "" pio
             l=$(ahci_line identify-after)
             what="guest: the drive answers IDENTIFY DEVICE after the three commands"
             case "$(ahci_field "$l" registers)/$(ahci_field "$l" status)/$(ahci_field "$l" data)" in
                 full/0x50/nonzero|full/0x00/nonzero) stage "$what" ok ;;
                 *) stage "$what" FAILED "${l:-no line of it}" ;;
             esac
-            what="guest: its kernel has no command to tell of as failed and resets the link of the drive for none"
+            what="guest: its kernel resets the link of the drive for none of the commands"
             l=$(serial_new | grep -a -E 'GUEST: ATA KERNEL ' | awk 'NR == 1 { print substr($0, 1, 120) }' | tr -d '\r')
             if [ "$(ahci_field "$l" resets)" = 0 ] && [ "$(ahci_field "$l" failed)" = 0 ]; then
                 stage "$what" ok
-            elif [ -z "$l" ]; then
+            elif [ -z "$l" ] && [ "$AHCI_STATUS_FIXED" != yes ]; then
                 stage "$what" skipped "no line of it"
+            elif [ -z "$l" ]; then
+                stage "$what" FAILED "no line of it: the guest did not get to the end of its commands"
             elif [ "$AHCI_STATUS_FIXED" = yes ]; then
                 stage "$what" FAILED "resets $(ahci_field "$l" resets), failed $(ahci_field "$l" failed)"
             else
@@ -5372,6 +5527,10 @@ phase_ahci()
     keep_logs -ahci
     reset_vm
     run storageattach "$VM" $disk "$SIM_WORK/guest.vdi"
+    if [ "$big" = yes ]; then
+        run storageattach "$VM" --storagectl sata --port 1 --device 0 --type hdd --medium none
+    fi
+    run storagectl "$VM" --name sata --portcount 1
     end_phase
 }
 

@@ -79,11 +79,13 @@ static int look(const char *pszDir)
  * request, the registers the drive answered with (the kernel hands them back
  * as sense data, in one of two layouts), and what is in the data.
  */
+static const char *g_pszAtaPrefix = "";
+
 static void ataCmd(int fd, const char *pszWhat, unsigned char bCmd, int fExt, unsigned char bLbaLow, int fData)
 {
     unsigned char abCdb[16], abSense[64], abData[512];
     struct sg_io_hdr Hdr;
-    unsigned i, cbSense, fRegs = 0, bStatus = 0, bError = 0, uCount = 0;
+    unsigned i, cbSense, fRegs = 0, bStatus = 0, bError = 0, uCount = 0, bDevice = 0;
     unsigned long long uLba = 0;
     const char *pszData = "none";
 
@@ -109,7 +111,7 @@ static void ataCmd(int fd, const char *pszWhat, unsigned char bCmd, int fExt, un
     Hdr.timeout         = 30000;                        /* ms */
     if (ioctl(fd, SG_IO, &Hdr) != 0)
     {
-        printf("ATA %s: SG_IO: %s\n", pszWhat, strerror(errno));
+        printf("ATA %s%s: SG_IO: %s\n", g_pszAtaPrefix, pszWhat, strerror(errno));
         return;
     }
     cbSense = Hdr.sb_len_wr <= sizeof(abSense) ? Hdr.sb_len_wr : sizeof(abSense);
@@ -129,6 +131,7 @@ static void ataCmd(int fd, const char *pszWhat, unsigned char bCmd, int fExt, un
                 uLba    = pb[7] | (unsigned long long)pb[9] << 8 | (unsigned long long)pb[11] << 16
                         | (unsigned long long)pb[6] << 24 | (unsigned long long)pb[8] << 32
                         | (unsigned long long)pb[10] << 40;
+                bDevice = pb[12];
                 bStatus = pb[13];
                 fRegs   = 1;
                 break;
@@ -141,10 +144,14 @@ static void ataCmd(int fd, const char *pszWhat, unsigned char bCmd, int fExt, un
         /* Sense data of fixed layout: no upper halves of the registers in it. */
         bError  = abSense[3];
         bStatus = abSense[4];
+        bDevice = abSense[5];
         uCount  = abSense[6];
         uLba    = abSense[9] | (unsigned long long)abSense[10] << 8 | (unsigned long long)abSense[11] << 16;
         fRegs   = 2;
     }
+    /* A command with 28 bits of address has the bits 27:24 in the device register. */
+    if (fRegs && !fExt)
+        uLba |= (unsigned long long)(bDevice & 0x0f) << 24;
     if (fData)
     {
         unsigned cZero = 0, cFill = 0;
@@ -155,8 +162,8 @@ static void ataCmd(int fd, const char *pszWhat, unsigned char bCmd, int fExt, un
         }
         pszData = cFill == sizeof(abData) ? "untouched" : cZero == sizeof(abData) ? "zero" : "nonzero";
     }
-    printf("ATA %s: sg=0x%02x host=0x%x driver=0x%x resid=%d registers=%s status=0x%02x error=0x%02x count=%u lba=%llu data=%s sense=",
-           pszWhat, Hdr.status, Hdr.host_status, Hdr.driver_status, Hdr.resid,
+    printf("ATA %s%s: sg=0x%02x host=0x%x driver=0x%x resid=%d registers=%s status=0x%02x error=0x%02x count=%u lba=%llu data=%s sense=",
+           g_pszAtaPrefix, pszWhat, Hdr.status, Hdr.host_status, Hdr.driver_status, Hdr.resid,
            fRegs == 1 ? "full" : fRegs == 2 ? "short" : "none", bStatus, bError, uCount, uLba, pszData);
     for (i = 0; i < cbSense && i < 22; i++)
         printf("%02x", abSense[i]);
@@ -234,7 +241,7 @@ int main(int argc, char **argv)
         printf("copied %lld bytes\n", cbDone);
         return 0;
     }
-    if (argc == 3 && !strcmp(argv[1], "ata"))
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "ata"))
     {
         unsigned long long cb = 0;
         int fd = open(argv[2], O_RDWR | O_CLOEXEC);
@@ -243,14 +250,18 @@ int main(int argc, char **argv)
             printf("ATA open %s: %s\n", argv[2], strerror(errno));
             return 2;
         }
+        /* A second drive gets a prefix for the names in its lines. */
+        if (argc == 4)
+            g_pszAtaPrefix = argv[3];
         if (ioctl(fd, BLKGETSIZE64, &cb) != 0)
             cb = 0;
-        printf("ATA size: sectors=%llu\n", cb / 512);
+        printf("ATA %ssize: sectors=%llu\n", g_pszAtaPrefix, cb / 512);
         /* The first and the last one are the check on the check: a command
            every drive answers, before and after the three looked at. */
         ataCmd(fd, "identify",            0xec, 0, 0,    1);
         ataCmd(fd, "standby-immediate",   0xe0, 0, 0,    0);
         ataCmd(fd, "read-native-max-ext", 0x27, 1, 0,    0);
+        ataCmd(fd, "read-native-max",     0xf8, 0, 0,    0);
         ataCmd(fd, "read-log-ext",        0x2f, 1, 0x04, 1);
         ataCmd(fd, "identify-after",      0xec, 0, 0,    1);
         close(fd);
@@ -258,6 +269,6 @@ int main(int argc, char **argv)
     }
     printf("usage: ga-helper ns <directory> | load <module file> <seconds>\n"
            "       | copy <source> <target> <offset in source> <offset in target> <bytes>\n"
-           "       | ata <drive>\n");
+           "       | ata <drive> [<prefix for the names>]\n");
     return 1;
 }
