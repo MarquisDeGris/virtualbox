@@ -4010,7 +4010,38 @@ static PDMMEDIAEXIOREQTYPE ahciProcessCmd(PPDMDEVINS pDevIns, PAHCI pThis, PAHCI
         }
         case ATA_READ_NATIVE_MAX_ADDRESS_EXT:
         case ATA_READ_NATIVE_MAX_ADDRESS:
-                break;
+        {
+            /* The address of the last sector, in the registers of the answer
+               (as the IDE device does it).  This case set no status at all:
+               the guest got the bytes of its own FIS back, with the command
+               code where the status is. */
+            if (pAhciPortR3->pDrvMedia && !pAhciPort->fATAPI && pAhciPort->cTotalSectors > 0)
+            {
+                if (pCmdFis[AHCI_CMDFIS_CMD] == ATA_READ_NATIVE_MAX_ADDRESS_EXT)
+                {
+                    uint64_t const uLbaMax = pAhciPort->cTotalSectors - 1;
+                    pAhciReq->cmdFis[AHCI_CMDFIS_SECTN]    = (uint8_t)uLbaMax;
+                    pAhciReq->cmdFis[AHCI_CMDFIS_CYLL]     = (uint8_t)(uLbaMax >> 8);
+                    pAhciReq->cmdFis[AHCI_CMDFIS_CYLH]     = (uint8_t)(uLbaMax >> 16);
+                    pAhciReq->cmdFis[AHCI_CMDFIS_SECTNEXP] = (uint8_t)(uLbaMax >> 24);
+                    pAhciReq->cmdFis[AHCI_CMDFIS_CYLLEXP]  = (uint8_t)(uLbaMax >> 32);
+                    pAhciReq->cmdFis[AHCI_CMDFIS_CYLHEXP]  = (uint8_t)(uLbaMax >> 40);
+                }
+                else
+                {
+                    uint32_t const uLbaMax = (uint32_t)RT_MIN(pAhciPort->cTotalSectors, RT_BIT_64(28)) - 1;
+                    pAhciReq->cmdFis[AHCI_CMDFIS_SECTN]    = (uint8_t)uLbaMax;
+                    pAhciReq->cmdFis[AHCI_CMDFIS_CYLL]     = (uint8_t)(uLbaMax >> 8);
+                    pAhciReq->cmdFis[AHCI_CMDFIS_CYLH]     = (uint8_t)(uLbaMax >> 16);
+                    pAhciReq->cmdFis[AHCI_CMDFIS_HEAD]     = (pAhciReq->cmdFis[AHCI_CMDFIS_HEAD] & 0xf0)
+                                                           | (uint8_t)((uLbaMax >> 24) & 0x0f);
+                }
+                ahciReqSetStatus(pAhciReq, 0, ATA_STAT_READY | ATA_STAT_SEEK);
+            }
+            else
+                ahciReqSetStatus(pAhciReq, ABRT_ERR, ATA_STAT_READY | ATA_STAT_ERR);
+            break;
+        }
         case ATA_SET_FEATURES:
         {
             switch (pCmdFis[AHCI_CMDFIS_FET])
@@ -4099,8 +4130,9 @@ static PDMMEDIAEXIOREQTYPE ahciProcessCmd(PPDMDEVINS pDevIns, PAHCI pThis, PAHCI
                 ahciReqSetStatus(pAhciReq, 0, ATA_STAT_READY | ATA_STAT_SEEK);
             }
             break;
-        case ATA_STANDBY_IMMEDIATE:
-            break; /* Do nothing. */
+        case ATA_STANDBY_IMMEDIATE: /* Nothing to do, but the guest needs a status. */
+            ahciReqSetStatus(pAhciReq, 0, ATA_STAT_READY | ATA_STAT_SEEK);
+            break;
         case ATA_CHECK_POWER_MODE:
             pAhciReq->cmdFis[AHCI_CMDFIS_SECTC] = 0xff; /* drive active or idle */
             RT_FALL_THRU();
@@ -4162,7 +4194,7 @@ static PDMMEDIAEXIOREQTYPE ahciProcessCmd(PPDMDEVINS pDevIns, PAHCI pThis, PAHCI
 
             memset(aBuf, 0, sizeof(aBuf));
 
-            if (offLogRead + cbLogRead <= sizeof(aBuf))
+            if (cbLogRead > 0 && offLogRead + cbLogRead <= sizeof(aBuf))
             {
                 switch (iPage)
                 {
@@ -4215,7 +4247,14 @@ static PDMMEDIAEXIOREQTYPE ahciProcessCmd(PPDMDEVINS pDevIns, PAHCI pThis, PAHCI
 
                 pAhciReq->fFlags |= AHCI_REQ_PIO_DATA;
                 pAhciReq->cbTransfer = cbCopied;
+                /* The status has to be set here: this request has no I/O type, and
+                   the completion sets a status of its own for those with one only.
+                   Without it the guest got the bytes of its own FIS back, the
+                   command code as the status (0x2f: error, data request, device fault). */
+                ahciReqSetStatus(pAhciReq, 0, ATA_STAT_READY | ATA_STAT_SEEK);
             }
+            else /* More than the one sector there is of any log (a count of 0 stands for 65536). */
+                ahciReqSetStatus(pAhciReq, ABRT_ERR, ATA_STAT_READY | ATA_STAT_ERR);
 
             break;
         }
