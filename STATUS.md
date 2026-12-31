@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-22
+Updated: 2026-12-31
 
 ## Where things are
 
@@ -5637,6 +5637,8 @@ is for VMs without a card of their own.
 | 930 (a bug report of another reporter, with pull request 931 of the same person) | the instruction emulator computes a wrong address for RIP-relative operands of ADCX/ADOX and of the VEX instructions with an immediate byte, and VPEXTRB/W/D/Q store to a wrong address | The pull request is open with upstream. Its two commits are merged into `scratch/main-next` as they are (2026-12-25), after a check of mine over the files: with it each of the 44 address calculations of the VEX map 3 file passes one immediate byte and fetches that byte after the calculation, those of ADCX and ADOX pass none, and the same check shows nothing in the files for the 0F, 0F 3A, VEX map 1 and VEX map 2 opcodes of the development branch (the file of the one-byte opcodes has immediates of other sizes, which the check does not know). Its tests are for the validation kit, which is not built here |
 | 940 (a bug report of another reporter, with the cause and a change in it) | Linux guests with a kernel from 6.6 on sometimes stall at boot ("rcu_preempt detected expedited stalls") | `rtR0MemObjLinuxVirtToPage()` of the runtime for Linux kernel modules read a page table entry with `__pte_map()` and gave it back with `pte_unmap()`, which unlocks RCU from 6.6 on (and in the newer kernels of RHEL 9) while `__pte_map()` locks nothing: every call left its caller with one unlock too many. `vboxguest` gets there when it is loaded, `vboxsf` for every page of some requests. The change of the report is taken: `pte_offset_kernel()` and no unmap (`fix/linux-r0-virt-to-page-rcu` @ `752755fd`, two commits, merge request [#23](https://github.com/MarquisDeGris/virtualbox/pull/23); merged into `scratch/kmod-next` and `scratch/main-next`). Checked in the page table header of the kernel (6.4, 6.5, 6.6, 6.12) and by a second reader, whose corrections are the second commit (6.6 and not 6.5; what the module hands to the host when it is loaded is a constant of the module, not a buffer on the stack). On upstream's code run 6 of the kernel module workflow shows the sign the report names: `vboxguest.ko` asks the kernel for `__rcu_read_unlock` and not for `__rcu_read_lock`, on three kernels. The branch itself is not built yet and not run in a guest; the simulation has a phase for the modules in a guest from `meta` @ `30d8796` on (`ga`, not run yet). Nothing told in the report before that |
 | none (seen on 2026-12-25 by the second reader of another change, in the shared folder driver for Linux guests) | when the guest cannot make an inode for a file the host says exists, the file is told to be missing instead of the lookup failing for want of memory, and the path made for it is never freed | `vbsf_inode_lookup()` tested the status of the request to the host, a success at that point, where the result of `vbsf_create_inode()` was meant. One line: the test is for the inode (`fix/vboxsf-lookup-inode-check` @ `413b0276`, merge request [#24](https://github.com/MarquisDeGris/virtualbox/pull/24), merged into `scratch/kmod-next`). Read; not built yet, and not something a run shows (the guest has to run out of memory), so no report with upstream |
+| 832, 981 (bug reports of two other reporters, neither with an answer) | after a snapshot of a VM with EFI was taken, restored or deleted, the boot entries which the guest had written are gone, or the VM has the NVRAM of another snapshot | The API server wrote an old copy of the NVRAM over the file: every `NvramStore` object of it reads the file once and writes its copy back with every save of the settings of the machine. Merge request [#25](https://github.com/MarquisDeGris/virtualbox/pull/25) since 2026-12-31 (branch `fix/nvram-old-copy-of-the-api-server`, one commit on `main`, `ba9f4917`): the file is written only after the content was changed by way of the object. Read twice by a second reader. The phase `nvrestore` of the simulation is for it. See "Reports 832 and 981" below |
+| none (seen on 2026-12-25 by the reader of the shared folders service; no report in the tracker names the function or the system call) | on a Linux host a part of a file copied between two different offsets is read at the offset of the target and written at the offset of the source; a Linux guest gets there with `copy_file_range()` on two files of a shared folder and is told that the copy went well | `RTFileCopyPartEx()` in `src/VBox/Runtime/r3/linux/RTFileCopyPartEx-linux.cpp` made the offset for the target from the one of the source and the other way round (lines 157 and 158; the assertions after the system call and the generic fallback have it right). With two equal offsets, which the copy of a whole file uses, nothing shows. The same lines are in the 7.1 and 7.2 branches. Merge request [#26](https://github.com/MarquisDeGris/virtualbox/pull/26) since 2026-12-31 (branch `fix/iprt-linux-copy-part-offsets`, one commit on `main`, `7ee632d8`: the two lines and a line of the change log). The phase `ga` of the simulation gets a step for it: the guest copies the second of three blocks of one file to the first block of another one, and the phase looks at the target from outside the VM. Not built and not run yet; a report to upstream follows when a run on the code of upstream shows it |
 
 The tracker also has 20 open bugs about 3D. Nearly all need a graphics
 card and a certain host to be seen, which the runners do not have.
@@ -6607,43 +6609,113 @@ x2APIC on and off to begin with, and a tree which claims the change and
 does not have it). The lines for use do not get the change this way, as a
 merge would bring `main` along; that is decided after the run.
 
-**Reports 832 and 981** (nothing built or run; the phase is on `meta`
-since `cb0ddae`). Two reports of upstream's tracker, for 7.2.16 and
-7.1.12, neither with an answer: after a snapshot of a VM with EFI the
-boot entries which the guest had written are gone. Read in the source of
-`main` on 2026-12-24, in `src/VBox/Main/src-all/NvramStoreImpl.cpp`: the
-VM process holds the content of the NVRAM in memory and writes the
-`.nvram` file when the last driver instance of the store is destructed,
-unless the content counts as saved. `NvramStore::i_SsmSaveExec()` sets
-that mark (`fSsmSaved`, line 1730) at every save of the state, nothing
-takes it back, and `i_drvDestruct()` (lines 1880 to 1900) leaves the file
-alone then. A snapshot of a running VM saves the state and the VM runs
-on (`SSMAFTER_CONTINUE`, `VMR3.cpp` line 1781, `ConsoleImpl.cpp` line
-7581), so what the firmware and the guest write to the NVRAM in that run
-of the VM, before the snapshot and after it, is not in the file after
-the power off. That fits what report 832 says; no run has shown it yet.
-A second thing was read in the same file and is not shown either: the
-API server keeps what it once read of an NVRAM file
-(`getUefiVariableStore`, which `showvminfo` asks for) and writes it back
-with every save of the settings of the VM (`i_saveSettings()`, lines
-1461 to 1479, and `i_saveStore()`, 1208 to 1296). With the commands of
-VBoxManage that rewrites what is there; whether a front end can get an
-older copy written over a newer file was not found out, and nothing is
-changed for it.
-What is done here: the simulation has a phase for it, asked for by name
-(`nvsnap`). Its VM has EFI. The phase gives the VM an empty variable
-store (`modifynvram inituefivarstore`), boots the guest, powers the VM
-off and looks whether the file has changed: once plainly, which tells
-whether the firmware writes anything at all on that machine, and once
-with `snapshot take --live` in between. A tree with the code of
-upstream, told by its source, shows what the report says, which is told
-and not counted; a tree which has the change and leaves the file as it
-was fails. The script was gone through on 2026-12-24 with stand-ins for
-VirtualBox, in four cases. A change for the code is written and was read
-by a second reader, whose points are taken in. It is not on the fork and
-stays local until 2027-01-18 (Decisions). Next: one run with the parts
-`runner,nvsnap` on the code of upstream, and when it shows what the
-report says, a comment on report 832 with the cause.
+**Reports 832 and 981** (a second cause found on 2026-12-25, by reading;
+a change for it is written; nothing built or run yet). Two reports of
+upstream's tracker, for 7.2.16 and 7.1.12, neither with an answer: after
+a snapshot of a VM with EFI the boot entries which the guest had written
+are gone, and going back to the newest of several snapshots leaves the VM
+with the NVRAM of an older one, while the copy next to the snapshot is
+right.
+Read in the source of `main` on 2026-12-24, in
+`src/VBox/Main/src-all/NvramStoreImpl.cpp`: the VM process holds the
+content of the NVRAM in memory and writes the `.nvram` file when the last
+driver instance of the store is destructed, unless the content counts as
+saved. `NvramStore::i_SsmSaveExec()` sets that mark (`fSsmSaved`, line
+1730) at every save of the state, nothing takes it back, and
+`i_drvDestruct()` (lines 1880 to 1900) leaves the file alone then. A
+snapshot of a running VM saves the state and the VM runs on
+(`SSMAFTER_CONTINUE`, `VMR3.cpp` line 1781, `ConsoleImpl.cpp` line 7581),
+so what the firmware and the guest write to the NVRAM in that run of the
+VM, before the snapshot and after it, is not in the file after the power
+off. The simulation has the phase `nvsnap` for it; a change for the code
+is written, was read by a second reader and stays local until 2027-01-18
+(Decisions).
+Read on 2026-12-25, in the same file and in `MachineImpl.cpp`,
+`SnapshotImpl.cpp` and `VirtualBoxImpl.cpp`, and this one fits both
+reports as they are written, also for a VM which is off when the snapshot
+is taken: every `NvramStore` object of the API server has a copy of its
+own of the content (`m->mapNvram`), reads the file when it is asked for
+the UEFI variable store and has nothing yet (`getUefiVariableStore()`,
+lines 381 to 428), and never again. `NvramStore::i_saveSettings()` (1461
+to 1479) writes that copy to the file with every save of the settings of
+the machine, changed or not, and `Machine::i_saveSettings()` gets there
+with every call (`i_copyMachineDataToSettings()`, line 9880, then
+`i_saveHardware()`, line 10203). The object of the registered machine is
+asked for the state of Secure Boot by the details of the Manager
+(`UIDetailsGenerator.cpp` 366 to 381) and by the long listing of the VMs
+(`VBoxManage list vms --long`, `VBoxManageList.cpp` 2383 to 2393, which
+gets to `VBoxManageInfo.cpp` 1441 to 1447), and for a VM whose OS type
+recommends Secure Boot it has the content from the creation of the VM
+(`NvramStore::i_applyDefaults()`); it lives as long as the API server.
+`VBoxManage showvminfo` does not ask it: that command asks the machine of
+a session of its own (`VBoxManageInfo.cpp` 3327 to 3336), which is gone
+with the command.
+The file is written by others meanwhile: by the VM process at power off,
+by a session which changes variables (`VBoxManage modifynvram` takes the
+machine of its session, another object), and by the copy from the
+snapshot when the machine goes back to one (`SnapshotImpl.cpp` 2450 to
+2455). `VirtualBox::i_saveModifiedRegistries()` (`VirtualBoxImpl.cpp`
+5966 to 6019) saves the settings by way of the registered machine's
+object at the end of taking a snapshot, of going back to one and of
+deleting one (`SnapshotImpl.cpp` 2206, 2632, 3630): always after deleting
+one (the machine is marked at line 3588), and after the other two when a
+differencing image was made or deleted whose parent is registered in the
+settings file of this machine (`MediumImpl.cpp` 9102 and 5769), which is
+the usual case. The old copy goes over the file then. The copy next to a
+snapshot is made before that save, so the one of the first snapshot after
+the file was changed is right. Operations on media and some others end in
+the same call (the second reader of the change lists them; not followed
+here).
+What is done here: `fix/nvram-old-copy-of-the-api-server` @ `ba9f4917`
+(one commit on `main` @ `ef93649c`, merge request #25 of the fork since
+2026-12-31). The object
+remembers whether the content was made or taken for writing by way of it
+since it was last written (the store was made; the variable store was
+taken for writing, which all eleven changing methods of
+`UefiVariableStoreImpl.cpp` do; and once more when that store is given
+back, which is when the changes get into the content) and
+`i_saveSettings()` writes the file only then; the side of the VM process
+is not touched. Not changed: an object which has read the file goes on
+answering from its copy, so the Secure Boot line of the Manager can be an
+old one until the API server ends, and a change made by way of such an
+object starts from its copy. A second reader read the change twice, with
+the verdict "fine with remarks" both times. From the first reading came
+the mark at giving the variable store back, and the correction of the
+phase (below). From the second: giving the store back now reads the data
+of the object, which it did not before, so it registers as a caller of
+the object first and does nothing but release the store when the object
+was uninitialized meanwhile (a session closed by another client between
+taking and giving back).
+The simulation phase `nvrestore` was rewritten for it (`meta` `f7e7ce5`,
+corrected in `78b1e57`): it ends the API server, keeps the new one running
+with a client which asks it something every other second, asks it for its
+VMs once with the long listing, changes the file by a command and by a
+run of the guest with a snapshot after each, and goes back to each
+snapshot; a last stage tells whether the server was the same process all
+through. The first form of the phase asked with `showvminfo` and could
+not have shown anything; the second reader of the change found that
+before it was run. A tree with the Main of upstream is told and not
+counted, a tree with the change (told by its source) fails. Gone through
+with stand-ins for VirtualBox in three cases; not run yet. Next: the
+phase on `main` and on the tree with the change, and when the first shows
+what the reports say, a comment in both reports with the cause, the
+commands and the branch. The same lines are in the 7.1 and 7.2 branches,
+and the change to the source applies to all four product lines as it is
+(checked with `git apply` on 2026-12-31; not merged there yet). The
+change is merged onto `scratch/main-next` (`e4f32152`) for that run.
+
+**2026-12-31, after six days.** The session which does this work stood
+still from 2026-12-25, about 06:50 UTC, to 2026-12-31, 16:00 UTC (a
+limit of its use, not a decision). Upstream did not move in that time:
+`main` is at `ef93649c`, `VBox-7.2` at `2a9a6e32` and `VBox-7.1` at
+`e307f442`, as on the 25th. Its tracker went from 1072 to 1106. What
+went out on the 31st: merge requests #25 (reports 832 and 981) and #26
+(the copy of a part of a file on a Linux host), both merged onto
+`scratch/main-next` (`e4f32152`) together with the branch of merge
+request #24; a run of the simulation on the code of upstream with the
+parts `runner,nvme2,ga,nvrestore` and a build of the kernel modules of
+`scratch/kmod-next` (`47fb956c`) for fifteen kernels, whose results are
+written down where they belong when they are there.
 
 **Report 1066** (`fix/linux-uninstall-mime-umask` @ `e8afe6bb`, two
 commits on `main` @ `9bdaee97`, merge request #17; not run). A report
