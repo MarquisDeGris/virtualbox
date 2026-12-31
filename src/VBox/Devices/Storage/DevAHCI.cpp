@@ -3018,6 +3018,11 @@ static void ahciSendPioSetupFis(PPDMDEVINS pDevIns, PAHCI pThis, PAHCIPORT pAhci
         abPioSetupFis[AHCI_CMDFIS_SECTC]    = pCmdFis[AHCI_CMDFIS_SECTC];
         abPioSetupFis[AHCI_CMDFIS_SECTCEXP] = pCmdFis[AHCI_CMDFIS_SECTCEXP];
 
+        /* The status at the end of the transfer (E_Status).  The commands which
+           come here all transfer data to the guest, and for those it is what
+           the driver of a guest takes for the status of the command. */
+        abPioSetupFis[15] = pCmdFis[AHCI_CMDFIS_STS];
+
         /* Set transfer count. */
         abPioSetupFis[16] = (cbTransfer >> 8) & 0xff;
         abPioSetupFis[17] = cbTransfer & 0xff;
