@@ -168,6 +168,39 @@ ga_try()
 }
 ga_try
 
+# Commands of the ATA command set to the SATA drive of the VM, where the kernel
+# was told to try them ("simata=1", the phase "ahci" of the simulation; report
+# 1075 of upstream): /ga has the helper, which sends them through the SCSI
+# layer of the kernel and tells what the drive answered.  The kernel's own
+# words about a command which failed and about a reset of the link follow.
+ata_try()
+{
+    grep -q -w 'simata=1' /proc/cmdline || return 0
+    i=0
+    while [ "$i" -lt 30 ] && [ ! -b /dev/sda ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    if [ ! -b /dev/sda ]; then
+        say "ATA no drive"
+        dmesg | grep -i -E 'ahci|ata[0-9]' | tail -n 8 | awk '{ print substr($0, 1, 200) }' \
+            | while read -r l; do say "ATA k: $l"; done
+        say "ATA DONE"
+        return 0
+    fi
+    # What the kernel has told of before the commands does not count.
+    atar=$(dmesg | grep -c -E 'ata[0-9]+: (hard|soft) resetting link')
+    ataf=$(dmesg | grep -c -E 'ata[0-9.]+: failed command: ')
+    /ga/ga-helper ata /dev/sda 2>&1 | awk '{ print substr($0, 1, 300) }' | while read -r l; do say "$l"; done
+    atar=$(( $(dmesg | grep -c -E 'ata[0-9]+: (hard|soft) resetting link') - atar ))
+    ataf=$(( $(dmesg | grep -c -E 'ata[0-9.]+: failed command: ') - ataf ))
+    say "ATA KERNEL resets=$atar failed=$ataf"
+    dmesg | grep -E 'ata[0-9.]+: (exception|failed command|cmd |res |status: |error: |hard resetting|soft resetting|SATA link|configured for|limiting|disable)' \
+        | tail -n 40 | awk '{ print substr($0, 1, 200) }' | while read -r l; do say "ATA k: $l"; done
+    say "ATA DONE"
+}
+ata_try
+
 # A network adapter, where the VM has one (the phase "nat" of the simulation):
 # an address from the DHCP server on the other side, a ping to the gateway it
 # names, and a file fetched from there, whose checksum is told.  With NAT of

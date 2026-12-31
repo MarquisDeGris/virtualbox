@@ -5192,6 +5192,113 @@ phase_ga()
     end_phase
 }
 
+# Report 1075 of upstream: the SATA controller completes the command READ LOG
+# EXT with the bytes of the guest's own command where status and error are,
+# so that the guest reads the command code 0x2f as the status (error, data
+# request, device fault) and resets the link.  The same holds for READ NATIVE
+# MAX ADDRESS (EXT) and STANDBY IMMEDIATE.  A guest sends the three through
+# the SCSI layer of its kernel (see ata_try in guest-init and ga-helper.c) and
+# tells what the drive answered; an IDENTIFY DEVICE before and after them is
+# the check on the check.  A tree with the change for it is told by its
+# source (SIM_AHCI_STATUS_FIXED); a tree without it shows what the report
+# says, which is told and not counted.  Asked for by name (SIM_PARTS has
+# "ahci").
+AHCI_STATUS_FIXED=${SIM_AHCI_STATUS_FIXED:-no}
+
+ahci_field() # <line> <name>
+{
+    echo "$1" | tr ' ' '\n' | awk -F= -v n="$2" '$1 == n { print $2; exit }'
+}
+
+ahci_line() # <name of the command>
+{
+    serial_new | grep -a -E "GUEST: ATA $1: " | awk 'NR == 1 { print substr($0, 1, 300) }' | tr -d '\r'
+}
+
+# A command which has to come back with the status 0x50 (ready, seek
+# complete), and with the data and the address given, where one is given.
+ahci_cmd() # <name of the command> <what> [<data>] [<address>]
+{
+    local l st regs data lba wantdata=${3:-} wantlba=${4:-} told
+    l=$(ahci_line "$1")
+    st=$(ahci_field "$l" status)
+    regs=$(ahci_field "$l" registers)
+    data=$(ahci_field "$l" data)
+    lba=$(ahci_field "$l" lba)
+    if [ -z "$l" ] || [ -z "$regs" ] || [ "$regs" = none ]; then
+        stage "$2" skipped "the guest tells no status of it: ${l:-no line of it}"
+        return 1
+    fi
+    told="status $st, error $(ahci_field "$l" error), data $data, address $lba"
+    if    [ "$st" = 0x50 ] \
+       && { [ -z "$wantdata" ] || [ "$data" = "$wantdata" ]; } \
+       && { [ -z "$wantlba" ] || [ "$lba" = "$wantlba" ]; }; then
+        stage "$2" ok "$told"
+        return 0
+    fi
+    if [ "$AHCI_STATUS_FIXED" = yes ]; then
+        stage "$2" FAILED "$told"
+    else
+        stage "$2" skipped "a tree with the controller as upstream has it, as report 1075 there says: $told"
+    fi
+    return 1
+}
+
+phase_ahci()
+{
+    local what l n last disk="--storagectl sata --port 0 --device 0 --type hdd --medium"
+    PHASE=ahci
+    reset_vm
+    what="the guest for the commands to a SATA drive boots"
+    if [ ! -s "${GUEST_RAW_ATA:-}" ]; then
+        stage "$what" skipped "there is no disk for such a guest"
+        end_phase
+        return 0
+    fi
+    [ -s "$SIM_WORK/guest-ata.vdi" ] || run convertfromraw "$GUEST_RAW_ATA" "$SIM_WORK/guest-ata.vdi" --format VDI
+    if ! run storageattach "$VM" $disk "$SIM_WORK/guest-ata.vdi"; then
+        stage "$what" FAILED "no disk"
+    elif boot "$what"; then
+        wait_serial 'GUEST: ATA DONE' 240
+        serial_show 'GUEST: ATA ' 60
+        l=$(ahci_line identify)
+        what="guest: IDENTIFY DEVICE sent through the SCSI layer of the kernel comes back with status and data"
+        if [ "$(ahci_field "$l" status)" != 0x50 ] || [ "$(ahci_field "$l" data)" != nonzero ]; then
+            # The check on the check: without it the lines below tell nothing.
+            stage "$what" FAILED "${l:-no line of it}"
+            diag
+        else
+            stage "$what" ok
+            ahci_cmd standby-immediate "guest: STANDBY IMMEDIATE completes with the status of a drive which is ready"
+            n=$(serial_new | grep -a -E 'GUEST: ATA size: sectors=' | awk 'NR == 1 { print $NF }' | tr -d '\r')
+            n=${n#sectors=}
+            last=
+            case "$n" in
+                ''|0|*[!0-9]*) ;;
+                *) last=$((n - 1)) ;;
+            esac
+            ahci_cmd read-native-max-ext "guest: READ NATIVE MAX ADDRESS EXT answers with the address of the last sector of the drive" "" "$last"
+            ahci_cmd read-log-ext "guest: READ LOG EXT completes with the status of a drive which is ready and with a sector of data" zero
+            ahci_cmd identify-after "guest: the drive answers IDENTIFY DEVICE after the three commands" nonzero
+            what="guest: its kernel has no command to tell of as failed and resets the link of the drive for none"
+            l=$(serial_new | grep -a -E 'GUEST: ATA KERNEL ' | awk 'NR == 1 { print substr($0, 1, 120) }' | tr -d '\r')
+            if [ "$(ahci_field "$l" resets)" = 0 ] && [ "$(ahci_field "$l" failed)" = 0 ]; then
+                stage "$what" ok
+            elif [ -z "$l" ]; then
+                stage "$what" skipped "no line of it"
+            elif [ "$AHCI_STATUS_FIXED" = yes ]; then
+                stage "$what" FAILED "resets $(ahci_field "$l" resets), failed $(ahci_field "$l" failed)"
+            else
+                stage "$what" skipped "a tree with the controller as upstream has it: resets of the link $(ahci_field "$l" resets), commands told of as failed $(ahci_field "$l" failed)"
+            fi
+        fi
+    fi
+    keep_logs -ahci
+    reset_vm
+    run storageattach "$VM" $disk "$SIM_WORK/guest.vdi"
+    end_phase
+}
+
 
 # The NVRAM of a VM with EFI and a snapshot of the running VM (report 832 of
 # upstream is about boot entries which are gone after a snapshot).  What the
@@ -5624,6 +5731,7 @@ if setup; then
             ga)          phase_ga ;;
             nvrestore)   phase_nvrestore ;;
             nvrename)    phase_nvrename ;;
+            ahci)        phase_ahci ;;
             mfpassthrough) phase_mfpassthrough ;;
             mfhotplug)     phase_mfhotplug ;;
             mfstartempty)  phase_mfstartempty ;;

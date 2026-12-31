@@ -226,6 +226,11 @@
 #      asked for by name): one phase more on the runner, see phase_nvrename
 #      in vbox-phases.sh.
 #
+#   1n. Commands of the ATA command set to a SATA drive of the VM (SIM_PARTS
+#      has "ahci", asked for by name): a guest with the driver for the
+#      controller and a helper which sends them, see phase_ahci in
+#      vbox-phases.sh.
+#
 # Which parts run is told by SIM_PARTS, a list with commas: runner, simhost,
 # mfhost, barhost, vgahost, errhost, mferrhost, plughost, mfplughost,
 # swplughost, win, winhost, mfwinhost, hdawinhost, and vganohost, which has
@@ -373,6 +378,9 @@ finish()
         missing=1
     fi
     if has_part nvrename && ! grep -q '^runner/nvrename: ' "$STAGES"; then
+        missing=1
+    fi
+    if has_part ahci && ! grep -q '^runner/ahci: ' "$STAGES"; then
         missing=1
     fi
     if has_part tpm && ! grep -q '^runner/tpm: ' "$STAGES"; then
@@ -740,6 +748,33 @@ if has_part ga; then
     fi
 fi
 
+# A guest with the driver for the SATA controller of the VM and the helper,
+# and with a word on its command line which has the script of the guest send
+# commands of the ATA command set to its drive (the phase "ahci", which is
+# asked for by name: SIM_PARTS has "ahci").
+GUEST_RAW_ATA=
+ata_guest()
+{
+    local root=$WORK/guestata-root
+    gcc -static -O1 -Wall -o "$WORK/ata-helper" "$SIM/ga-helper.c" > "$WORK/ata-helper.log" 2>&1 \
+        || { echo "the helper does not build"; tail -n 5 "$WORK/ata-helper.log"; return 1; }
+    [ -s "$WORK/ata-helper.log" ] && head -n 12 "$WORK/ata-helper.log"
+    make_initrd guestata "$SIM/guest-init" nvme virtio_net ahci sd_mod
+    mkdir -p "$root/ga" || return 1
+    cp "$WORK/ata-helper" "$root/ga/ga-helper" || return 1
+    chmod 755 "$root/ga/ga-helper"
+    ( cd "$root" && find . | cpio -o -H newc -R 0:0 --quiet | gzip -1 ) > "$WORK/guestata.cpio.gz" || return 1
+    make_guest_disk guest-ata "console=ttyS0,115200 quiet loglevel=3 mitigations=off rdinit=/init panic=30 sysrq_always_enabled simata=1" guestata
+    [ -s "$WORK/guest-ata.raw" ]
+}
+if has_part ahci; then
+    if ata_guest; then
+        GUEST_RAW_ATA=$WORK/guest-ata.raw
+    else
+        echo "no guest for the commands to a SATA drive"
+    fi
+fi
+
 # The drive: random data, so that the guest can only tell the checksum of
 # what it has read from it.
 head -c 16M /dev/urandom > "$WORK/nvme.img"
@@ -835,6 +870,12 @@ echo "the shared folder driver of the tree makes the ids of a mount when it is m
 ga_copypart_fixed=no
 grep -q -s 'offThisSrc = offSrc + cbCopied;' "$WS/src/VBox/Runtime/r3/linux/RTFileCopyPartEx-linux.cpp" && ga_copypart_fixed=yes
 echo "the runtime of the tree copies a part of a file between the offsets asked for: $ga_copypart_fixed"
+# A tree whose SATA controller gives a status of its own to the commands
+# READ LOG EXT, READ NATIVE MAX ADDRESS and STANDBY IMMEDIATE: told by the
+# source, see phase_ahci.
+ahci_status_fixed=no
+grep -q -s 'case ATA_STANDBY_IMMEDIATE: /\* Nothing to do, but the guest needs a status' "$WS/src/VBox/Devices/Storage/DevAHCI.cpp" && ahci_status_fixed=yes
+echo "the SATA controller of the tree gives a status to the commands which need no I/O: $ahci_status_fixed"
 # A tree whose API server writes the NVRAM file of a VM only when the content
 # was changed by way of it: told by the source, see phase_nvrestore.
 nvram_copy_fixed=no
@@ -890,6 +931,9 @@ has_part nvrestore && runner_phases="$runner_phases nvrestore"
 # The NVRAM file of a VM which is renamed, asked for by name, see
 # phase_nvrename.
 has_part nvrename && runner_phases="$runner_phases nvrename"
+# Commands of the ATA command set to a SATA drive, asked for by name, see
+# phase_ahci.
+has_part ahci && runner_phases="$runner_phases ahci"
 # The HDA sound device and the address of its position buffer, see
 # phase_hdapos: on a tree which has the change for it, told by its source, and
 # where it is asked for by name, which shows what a tree without it does.
@@ -945,7 +989,7 @@ if [ "${SIM_SANITIZED:-no}" = yes ]; then
     boot_wait=600
 fi
 sudo env VBOX_BIN="$BIN" SIM_WORK=/tmp/sim-runner SIM_OUT="$OUT/runner" SIM_STAGES="$STAGES" \
-         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed SIM_SAVE_FAIL_FIXED=$save_fail_fixed SIM_X2APIC_OFF_FIXED=$x2apic_off_fixed SIM_NVRAM_SNAP_FIXED=$nvram_snap_fixed SIM_NVRAM_COPY_FIXED=$nvram_copy_fixed SIM_BRIDGE_WALK_FIXED=$bridge_walk_fixed GUEST_RAW_GA="$GUEST_RAW_GA" SIM_GA_RCU_FIXED=$ga_rcu_fixed SIM_GA_SFIDS_FIXED=$ga_sfids_fixed SIM_GA_COPYPART_FIXED=$ga_copypart_fixed \
+         GUEST_RAW="$WORK/guest.raw" GUEST_RAW_3D="$GUEST_RAW_3D" GUEST_RAW_NOCLOCK="$WORK/guest-noclock.raw" GUEST_RAW_NOLAPIC="$GUEST_RAW_NOLAPIC" GUEST_GRUB_ISO="$GUEST_GRUB_ISO" GUEST_BIOS_ISO="$GUEST_BIOS_ISO" SIM_PLAYGROUND="${playground%.so}" SIM_WHERE=runner SIM_MAIN_ENDS=$main_ends SIM_TIMER_DEADLINE=$timer_deadline SIM_BOOT_WAIT=$boot_wait SIM_HTTP_MD5="$HTTP_MD5" SIM_HDA_UPPER=$hda_upper SIM_KP_ENTER_FIXED=$kp_enter_fixed SIM_SAVE_FAIL_FIXED=$save_fail_fixed SIM_X2APIC_OFF_FIXED=$x2apic_off_fixed SIM_NVRAM_SNAP_FIXED=$nvram_snap_fixed SIM_NVRAM_COPY_FIXED=$nvram_copy_fixed SIM_BRIDGE_WALK_FIXED=$bridge_walk_fixed GUEST_RAW_GA="$GUEST_RAW_GA" SIM_GA_RCU_FIXED=$ga_rcu_fixed SIM_GA_SFIDS_FIXED=$ga_sfids_fixed SIM_GA_COPYPART_FIXED=$ga_copypart_fixed GUEST_RAW_ATA="$GUEST_RAW_ATA" SIM_AHCI_STATUS_FIXED=$ahci_status_fixed \
          ${san_asan:+ASAN_OPTIONS="$san_asan"} ${san_ubsan:+UBSAN_OPTIONS="$san_ubsan"} ${san_asan:+SIM_PATIENCE=3} \
          ${san_asan:+LD_LIBRARY_PATH="$BIN"} \
     timeout -k 30 3000 bash "$SIM/vbox-phases.sh" $runner_phases
